@@ -3,7 +3,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from job_excel.models import ApplicationEndpointConfig, ApplicationStatus, SessionConfig
+from job_excel.models import ApplicationEndpointConfig, SessionConfig
 
 
 def load_session_configs(path: Path) -> dict[str, SessionConfig]:
@@ -29,7 +29,6 @@ def load_session_configs(path: Path) -> dict[str, SessionConfig]:
             mode=str(values.get("mode", "auto")).strip().lower() or "auto",
             provider=_optional_config_value(values.get("provider")),
             applications=_parse_applications(values.get("applications")),
-            status_map=_parse_status_map(values.get("status_map")),
         )
 
     return configs
@@ -66,15 +65,3 @@ def _optional_config_value(value: object) -> str | None:
         return None
     return text
 
-
-def _parse_status_map(raw: object) -> dict[str, ApplicationStatus]:
-    if not isinstance(raw, dict):
-        return {}
-
-    result: dict[str, ApplicationStatus] = {}
-    for raw_status, normalized in raw.items():
-        try:
-            result[str(raw_status)] = ApplicationStatus(str(normalized))
-        except ValueError:
-            result[str(raw_status)] = ApplicationStatus.UNKNOWN
-    return result

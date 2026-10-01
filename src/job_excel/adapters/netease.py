@@ -5,7 +5,7 @@ import urllib.request
 from urllib.parse import urljoin
 
 from job_excel.adapters.base import CompanyAdapter
-from job_excel.models import ApplicationStatus, RawApplication, SessionConfig
+from job_excel.models import RawApplication, SessionConfig
 
 
 class NetEaseAdapter(CompanyAdapter):
@@ -34,7 +34,6 @@ class NetEaseAdapter(CompanyAdapter):
                 RawApplication(
                     company=self.company,
                     job_title=_optional_string(item.get("applyPosition")),
-                    normalized_status=ApplicationStatus.UNKNOWN,
                     raw_status=raw_status,
                     source_id=_optional_string(item.get("id")),
                     source_url=endpoint.source_url or url,

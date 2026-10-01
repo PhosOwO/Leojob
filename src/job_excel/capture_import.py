@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from job_excel.capture import inspect_capture
-from job_excel.fetch_import import ALLOWED_COMPANIES, FetchImportError
+from job_excel.session_import import ALLOWED_COMPANIES, SessionImportError
 
 
 def import_capture_payload(
@@ -15,15 +15,15 @@ def import_capture_payload(
 ) -> Path:
     company_value = payload.get("company")
     if not isinstance(company_value, str) or not company_value.strip():
-        raise FetchImportError("capture payload is missing company")
+        raise SessionImportError("capture payload is missing company")
 
     company = company_value.strip().lower()
     if company not in ALLOWED_COMPANIES:
-        raise FetchImportError(f"unsupported company: {company}")
+        raise SessionImportError(f"unsupported company: {company}")
 
     requests = payload.get("requests")
     if not isinstance(requests, list):
-        raise FetchImportError("capture payload is missing requests")
+        raise SessionImportError("capture payload is missing requests")
 
     captures_dir.mkdir(parents=True, exist_ok=True)
     path = captures_dir / f"{company}-latest.json"

@@ -1,18 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import StrEnum
-
-
-class ApplicationStatus(StrEnum):
-    UNKNOWN = "UNKNOWN"
-    SUBMITTED = "SUBMITTED"
-    SCREENING = "SCREENING"
-    WRITTEN_TEST = "WRITTEN_TEST"
-    INTERVIEW = "INTERVIEW"
-    OFFER = "OFFER"
-    REJECTED = "REJECTED"
-    ENDED = "ENDED"
 
 
 @dataclass(frozen=True)
@@ -31,7 +19,6 @@ class ApplicationEndpointConfig:
 class RawApplication:
     company: str
     job_title: str | None
-    normalized_status: ApplicationStatus
     raw_status: str
     source_id: str | None = None
     source_url: str | None = None
@@ -47,7 +34,6 @@ class SessionConfig:
     mode: str = "auto"
     provider: str | None = None
     applications: ApplicationEndpointConfig | None = None
-    status_map: dict[str, ApplicationStatus] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

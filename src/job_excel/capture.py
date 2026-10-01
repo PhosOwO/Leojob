@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from job_excel.models import ApplicationStatus, RawApplication
+from job_excel.models import RawApplication
 
 
 APPLICATION_LIST_NAMES = {
@@ -150,7 +150,6 @@ def applications_from_capture(
             RawApplication(
                 company=company,
                 job_title=_optional_string(_get_path(item, candidate.job_title_path)),
-                normalized_status=ApplicationStatus.UNKNOWN,
                 raw_status=raw_status,
                 source_id=_optional_string(_get_path(item, candidate.id_path)) if candidate.id_path else None,
                 source_url=str(capture.get("pageUrl") or request.get("url") or ""),
@@ -170,7 +169,6 @@ def tencent_application_from_process(
     return RawApplication(
         company=company,
         job_title=_optional_string(_get_path(process, "positionInfo.applyPositionTxt")),
-        normalized_status=ApplicationStatus.UNKNOWN,
         raw_status=_tencent_raw_status(process),
         source_id=_optional_string(process.get("resumeId")),
         source_url=source_url,
@@ -200,7 +198,6 @@ def _jd_applications_from_dom_capture(capture: dict[str, object], *, company: st
         best = RawApplication(
             company=company,
             job_title=job_title,
-            normalized_status=ApplicationStatus.UNKNOWN,
             raw_status=raw_status,
             source_id=None,
             source_url=_optional_string(response_json.get("pageUrl")) or str(capture.get("pageUrl") or request.get("url") or ""),

@@ -10,7 +10,7 @@ from job_excel.adapters.registry import AdapterRegistry
 from job_excel.capture_import import import_capture_payload
 from job_excel.cli import parse_args
 from job_excel.excel_sync import sync_workbook
-from job_excel.models import ApplicationEndpointConfig, ApplicationStatus, ExcelColumns, RawApplication, SessionConfig
+from job_excel.models import ApplicationEndpointConfig, ExcelColumns, RawApplication, SessionConfig
 
 
 def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> None:
@@ -43,6 +43,44 @@ def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> No
     sync_status_col = headers.index("同步状态") + 1
     assert updated_sheet.cell(row=2, column=sync_status_col).value == "未登录或 Session 未启用"
     assert summary.messages == ["未登录或 Session 未启用"]
+
+
+def test_sync_initializes_missing_workbook_with_headers(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(),
+    )
+
+    assert summary.rows_seen == 0
+    assert summary.rows_updated == 0
+    assert workbook_path.exists()
+
+    workbook = load_workbook(workbook_path)
+    sheet = workbook.active
+    headers = [cell.value for cell in sheet[1]]
+    assert headers == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+
+
+def test_sync_dry_run_does_not_create_missing_workbook(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(),
+        dry_run=True,
+    )
+
+    assert summary.rows_seen == 0
+    assert summary.rows_updated == 0
+    assert not workbook_path.exists()
 
 
 def test_cli_defaults_to_progress_xlsx(monkeypatch) -> None:
@@ -162,7 +200,6 @@ def test_sync_kuaishou_from_configured_json_endpoint(tmp_path: Path, monkeypatch
                     id_path="id",
                     source_url="https://campus.kuaishou.cn/campus/my-apply",
                 ),
-                status_map={"流程中": ApplicationStatus.SCREENING},
             )
         },
         columns=ExcelColumns(),
@@ -223,7 +260,6 @@ def test_sync_kuaishou_marks_archived_record_as_ended(tmp_path: Path, monkeypatc
                     status_path="status",
                     id_path="id",
                 ),
-                status_map={"HR初筛": ApplicationStatus.SCREENING},
             )
         },
         columns=ExcelColumns(),
@@ -256,7 +292,6 @@ def test_sync_treats_company_row_as_placeholder_and_writes_latest_official_appli
                 RawApplication(
                     company="kuaishou",
                     job_title="AI应用开发工程师",
-                    normalized_status=ApplicationStatus.SCREENING,
                     raw_status="HR初筛",
                     source_id="old",
                     extra={"createTime": "2026-08-16 16:53:59", "stageTime": None},
@@ -264,7 +299,6 @@ def test_sync_treats_company_row_as_placeholder_and_writes_latest_official_appli
                 RawApplication(
                     company="kuaishou",
                     job_title="AI应用服务端开发工程师",
-                    normalized_status=ApplicationStatus.INTERVIEW,
                     raw_status="面试",
                     source_id="new",
                     extra={"createTime": "2026-09-14 14:40:41", "stageTime": "2026-09-18 15:51:12"},
@@ -314,7 +348,6 @@ def test_sync_uses_job_column_alias_when_default_job_name_is_missing(tmp_path: P
                 RawApplication(
                     company="kuaishou",
                     job_title="AI应用服务端开发工程师",
-                    normalized_status=ApplicationStatus.UNKNOWN,
                     raw_status="面试",
                     source_id="new",
                 )
@@ -448,7 +481,6 @@ def test_sync_dji_from_deliver_query_response(tmp_path: Path, monkeypatch) -> No
                     status_path="stage",
                     id_path="id",
                 ),
-                status_map={"笔试": ApplicationStatus.WRITTEN_TEST},
             )
         },
         columns=ExcelColumns(job_title="岗位"),
@@ -665,6 +697,66 @@ def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
                 provider="dom",
             )
         },
+        columns=ExcelColumns(),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+
+
+def test_sync_jd_uses_capture_without_session_config(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["京东", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "jd",
+            "provider": "dom",
+            "mode": "manual_query",
+            "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",
+            "capturedAt": "2026-10-01T00:00:00Z",
+            "requests": [
+                {
+                    "url": "https://campus.jd.com/#dom-probe-1790854314693",
+                    "method": "DOM",
+                    "responseStatus": 0,
+                    "responseContentType": "application/job-excel-dom-probe+json",
+                    "responseJson": {
+                        "domProbe": True,
+                        "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",
+                        "lines": [
+                            {"index": 5, "text": "后端开发工程师"},
+                            {"index": 10, "text": "投递"},
+                            {"index": 15, "text": "简历筛选中"},
+                        ],
+                    },
+                }
+            ],
+        },
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
         columns=ExcelColumns(),
         captures_dir=captures_dir,
     )

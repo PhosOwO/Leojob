@@ -6,7 +6,7 @@ from urllib.parse import urljoin
 
 from job_excel.adapters.base import CompanyAdapter
 from job_excel.capture import tencent_application_from_process
-from job_excel.models import ApplicationStatus, RawApplication, SessionConfig
+from job_excel.models import RawApplication, SessionConfig
 
 
 class TencentAdapter(CompanyAdapter):
@@ -53,7 +53,6 @@ class TencentAdapter(CompanyAdapter):
                 RawApplication(
                     company=self.company,
                     job_title=_optional_string(_get_path(item, endpoint.job_title_path)),
-                    normalized_status=ApplicationStatus.UNKNOWN,
                     raw_status=_optional_string(_get_path(item, endpoint.status_path)) or "UNKNOWN",
                     source_id=_optional_string(_get_path(item, endpoint.id_path)),
                     source_url=endpoint.source_url or url,

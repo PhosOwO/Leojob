@@ -5,7 +5,7 @@ import urllib.request
 from urllib.parse import urljoin
 
 from job_excel.adapters.base import CompanyAdapter
-from job_excel.models import ApplicationStatus, RawApplication, SessionConfig
+from job_excel.models import RawApplication, SessionConfig
 
 DEFAULT_ITEMS_PATH = "result.list"
 DEFAULT_JOB_TITLE_PATH = "applyPositionName"
@@ -55,7 +55,6 @@ class KuaishouAdapter(CompanyAdapter):
                 RawApplication(
                     company=self.company,
                     job_title=_optional_string(_get_path(item, job_title_path)),
-                    normalized_status=ApplicationStatus.UNKNOWN,
                     raw_status=raw_status,
                     source_id=_optional_string(_get_path(item, id_path)),
                     source_url=endpoint.source_url or url,

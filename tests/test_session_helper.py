@@ -8,7 +8,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from job_excel.config import load_session_configs
-from job_excel.fetch_import import FetchImportError, import_session_payload_to_sessions
+from job_excel.session_import import SessionImportError, import_session_payload_to_sessions
 from job_excel.session_helper import _build_handler
 
 
@@ -26,9 +26,6 @@ SESSION_PAYLOAD = {
         "job_title_path": "applyPositionName",
         "status_path": "applyStageCode",
         "id_path": "applyCode",
-    },
-    "status_map": {
-        "HR初筛": "SCREENING",
     },
 }
 
@@ -64,7 +61,7 @@ def test_import_session_payload_rejects_missing_auth(tmp_path: Path) -> None:
             payload=payload,
             sessions_path=sessions_path,
         )
-    except FetchImportError as exc:
+    except SessionImportError as exc:
         assert "missing cookie, authorization, or csrf token" in str(exc)
     else:
         raise AssertionError("empty auth payload was accepted")
@@ -120,7 +117,6 @@ def test_import_session_payload_accepts_csrf_token_without_cookie(tmp_path: Path
             "status_path": "TODO",
             "id_path": "TODO",
         },
-        "status_map": {},
     }
 
     import_session_payload_to_sessions(

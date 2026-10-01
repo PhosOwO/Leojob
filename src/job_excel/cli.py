@@ -4,25 +4,24 @@ import argparse
 from pathlib import Path
 
 from job_excel.adapters import build_default_registry
-from job_excel.capture import capture_path, inspect_capture, load_capture
+from job_excel.capture import applications_from_capture, capture_path, inspect_capture, load_capture
 from job_excel.config import load_session_configs
+from job_excel.dashboard import run_dashboard_from_args
 from job_excel.excel_sync import sync_workbook
-from job_excel.fetch_import import import_fetch_from_args
 from job_excel.models import ExcelColumns
 from job_excel.session_helper import run_session_helper_from_args
 
 
 def main() -> None:
     args = parse_args()
-    if getattr(args, "command", None) == "import-fetch":
-        import_fetch_from_args(args)
-        print(f"Imported {args.company} fetch into {args.sessions}")
-        return
     if getattr(args, "command", None) == "session-helper":
         run_session_helper_from_args(args)
         return
     if getattr(args, "command", None) == "inspect-capture":
         inspect_capture_from_args(args)
+        return
+    if getattr(args, "command", None) == "dashboard":
+        run_dashboard_from_args(args)
         return
 
     registry = build_default_registry()
@@ -57,23 +56,6 @@ def parse_args() -> argparse.Namespace:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    import_fetch = subparsers.add_parser(
-        "import-fetch",
-        help="Import a DevTools Copy as fetch snippet into sessions.toml.",
-    )
-    import_fetch.add_argument("--company", required=True, help="Company key, for example: kuaishou.")
-    import_fetch.add_argument(
-        "--fetch-file",
-        type=Path,
-        help="Path to a text file containing DevTools Copy as fetch output. Reads stdin when omitted.",
-    )
-    import_fetch.add_argument(
-        "--sessions",
-        type=Path,
-        default=Path("config") / "sessions.toml",
-        help="Path to local session/cookie config.",
-    )
-
     session_helper = subparsers.add_parser(
         "session-helper",
         help="Run a local helper that lets the Chrome extension write sessions.toml.",
@@ -100,6 +82,34 @@ def parse_args() -> argparse.Namespace:
         help="Directory containing <company>-latest.json capture files.",
     )
     inspect_capture_parser.add_argument("--capture", type=Path, help="Specific capture JSON file to inspect.")
+
+    dashboard = subparsers.add_parser(
+        "dashboard",
+        help="Run a local page with one-click sync and progress.xlsx table view.",
+    )
+    dashboard.add_argument("--host", default="127.0.0.1", help="Bind host. Keep the default for safety.")
+    dashboard.add_argument("--port", type=int, default=8770, help="Bind port.")
+    dashboard.add_argument(
+        "--excel",
+        type=Path,
+        default=Path("progress.xlsx"),
+        help="Path to the Excel workbook. Defaults to progress.xlsx.",
+    )
+    dashboard.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
+    dashboard.add_argument(
+        "--sessions",
+        type=Path,
+        default=Path("config") / "sessions.toml",
+        help="Path to local session/cookie config.",
+    )
+    dashboard.add_argument(
+        "--captures-dir",
+        type=Path,
+        default=Path("config") / "captures",
+        help="Directory containing manual-query capture files.",
+    )
+    dashboard.add_argument("--company-column", default="公司", help="Column containing company names.")
+    dashboard.add_argument("--job-column", default="岗位", help="Column containing job titles.")
 
     parser.add_argument(
         "--excel",
@@ -134,6 +144,21 @@ def inspect_capture_from_args(args: argparse.Namespace) -> None:
         return
 
     capture = load_capture(path)
+    applications = applications_from_capture(
+        capture,
+        company=args.company,
+        provider=str(capture.get("provider") or "") or None,
+    )
+    if applications:
+        print("Extracted applications:")
+        for application in applications:
+            print(f"  company = {application.company}")
+            print(f"  job_title = {application.job_title or ''}")
+            print(f"  raw_status = {application.raw_status}")
+            if application.source_url:
+                print(f"  source_url = {application.source_url}")
+        return
+
     candidates = inspect_capture(capture)
     print(f"Capture: {path}")
     if not candidates:

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from job_excel.adapters.base import AdapterNotImplementedError, AdapterSessionError
@@ -41,10 +41,6 @@ class ApplicationMatch:
     def raw_status(self) -> str:
         return self.selected.raw_status
 
-    @property
-    def sync_status(self) -> str:
-        return "已同步"
-
 
 def sync_workbook(
     workbook_path: Path,
@@ -56,7 +52,7 @@ def sync_workbook(
     captures_dir: Path | None = None,
     dry_run: bool = False,
 ) -> SyncSummary:
-    workbook = load_workbook(workbook_path)
+    workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
     sheet = workbook[sheet_name] if sheet_name else workbook.active
     header = _read_header(sheet)
     _remove_column_if_present(sheet, header, "当前进度")
@@ -74,6 +70,7 @@ def sync_workbook(
     messages: list[str] = []
     rows_updated = 0
     applications_cache: dict[str, list[RawApplication]] = {}
+    capture_backed_companies: set[str] = set()
     adapter_errors: dict[str, SyncIssue] = {}
 
     for row in range(2, sheet.max_row + 1):
@@ -88,57 +85,45 @@ def sync_workbook(
 
         if resolved_company not in applications_cache and resolved_company not in adapter_errors:
             session = sessions.get(resolved_company)
-            if session is not None and session.mode == "manual_query":
-                capture_file = capture_path(captures_dir or Path("config") / "captures", resolved_company)
-                if not capture_file.exists():
-                    adapter_errors[resolved_company] = SyncIssue(
-                        code="CAPTURE_REQUIRED",
-                        message="需要先在官网完成一次查询并保存抓包结果",
-                    )
-                else:
-                    try:
-                        applications_cache[resolved_company] = applications_from_capture(
-                            load_capture(capture_file),
-                            company=resolved_company,
-                            provider=session.provider,
-                        )
-                    except Exception as exc:
-                        adapter_errors[resolved_company] = SyncIssue(
-                            code="CAPTURE_FAILED",
-                            message=f"抓包结果不可用：{exc}",
-                        )
-            else:
-                adapter = registry.create(company_name, sessions)
-                if adapter is None:
-                    adapter_errors[resolved_company] = SyncIssue(
-                        code="NO_ADAPTER",
-                        message=f"暂不支持同步：{company_name} 还没有适配器",
-                    )
-                else:
-                    try:
-                        applications_cache[resolved_company] = adapter.fetch_applications()
-                    except AdapterSessionError as exc:
-                        adapter_errors[resolved_company] = SyncIssue(
-                            code="LOGIN_REQUIRED",
-                            message=str(exc),
-                        )
-                    except AdapterNotImplementedError as exc:
-                        adapter_errors[resolved_company] = SyncIssue(
-                            code="NOT_IMPLEMENTED",
-                            message=str(exc),
-                        )
-                    except Exception as exc:
-                        adapter_errors[resolved_company] = SyncIssue(
-                            code="FETCH_FAILED",
-                            message=f"同步失败：{exc}",
-                        )
+            capture_file = capture_path(captures_dir or Path("config") / "captures", resolved_company)
 
-            if resolved_company in applications_cache and session is not None and session.mode == "manual_query":
-                if not applications_cache[resolved_company]:
-                    adapter_errors[resolved_company] = SyncIssue(
-                        code="CAPTURE_NO_APPLICATIONS",
-                        message="抓包结果中未找到投递记录",
+            if session is not None and session.mode == "manual_query":
+                _load_manual_capture(
+                    resolved_company=resolved_company,
+                    provider=session.provider,
+                    capture_file=capture_file,
+                    applications_cache=applications_cache,
+                    capture_backed_companies=capture_backed_companies,
+                    adapter_errors=adapter_errors,
+                )
+            else:
+                if session is None and capture_file.exists():
+                    _try_load_capture_fallback(
+                        resolved_company=resolved_company,
+                        capture_file=capture_file,
+                        applications_cache=applications_cache,
+                        capture_backed_companies=capture_backed_companies,
                     )
+
+                if resolved_company not in applications_cache:
+                    _load_from_adapter(
+                        company_name=company_name,
+                        resolved_company=resolved_company,
+                        registry=registry,
+                        sessions=sessions,
+                        applications_cache=applications_cache,
+                        adapter_errors=adapter_errors,
+                    )
+
+            if (
+                resolved_company in applications_cache
+                and resolved_company in capture_backed_companies
+                and not applications_cache[resolved_company]
+            ):
+                adapter_errors[resolved_company] = SyncIssue(
+                    code="CAPTURE_NO_APPLICATIONS",
+                    message="抓包结果中未找到投递记录",
+                )
 
         if resolved_company in adapter_errors:
             issue = adapter_errors[resolved_company]
@@ -155,10 +140,19 @@ def sync_workbook(
             _write(sheet, row, job_col, match.selected.job_title)
         _write(sheet, row, raw_col, match.raw_status)
         _write(sheet, row, synced_col, now)
-        _write(sheet, row, sync_status_col, _sync_status_for(sessions.get(resolved_company)))
+        _write(
+            sheet,
+            row,
+            sync_status_col,
+            _sync_status_for(
+                sessions.get(resolved_company),
+                capture_backed=resolved_company in capture_backed_companies,
+            ),
+        )
         rows_updated += 1
 
     if not dry_run:
+        workbook_path.parent.mkdir(parents=True, exist_ok=True)
         workbook.save(workbook_path)
 
     return SyncSummary(
@@ -171,8 +165,111 @@ def sync_workbook(
     )
 
 
-def _sync_status_for(session: SessionConfig | None) -> str:
-    if session is not None and session.mode == "manual_query":
+def _load_manual_capture(
+    *,
+    resolved_company: str,
+    provider: str | None,
+    capture_file: Path,
+    applications_cache: dict[str, list[RawApplication]],
+    capture_backed_companies: set[str],
+    adapter_errors: dict[str, SyncIssue],
+) -> None:
+    if not capture_file.exists():
+        adapter_errors[resolved_company] = SyncIssue(
+            code="CAPTURE_REQUIRED",
+            message="需要先在官网完成一次查询并保存抓包结果",
+        )
+        return
+
+    try:
+        applications_cache[resolved_company] = applications_from_capture(
+            load_capture(capture_file),
+            company=resolved_company,
+            provider=provider,
+        )
+        capture_backed_companies.add(resolved_company)
+    except Exception as exc:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="CAPTURE_FAILED",
+            message=f"抓包结果不可用：{exc}",
+        )
+
+
+def _try_load_capture_fallback(
+    *,
+    resolved_company: str,
+    capture_file: Path,
+    applications_cache: dict[str, list[RawApplication]],
+    capture_backed_companies: set[str],
+) -> None:
+    try:
+        applications = applications_from_capture(load_capture(capture_file), company=resolved_company)
+    except Exception:
+        return
+
+    if applications:
+        applications_cache[resolved_company] = applications
+        capture_backed_companies.add(resolved_company)
+
+
+def _load_from_adapter(
+    *,
+    company_name: str,
+    resolved_company: str,
+    registry: AdapterRegistry,
+    sessions: dict[str, SessionConfig],
+    applications_cache: dict[str, list[RawApplication]],
+    adapter_errors: dict[str, SyncIssue],
+) -> None:
+    adapter = registry.create(company_name, sessions)
+    if adapter is None:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="NO_ADAPTER",
+            message=f"暂不支持同步：{company_name} 还没有适配器",
+        )
+        return
+
+    try:
+        applications_cache[resolved_company] = adapter.fetch_applications()
+    except AdapterSessionError as exc:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="LOGIN_REQUIRED",
+            message=str(exc),
+        )
+    except AdapterNotImplementedError as exc:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="NOT_IMPLEMENTED",
+            message=str(exc),
+        )
+    except Exception as exc:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="FETCH_FAILED",
+            message=f"同步失败：{exc}",
+        )
+
+
+def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, columns: ExcelColumns) -> Workbook:
+    if workbook_path.exists():
+        return load_workbook(workbook_path)
+
+    workbook = Workbook()
+    sheet = workbook.active
+    if sheet_name:
+        sheet.title = sheet_name
+    sheet.append(
+        [
+            columns.company,
+            columns.job_title,
+            columns.raw_status,
+            columns.last_synced_at,
+            columns.sync_status,
+        ]
+    )
+    return workbook
+
+
+def _sync_status_for(session: SessionConfig | None, *, capture_backed: bool = False) -> str:
+    if capture_backed or (session is not None and session.mode == "manual_query"):
         return "已同步（来自最近一次人工查询）"
     return "已同步"
 

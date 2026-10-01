@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from job_excel.capture_import import import_capture_payload, session_payload_from_capture
-from job_excel.fetch_import import FetchImportError, import_session_payload_to_sessions
+from job_excel.session_import import SessionImportError, import_session_payload_to_sessions
 
 
 def run_session_helper_from_args(args: argparse.Namespace) -> None:
@@ -85,7 +85,7 @@ def _build_handler(*, sessions_path: Path, token: str) -> type[BaseHTTPRequestHa
                             sessions_path=sessions_path,
                         )
                     self._send_json(200, {"ok": True, "capture": str(capture_path), "sessions": str(sessions_path)})
-            except (FetchImportError, ValueError, json.JSONDecodeError) as exc:
+            except (SessionImportError, ValueError, json.JSONDecodeError) as exc:
                 self._send_json(400, {"ok": False, "error": str(exc)})
                 return
 
