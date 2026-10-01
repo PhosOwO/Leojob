@@ -1,0 +1,719 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+
+from job_excel.adapters import build_default_registry
+from job_excel.adapters.base import CompanyAdapter
+from job_excel.adapters.registry import AdapterRegistry
+from job_excel.capture_import import import_capture_payload
+from job_excel.cli import parse_args
+from job_excel.excel_sync import sync_workbook
+from job_excel.models import ApplicationEndpointConfig, ApplicationStatus, ExcelColumns, RawApplication, SessionConfig
+
+
+def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["快手", "后端开发工程师"])
+    workbook.save(workbook_path)
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(),
+    )
+
+    assert summary.rows_seen == 1
+    assert summary.rows_updated == 0
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    assert "当前进度" not in headers
+    assert "官网进度" in headers
+    assert "上次同步" in headers
+    assert "同步状态" in headers
+
+    sync_status_col = headers.index("同步状态") + 1
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "未登录或 Session 未启用"
+    assert summary.messages == ["未登录或 Session 未启用"]
+
+
+def test_cli_defaults_to_progress_xlsx(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["job-excel-sync"])
+
+    args = parse_args()
+
+    assert args.excel == Path("progress.xlsx")
+
+
+def test_sync_removes_legacy_current_status_column(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位", "当前进度", "官网进度"])
+    sheet.append(["快手", "后端开发工程师", "旧进度", "旧官网进度"])
+    workbook.save(workbook_path)
+
+    sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(),
+    )
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+
+    assert headers == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+
+
+def test_sync_marks_not_implemented_after_session_is_configured(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["快手", "后端开发工程师"])
+    workbook.save(workbook_path)
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "kuaishou": SessionConfig(
+                company="kuaishou",
+                enabled=True,
+                base_url="https://campus.kuaishou.cn",
+                headers={"cookie": "session=example"},
+            )
+        },
+        columns=ExcelColumns(),
+    )
+
+    assert summary.rows_seen == 1
+    assert summary.rows_updated == 0
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    sync_status_col = headers.index("同步状态") + 1
+    assert (
+        updated_sheet.cell(row=2, column=sync_status_col).value
+        == "快手个人投递进度接口尚未配置；请先完成 /campus/my-apply XHR discovery 后填写 [kuaishou.applications]"
+    )
+    assert summary.messages == [
+        "快手个人投递进度接口尚未配置；请先完成 /campus/my-apply XHR discovery 后填写 [kuaishou.applications]"
+    ]
+
+
+def test_sync_kuaishou_from_configured_json_endpoint(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["快手", "后端开发工程师"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return (
+                b'{"data":{"list":[{"jobName":"\\u540e\\u7aef\\u5f00\\u53d1\\u5de5\\u7a0b\\u5e08",'
+                b'"status":"\\u6d41\\u7a0b\\u4e2d","id":"app-1"}]}}'
+            )
+
+    def fake_urlopen(request, timeout):
+        assert timeout == 30
+        assert request.full_url == "https://campus.kuaishou.cn/api/career/applications"
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "kuaishou": SessionConfig(
+                company="kuaishou",
+                enabled=True,
+                base_url="https://campus.kuaishou.cn",
+                headers={"cookie": "session=example"},
+                applications=ApplicationEndpointConfig(
+                    method="GET",
+                    url="/api/career/applications",
+                    items_path="data.list",
+                    job_title_path="jobName",
+                    status_path="status",
+                    id_path="id",
+                    source_url="https://campus.kuaishou.cn/campus/my-apply",
+                ),
+                status_map={"流程中": ApplicationStatus.SCREENING},
+            )
+        },
+        columns=ExcelColumns(),
+    )
+
+    assert summary.rows_seen == 1
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "流程中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_kuaishou_marks_archived_record_as_ended(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["快手", "demo"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return (
+                b'{"data":{"list":[{"jobName":"AI Agent",'
+                b'"status":"HR\\u521d\\u7b5b","id":"app-1","ifArchive":true,'
+                b'"createTime":"2026-09-20 17:55:26"}]}}'
+            )
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "kuaishou": SessionConfig(
+                company="kuaishou",
+                enabled=True,
+                base_url="https://campus.kuaishou.cn",
+                headers={"cookie": "session=example"},
+                applications=ApplicationEndpointConfig(
+                    method="GET",
+                    url="/api/career/applications",
+                    items_path="data.list",
+                    job_title_path="jobName",
+                    status_path="status",
+                    id_path="id",
+                ),
+                status_map={"HR初筛": ApplicationStatus.SCREENING},
+            )
+        },
+        columns=ExcelColumns(),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    raw_status_col = headers.index("官网进度") + 1
+
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "已结束（HR初筛）"
+
+
+def test_sync_treats_company_row_as_placeholder_and_writes_latest_official_application(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["快手", "AI应用"])
+    workbook.save(workbook_path)
+
+    class FakeKuaishouAdapter(CompanyAdapter):
+        company = "kuaishou"
+        display_name = "快手"
+
+        def fetch_applications(self) -> list[RawApplication]:
+            return [
+                RawApplication(
+                    company="kuaishou",
+                    job_title="AI应用开发工程师",
+                    normalized_status=ApplicationStatus.SCREENING,
+                    raw_status="HR初筛",
+                    source_id="old",
+                    extra={"createTime": "2026-08-16 16:53:59", "stageTime": None},
+                ),
+                RawApplication(
+                    company="kuaishou",
+                    job_title="AI应用服务端开发工程师",
+                    normalized_status=ApplicationStatus.INTERVIEW,
+                    raw_status="面试",
+                    source_id="new",
+                    extra={"createTime": "2026-09-14 14:40:41", "stageTime": "2026-09-18 15:51:12"},
+                ),
+            ]
+
+    registry = AdapterRegistry()
+    registry.register(FakeKuaishouAdapter, aliases=["快手"])
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=registry,
+        sessions={},
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    job_col = headers.index("岗位") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI应用服务端开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "面试"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_uses_job_column_alias_when_default_job_name_is_missing(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["快手", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeKuaishouAdapter(CompanyAdapter):
+        company = "kuaishou"
+        display_name = "快手"
+
+        def fetch_applications(self) -> list[RawApplication]:
+            return [
+                RawApplication(
+                    company="kuaishou",
+                    job_title="AI应用服务端开发工程师",
+                    normalized_status=ApplicationStatus.UNKNOWN,
+                    raw_status="面试",
+                    source_id="new",
+                )
+            ]
+
+    registry = AdapterRegistry()
+    registry.register(FakeKuaishouAdapter, aliases=["快手"])
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=registry,
+        sessions={},
+        columns=ExcelColumns(),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI应用服务端开发工程师"
+
+
+def test_sync_netease_combines_business_lists_and_writes_latest_record(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["网易", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return (
+                b'{"code":200,"data":{"netList":[{"id":1,'
+                b'"applyPosition":"\\u5168\\u6808\\u5f00\\u53d1\\u5de5\\u7a0b\\u5e08",'
+                b'"applyStatusValue":"\\u7b14\\u8bd5\\u4e2d",'
+                b'"applyTime":"2026-09-07 00:02:48"}],'
+                b'"hyList":[{"id":2,'
+                b'"applyPosition":"AI\\u5e94\\u7528\\u5de5\\u7a0b\\u5e08",'
+                b'"applyStatusValue":"\\u7b5b\\u9009\\u4e0d\\u901a\\u8fc7",'
+                b'"applyTime":"2026-08-25 23:43:21"}]}}'
+            )
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "netease": SessionConfig(
+                company="netease",
+                enabled=True,
+                base_url="https://campus.163.com",
+                headers={"cookie": "csrfToken=example"},
+                applications=ApplicationEndpointConfig(
+                    method="GET",
+                    url="/api/campuspc/apply/find",
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "全栈开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_dji_from_deliver_query_response(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["大疆", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return (
+                b'{"code":0,"msg":"success","data":{"code":0,"message":"","data":{'
+                b'"applications":[{"id":848985370,'
+                b'"jobTitle":"AI\\u5168\\u6808\\u5f00\\u53d1\\u5de5\\u7a0b\\u5e08\\uff08\\u6df1\\u5733\\uff09",'
+                b'"applied_at":"2026-09-20T04:42:33.000Z",'
+                b'"deliverTime":"2026-09-20",'
+                b'"stage":"\\u7b14\\u8bd5"}]}}}'
+            )
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "dji": SessionConfig(
+                company="dji",
+                enabled=True,
+                base_url="https://apply.careers.dji.com",
+                headers={"cookie": "session=example"},
+                applications=ApplicationEndpointConfig(
+                    method="GET",
+                    url="/api/deliver-query",
+                    items_path="data.data.applications",
+                    job_title_path="jobTitle",
+                    status_path="stage",
+                    id_path="id",
+                ),
+                status_map={"笔试": ApplicationStatus.WRITTEN_TEST},
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI全栈开发工程师（深圳）"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_tencent_from_apply_process_response(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["腾讯", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return (
+                b'{"message":"","status":0,"data":{"resumeId":3567507,'
+                b'"currentStatus":{"status":2,"applyProcessType":4},'
+                b'"assessmentInfo":{"status":3,'
+                b'"testAddress":"https://assessmenttalent-aptencent.ihr.tencent-cloud.com/assessment"},'
+                b'"currentWrittenTest":{"testType":null,"wTimeTxt":null,"linkAddr":null},'
+                b'"positionInfo":{"applyPositionTxt":"AI\\u5168\\u6808\\u5de5\\u7a0b\\u5e08"},'
+                b'"writtenTestInfo":{"status":0,"itemList":[]}}}'
+            )
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "tencent": SessionConfig(
+                company="tencent",
+                enabled=True,
+                base_url="https://join.qq.com",
+                headers={"cookie": "session=example"},
+                applications=ApplicationEndpointConfig(
+                    method="GET",
+                    url="/api/v1/apply/getApplyProcess?timestamp=1790849351836",
+                    items_path="data",
+                    job_title_path="positionInfo.applyPositionTxt",
+                    status_path="currentStatus.status",
+                    id_path="resumeId",
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI全栈工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "测评"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_manual_query_company_uses_capture(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["大疆", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "dji",
+            "provider": "moka",
+            "mode": "manual_query",
+            "pageUrl": "https://apply.careers.dji.com/candidate/applications/deliver-query/dji",
+            "capturedAt": "2026-10-01T00:00:00Z",
+            "requests": [
+                {
+                    "url": "https://apply.careers.dji.com/api/deliver-query",
+                    "method": "POST",
+                    "responseStatus": 200,
+                    "responseContentType": "application/json",
+                    "responseJson": {
+                        "data": {
+                            "data": {
+                                "applications": [
+                                    {
+                                        "id": 1,
+                                        "jobTitle": "AI全栈开发工程师（深圳）",
+                                        "stage": "笔试",
+                                        "applied_at": "2026-09-20T04:42:33.000Z",
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                }
+            ],
+        },
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "dji": SessionConfig(
+                company="dji",
+                enabled=True,
+                base_url="https://apply.careers.dji.com",
+                headers={},
+                mode="manual_query",
+                provider="moka",
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI全栈开发工程师（深圳）"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+
+
+def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["京东", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "jd",
+            "provider": "dom",
+            "mode": "manual_query",
+            "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",
+            "capturedAt": "2026-10-01T00:00:00Z",
+            "requests": [
+                {
+                    "url": "https://campus.jd.com/#dom-probe-1790854314693",
+                    "method": "DOM",
+                    "responseStatus": 0,
+                    "responseContentType": "application/job-excel-dom-probe+json",
+                    "responseJson": {
+                        "domProbe": True,
+                        "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",
+                        "lines": [
+                            {"index": 4, "text": "专场招聘会投递"},
+                            {"index": 5, "text": "后端开发工程师"},
+                            {"index": 10, "text": "投递"},
+                            {"index": 11, "text": "测评"},
+                            {"index": 12, "text": "笔试"},
+                            {"index": 13, "text": "AI面试"},
+                            {"index": 14, "text": "简历筛选"},
+                            {"index": 15, "text": "简历筛选中"},
+                            {"index": 17, "text": "面试"},
+                            {"index": 18, "text": "Offer"},
+                        ],
+                    },
+                }
+            ],
+        },
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "jd": SessionConfig(
+                company="jd",
+                enabled=True,
+                base_url="https://campus.jd.com",
+                headers={},
+                mode="manual_query",
+                provider="dom",
+            )
+        },
+        columns=ExcelColumns(),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+
+
+def test_sync_manual_query_without_capture_marks_needed(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["大疆", "占位"])
+    workbook.save(workbook_path)
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "dji": SessionConfig(
+                company="dji",
+                enabled=True,
+                base_url="https://apply.careers.dji.com",
+                headers={},
+                mode="manual_query",
+                provider="moka",
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=tmp_path / "captures",
+    )
+
+    assert summary.rows_updated == 0
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    sync_status_col = headers.index("同步状态") + 1
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "需要先在官网完成一次查询并保存抓包结果"
+

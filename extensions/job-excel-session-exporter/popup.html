@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Job Excel Capture</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Job Excel Capture</h1>
+      <p id="host">读取当前招聘官网</p>
+    </header>
+
+    <section class="summary">
+      <div>
+        <span>公司</span>
+        <strong id="company">识别中</strong>
+      </div>
+      <div>
+        <span>模式</span>
+        <strong id="mode">识别中</strong>
+      </div>
+      <div>
+        <span>候选结果</span>
+        <strong id="candidate-count">0</strong>
+      </div>
+    </section>
+
+    <button id="primary" class="primary">开始捕获</button>
+    <p id="status"></p>
+
+    <details>
+      <summary>设置</summary>
+      <label>
+        Helper 地址
+        <input id="helper-url" value="http://127.0.0.1:8765" />
+      </label>
+      <label>
+        Helper Token
+        <input id="helper-token" placeholder="启动 session-helper 后复制这里" />
+      </label>
+    </details>
+
+    <details>
+      <summary>高级详情</summary>
+      <div id="requests"></div>
+    </details>
+
+    <p class="warning">捕获内容可能包含 Cookie、手机号、验证码或 token，只保存在本机。</p>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

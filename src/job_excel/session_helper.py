@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from job_excel.capture_import import import_capture_payload, session_payload_from_capture
+from job_excel.fetch_import import FetchImportError, import_session_payload_to_sessions
+
+
+def run_session_helper_from_args(args: argparse.Namespace) -> None:
+    token = args.token or secrets.token_urlsafe(18)
+    sessions_path = args.sessions.resolve()
+
+    handler_type = _build_handler(sessions_path=sessions_path, token=token)
+    server = ThreadingHTTPServer((args.host, args.port), handler_type)
+
+    print("Session helper running")
+    print(f"URL: http://{args.host}:{args.port}")
+    print(f"Token: {token}")
+    print(f"Writing: {sessions_path}")
+    print("Press Ctrl+C to stop.")
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nSession helper stopped.")
+    finally:
+        server.server_close()
+
+
+def _build_handler(*, sessions_path: Path, token: str) -> type[BaseHTTPRequestHandler]:
+    captures_dir = sessions_path.parent / "captures"
+
+    class SessionHelperHandler(BaseHTTPRequestHandler):
+        server_version = "JobExcelSessionHelper/0.1"
+
+        def do_OPTIONS(self) -> None:
+            self._send_empty(204)
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                self._send_json(200, {"ok": True})
+                return
+            self._send_json(404, {"ok": False, "error": "not found"})
+
+        def do_POST(self) -> None:
+            if self.path not in {"/import-session", "/import-capture"}:
+                self._send_json(404, {"ok": False, "error": "not found"})
+                return
+
+            if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                self._send_json(403, {"ok": False, "error": "local requests only"})
+                return
+
+            content_length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(content_length)
+
+            if self.headers.get("X-Job-Excel-Token") != token:
+                self._send_json(401, {"ok": False, "error": "invalid token"})
+                return
+
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("payload must be an object")
+
+                if self.path == "/import-session":
+                    import_session_payload_to_sessions(
+                        payload=payload,
+                        sessions_path=sessions_path,
+                    )
+                    self._send_json(200, {"ok": True, "sessions": str(sessions_path)})
+                else:
+                    capture_path = import_capture_payload(
+                        payload=payload,
+                        captures_dir=captures_dir,
+                    )
+                    session_payload = session_payload_from_capture(payload)
+                    if session_payload is not None:
+                        import_session_payload_to_sessions(
+                            payload=session_payload,
+                            sessions_path=sessions_path,
+                        )
+                    self._send_json(200, {"ok": True, "capture": str(capture_path), "sessions": str(sessions_path)})
+            except (FetchImportError, ValueError, json.JSONDecodeError) as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+        def log_message(self, format: str, *args: object) -> None:
+            print(f"{self.address_string()} - {format % args}")
+
+        def _send_empty(self, status: int) -> None:
+            self.send_response(status)
+            self._send_cors_headers()
+            self.end_headers()
+
+        def _send_json(self, status: int, payload: dict[str, object]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Job-Excel-Token")
+
+    return SessionHelperHandler

@@ -1,0 +1,13 @@
+config/sessions.toml
+config/captures/*.json
+!config/captures/.gitkeep
+progress.xlsx
+.pytest_cache/
+.pytest-run-cache/
+.pytest-run-tmp/
+.tmp/
+.venv/
+*.tgz
+*.pyc
+__pycache__/
+src/*.egg-info/

@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from job_excel.adapters import build_default_registry
+from job_excel.capture import capture_path, inspect_capture, load_capture
+from job_excel.config import load_session_configs
+from job_excel.excel_sync import sync_workbook
+from job_excel.fetch_import import import_fetch_from_args
+from job_excel.models import ExcelColumns
+from job_excel.session_helper import run_session_helper_from_args
+
+
+def main() -> None:
+    args = parse_args()
+    if getattr(args, "command", None) == "import-fetch":
+        import_fetch_from_args(args)
+        print(f"Imported {args.company} fetch into {args.sessions}")
+        return
+    if getattr(args, "command", None) == "session-helper":
+        run_session_helper_from_args(args)
+        return
+    if getattr(args, "command", None) == "inspect-capture":
+        inspect_capture_from_args(args)
+        return
+
+    registry = build_default_registry()
+    sessions = load_session_configs(args.sessions)
+    columns = ExcelColumns(
+        company=args.company_column,
+        job_title=args.job_column,
+    )
+
+    summary = sync_workbook(
+        args.excel,
+        sheet_name=args.sheet,
+        registry=registry,
+        sessions=sessions,
+        columns=columns,
+        captures_dir=args.captures_dir,
+        dry_run=args.dry_run,
+    )
+
+    mode = "DRY RUN" if summary.dry_run else "UPDATED"
+    print(f"{mode}: {summary.workbook_path}")
+    print(f"Sheet: {summary.sheet_name}")
+    print(f"Rows seen: {summary.rows_seen}")
+    print(f"Rows updated: {summary.rows_updated}")
+    for message in summary.messages:
+        print(message)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Sync official campus application progress back to an existing Excel workbook."
+    )
+    subparsers = parser.add_subparsers(dest="command")
+
+    import_fetch = subparsers.add_parser(
+        "import-fetch",
+        help="Import a DevTools Copy as fetch snippet into sessions.toml.",
+    )
+    import_fetch.add_argument("--company", required=True, help="Company key, for example: kuaishou.")
+    import_fetch.add_argument(
+        "--fetch-file",
+        type=Path,
+        help="Path to a text file containing DevTools Copy as fetch output. Reads stdin when omitted.",
+    )
+    import_fetch.add_argument(
+        "--sessions",
+        type=Path,
+        default=Path("config") / "sessions.toml",
+        help="Path to local session/cookie config.",
+    )
+
+    session_helper = subparsers.add_parser(
+        "session-helper",
+        help="Run a local helper that lets the Chrome extension write sessions.toml.",
+    )
+    session_helper.add_argument("--host", default="127.0.0.1", help="Bind host. Keep the default for safety.")
+    session_helper.add_argument("--port", type=int, default=8765, help="Bind port.")
+    session_helper.add_argument(
+        "--sessions",
+        type=Path,
+        default=Path("config") / "sessions.toml",
+        help="Path to local session/cookie config.",
+    )
+    session_helper.add_argument("--token", help="Optional fixed helper token. Defaults to a generated token.")
+
+    inspect_capture_parser = subparsers.add_parser(
+        "inspect-capture",
+        help="Analyze a saved browser capture and print candidate application APIs.",
+    )
+    inspect_capture_parser.add_argument("--company", required=True, help="Company key, for example: dji.")
+    inspect_capture_parser.add_argument(
+        "--captures-dir",
+        type=Path,
+        default=Path("config") / "captures",
+        help="Directory containing <company>-latest.json capture files.",
+    )
+    inspect_capture_parser.add_argument("--capture", type=Path, help="Specific capture JSON file to inspect.")
+
+    parser.add_argument(
+        "--excel",
+        type=Path,
+        default=Path("progress.xlsx"),
+        help="Path to the existing Excel workbook. Defaults to progress.xlsx.",
+    )
+    parser.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
+    parser.add_argument(
+        "--sessions",
+        type=Path,
+        default=Path("config") / "sessions.toml",
+        help="Path to local session/cookie config.",
+    )
+    parser.add_argument(
+        "--captures-dir",
+        type=Path,
+        default=Path("config") / "captures",
+        help="Directory containing manual-query capture files.",
+    )
+    parser.add_argument("--company-column", default="公司", help="Column containing company names.")
+    parser.add_argument("--job-column", default="岗位", help="Column containing job titles.")
+    parser.add_argument("--dry-run", action="store_true", help="Run without saving workbook changes.")
+    args = parser.parse_args()
+    return args
+
+
+def inspect_capture_from_args(args: argparse.Namespace) -> None:
+    path = args.capture or capture_path(args.captures_dir, args.company)
+    if not path.exists():
+        print(f"Capture not found: {path}")
+        return
+
+    capture = load_capture(path)
+    candidates = inspect_capture(capture)
+    print(f"Capture: {path}")
+    if not candidates:
+        print("No application candidates found.")
+        return
+
+    for index, candidate in enumerate(candidates, start=1):
+        print(f"Candidate {index}:")
+        print(f"  method = {candidate.method}")
+        print(f"  url = {candidate.relative_url}")
+        print(f"  items_path = {candidate.items_path}")
+        print(f"  job_title_path = {candidate.job_title_path}")
+        print(f"  status_path = {candidate.status_path}")
+        if candidate.id_path:
+            print(f"  id_path = {candidate.id_path}")
+        print(f"  score = {candidate.score}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,65 @@
+{
+  "manifest_version": 3,
+  "name": "Job Excel Session Exporter",
+  "version": "0.1.0",
+  "description": "Export browser login sessions and recent API request headers for job-excel.",
+  "permissions": [
+    "activeTab",
+    "clipboardWrite",
+    "cookies",
+    "downloads",
+    "storage",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "https://campus.kuaishou.cn/*",
+    "https://campus.jd.com/*",
+    "https://*.jd.com/*",
+    "https://join.qq.com/*",
+    "https://hr.163.com/*",
+    "https://campus.163.com/*",
+    "https://we.dji.com/*",
+    "https://apply.careers.dji.com/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://campus.kuaishou.cn/*",
+        "https://campus.jd.com/*",
+        "https://*.jd.com/*",
+        "https://join.qq.com/*",
+        "https://hr.163.com/*",
+        "https://campus.163.com/*",
+        "https://we.dji.com/*",
+        "https://apply.careers.dji.com/*"
+      ],
+      "js": ["content_script.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["page_hook.js"],
+      "matches": [
+        "https://campus.kuaishou.cn/*",
+        "https://campus.jd.com/*",
+        "https://*.jd.com/*",
+        "https://join.qq.com/*",
+        "https://hr.163.com/*",
+        "https://campus.163.com/*",
+        "https://we.dji.com/*",
+        "https://apply.careers.dji.com/*"
+      ]
+    }
+  ],
+  "action": {
+    "default_title": "Export job-excel session",
+    "default_popup": "popup.html"
+  }
+}

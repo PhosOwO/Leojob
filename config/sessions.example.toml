@@ -1,0 +1,59 @@
+# Copy this file to sessions.toml and fill in real browser session data.
+# Do not commit real cookies.
+
+[tencent]
+enabled = false
+base_url = "https://join.qq.com"
+
+[tencent.headers]
+cookie = "TODO"
+user-agent = "TODO"
+
+[kuaishou]
+enabled = false
+base_url = "https://campus.kuaishou.cn"
+
+[kuaishou.headers]
+cookie = "TODO"
+user-agent = "TODO"
+
+[kuaishou.applications]
+method = "GET"
+url = "/recruit/campus/e/api/v1/apply/record/list?pageSize=0"
+source_url = "https://campus.kuaishou.cn/recruit/campus/e/#/campus/my-apply"
+
+[netease]
+enabled = false
+base_url = "https://hr.163.com"
+
+[netease.headers]
+cookie = "TODO"
+user-agent = "TODO"
+
+[jd]
+enabled = false
+base_url = "https://campus.jd.com"
+
+[jd.headers]
+cookie = "TODO"
+user-agent = "TODO"
+
+[dji]
+enabled = false
+mode = "manual_query"
+provider = "moka"
+base_url = "https://apply.careers.dji.com"
+
+[dji.headers]
+cookie = "TODO"
+user-agent = "TODO"
+
+[dji.applications]
+method = "POST"
+url = "/api/deliver-query"
+source_url = "https://apply.careers.dji.com/candidate/applications/deliver-query/dji"
+
+[dji.applications.payload]
+orgId = "dji"
+language = "zh-CN"
+
