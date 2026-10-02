@@ -6,9 +6,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
-from job_excel.dashboard import _build_handler, read_jd_matches, read_table
+from job_excel.dashboard import _build_handler, read_jd_matches, read_opportunities, read_table
 from job_excel.models import ExcelColumns
 
 
@@ -46,6 +46,28 @@ def test_dashboard_read_jd_matches_returns_matches(tmp_path: Path) -> None:
     assert payload["matches"][0]["company_label"] == "快手"
 
 
+def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Path) -> None:
+    path = tmp_path / "opportunities.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "27秋招正式批+提前批"
+    sheet.append(["说明"])
+    sheet.append(["公司名称", "开启时间", "所在行业", "类型", "招聘岗位", "工作地点", "投递链接"])
+    sheet.append(["祝各位同学一切顺利", "", "", "", "", "", ""])
+    sheet.append(["超研股份", "9.23", "互联网, 科技", "27秋招正式批", "软件研发类", "汕头", "https://example.com/a"])
+    sheet.append(["中国商飞公司", "9.23", "央国企", "27秋招正式批", "硬件工程类", "全国", "https://example.com/b"])
+    workbook.save(path)
+
+    payload = read_opportunities(path, "27秋招正式批+提前批")
+
+    assert payload["configured"] is True
+    assert payload["exists"] is True
+    assert payload["rows"][0]["company"] == "超研股份"
+    assert payload["rows"][0]["industries"] == ["互联网", "科技"]
+    assert {"industry": "科技", "count": 1} in payload["industry_counts"]
+    assert {"industry": "互联网", "count": 1} in payload["industry_counts"]
+
+
 def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -> None:
     workbook_path = tmp_path / "progress.xlsx"
     handler = _build_handler(
@@ -54,6 +76,8 @@ def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -
         sessions_path=tmp_path / "config" / "sessions.toml",
         captures_dir=tmp_path / "config" / "captures",
         jd_matches_path=tmp_path / "config" / "jd_matches.json",
+        opportunities_path=None,
+        opportunities_sheet=None,
         columns=ExcelColumns(),
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -77,6 +101,33 @@ def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -
         workbook = load_workbook(workbook_path)
         sheet = workbook.active
         assert [cell.value for cell in sheet[1]] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dashboard_opportunities_endpoint_returns_empty_when_unconfigured(tmp_path: Path) -> None:
+    handler = _build_handler(
+        excel_path=tmp_path / "progress.xlsx",
+        sheet_name=None,
+        sessions_path=tmp_path / "config" / "sessions.toml",
+        captures_dir=tmp_path / "config" / "captures",
+        jd_matches_path=tmp_path / "config" / "jd_matches.json",
+        opportunities_path=None,
+        opportunities_sheet=None,
+        columns=ExcelColumns(),
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/api/opportunities", timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        assert result["ok"] is True
+        assert result["opportunities"]["configured"] is False
+        assert result["opportunities"]["rows"] == []
     finally:
         server.shutdown()
         server.server_close()

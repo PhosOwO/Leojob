@@ -118,6 +118,16 @@ def parse_args() -> argparse.Namespace:
         default=Path("config") / "jd_matches.json",
         help="Path to collect-jds JSON output.",
     )
+    dashboard.add_argument(
+        "--opportunities-excel",
+        type=Path,
+        help="Path to the campus opportunity workbook used by the industry panel.",
+    )
+    dashboard.add_argument(
+        "--opportunities-sheet",
+        default="27秋招正式批+提前批",
+        help="Worksheet name for the industry opportunity panel.",
+    )
     dashboard.add_argument("--company-column", default="公司", help="Column containing company names.")
     dashboard.add_argument("--job-column", default="岗位", help="Column containing job titles.")
 
