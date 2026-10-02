@@ -5,6 +5,7 @@ description = "Lightweight campus application progress syncer for an existing Ex
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "cryptography>=41.0.0",
     "openpyxl>=3.1.0",
 ]
 

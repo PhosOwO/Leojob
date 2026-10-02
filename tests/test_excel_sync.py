@@ -27,6 +27,7 @@ def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> No
         registry=build_default_registry(),
         sessions={},
         columns=ExcelColumns(),
+        captures_dir=tmp_path / "captures",
     )
 
     assert summary.rows_seen == 1
@@ -314,6 +315,7 @@ def test_sync_treats_company_row_as_placeholder_and_writes_latest_official_appli
         registry=registry,
         sessions={},
         columns=ExcelColumns(job_title="岗位"),
+        captures_dir=tmp_path / "captures",
     )
 
     assert summary.rows_updated == 1
@@ -362,6 +364,7 @@ def test_sync_uses_job_column_alias_when_default_job_name_is_missing(tmp_path: P
         registry=registry,
         sessions={},
         columns=ExcelColumns(),
+        captures_dir=tmp_path / "captures",
     )
 
     assert summary.rows_updated == 1

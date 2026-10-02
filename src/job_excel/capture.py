@@ -114,6 +114,11 @@ def applications_from_capture(
     company: str,
     provider: str | None = None,
 ) -> list[RawApplication]:
+    if company == "netease":
+        netease_applications = _netease_applications_from_apply_find(capture, company=company)
+        if netease_applications:
+            return netease_applications
+
     if company == "jd" or provider == "dom":
         jd_applications = _jd_applications_from_dom_capture(capture, company=company)
         if jd_applications:
@@ -158,6 +163,46 @@ def applications_from_capture(
         )
 
     return applications
+
+
+def _netease_applications_from_apply_find(capture: dict[str, object], *, company: str) -> list[RawApplication]:
+    requests = capture.get("requests")
+    if not isinstance(requests, list):
+        return []
+
+    for request in requests:
+        if not isinstance(request, dict):
+            continue
+        if "/api/campuspc/apply/find" not in str(request.get("url") or ""):
+            continue
+        response_json = request.get("responseJson")
+        data = _get_path(response_json, "data")
+        if not isinstance(data, dict):
+            continue
+
+        applications: list[RawApplication] = []
+        for value in data.values():
+            if not isinstance(value, list):
+                continue
+            for item in value:
+                if not isinstance(item, dict):
+                    continue
+                title = _optional_string(item.get("applyPosition"))
+                if not title:
+                    continue
+                applications.append(
+                    RawApplication(
+                        company=company,
+                        job_title=title,
+                        raw_status=_optional_string(item.get("applyStatusValue")) or "UNKNOWN",
+                        source_id=_optional_string(item.get("id")),
+                        source_url=str(capture.get("pageUrl") or request.get("url") or ""),
+                        extra=item,
+                    )
+                )
+        if applications:
+            return applications
+    return []
 
 
 def tencent_application_from_process(

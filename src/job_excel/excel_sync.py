@@ -122,7 +122,7 @@ def sync_workbook(
             ):
                 adapter_errors[resolved_company] = SyncIssue(
                     code="CAPTURE_NO_APPLICATIONS",
-                    message="抓包结果中未找到投递记录",
+                    message="抓包未找到投递记录",
                 )
 
         if resolved_company in adapter_errors:

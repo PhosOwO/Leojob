@@ -21,6 +21,7 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
     excel_path = args.excel.resolve()
     sessions_path = args.sessions.resolve()
     captures_dir = args.captures_dir.resolve()
+    jd_matches_path = args.jd_matches.resolve()
     columns = ExcelColumns(
         company=args.company_column,
         job_title=args.job_column,
@@ -31,6 +32,7 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
         sheet_name=args.sheet,
         sessions_path=sessions_path,
         captures_dir=captures_dir,
+        jd_matches_path=jd_matches_path,
         columns=columns,
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
@@ -54,6 +56,7 @@ def _build_handler(
     sheet_name: str | None,
     sessions_path: Path,
     captures_dir: Path,
+    jd_matches_path: Path,
     columns: ExcelColumns,
 ) -> type[BaseHTTPRequestHandler]:
     class DashboardHandler(BaseHTTPRequestHandler):
@@ -65,7 +68,14 @@ def _build_handler(
                 self._send_html(200, _html_page())
                 return
             if route == "/api/table":
-                self._send_json(200, {"ok": True, "table": read_table(excel_path, sheet_name)})
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "table": read_table(excel_path, sheet_name),
+                        "jd_matches": read_jd_matches(jd_matches_path),
+                    },
+                )
                 return
             if route == "/health":
                 self._send_json(200, {"ok": True})
@@ -96,10 +106,19 @@ def _build_handler(
                         "ok": True,
                         "summary": summary_to_payload(summary),
                         "table": read_table(excel_path, sheet_name),
+                        "jd_matches": read_jd_matches(jd_matches_path),
                     },
                 )
             except Exception as exc:
-                self._send_json(500, {"ok": False, "error": str(exc), "table": read_table(excel_path, sheet_name)})
+                self._send_json(
+                    500,
+                    {
+                        "ok": False,
+                        "error": str(exc),
+                        "table": read_table(excel_path, sheet_name),
+                        "jd_matches": read_jd_matches(jd_matches_path),
+                    },
+                )
 
         def log_message(self, format: str, *args: object) -> None:
             print(f"{self.address_string()} - {format % args}")
@@ -161,6 +180,18 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
         "headers": headers,
         "rows": rows,
     }
+
+
+def read_jd_matches(path: Path) -> dict[str, object]:
+    if not path.exists():
+        return {"exists": False, "matches": []}
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        return {"exists": True, "matches": []}
+
+    matches = [item for item in data if isinstance(item, dict)]
+    return {"exists": True, "matches": matches}
 
 
 def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
@@ -266,6 +297,101 @@ def _html_page() -> str:
       z-index: 1;
     }
     tr:last-child td { border-bottom: 0; }
+    tr.is-selected td {
+      background: #f8fbfc;
+    }
+    .jd-toggle {
+      border: 0;
+      background: transparent;
+      color: #52616b;
+      width: 24px;
+      min-height: 24px;
+      padding: 0;
+      border-radius: 4px;
+      font-weight: 700;
+      font-size: 15px;
+      line-height: 1;
+    }
+    .jd-toggle.has-match {
+      color: #155e75;
+    }
+    .jd-toggle[aria-expanded="true"] {
+      background: #e7f1f4;
+      color: #155e75;
+    }
+    .job-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .job-title {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .job-cell .jd-toggle {
+      flex: 0 0 auto;
+    }
+    .jd-panel-cell {
+      padding: 0;
+      background: #fbfcfd;
+    }
+    .jd-panel {
+      display: grid;
+      gap: 14px;
+      padding: 18px 20px 20px;
+      border-top: 1px solid #dfe7ee;
+    }
+    .jd-panel-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .jd-title {
+      margin: 0 0 6px;
+      font-size: 18px;
+      line-height: 1.35;
+    }
+    .jd-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      color: #50616d;
+      font-size: 13px;
+    }
+    .jd-meta span {
+      border: 1px solid #d9e2ea;
+      border-radius: 999px;
+      padding: 3px 8px;
+      background: #fff;
+    }
+    .jd-link {
+      flex: 0 0 auto;
+      color: #155e75;
+      font-size: 14px;
+      text-decoration: none;
+      font-weight: 700;
+    }
+    .jd-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .jd-section {
+      min-width: 0;
+    }
+    .jd-section h3 {
+      margin: 0 0 8px;
+      color: #22313b;
+      font-size: 14px;
+    }
+    .jd-text {
+      margin: 0;
+      color: #2f3f4a;
+      font-size: 14px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+    }
     .empty {
       padding: 24px 12px;
       color: #6b7780;
@@ -278,6 +404,10 @@ def _html_page() -> str:
         flex-direction: column;
       }
       button { width: 100%; }
+      .job-cell .jd-toggle { width: 24px; }
+      .jd-grid { grid-template-columns: 1fr; }
+      .jd-panel-header { flex-direction: column; }
+      .jd-link { align-self: flex-start; }
     }
   </style>
 </head>
@@ -300,11 +430,14 @@ def _html_page() -> str:
     const button = document.querySelector("#syncButton");
     const tableHead = document.querySelector("#tableHead");
     const tableBody = document.querySelector("#tableBody");
+    let jdMatches = [];
+    let expandedKey = "";
 
     async function loadTable() {
       const response = await fetch("/api/table");
       const result = await response.json();
       if (!result.ok) throw new Error(result.error || "读取失败");
+      jdMatches = result.jd_matches.matches || [];
       renderTable(result.table);
       statusEl.textContent = result.table.exists ? "表格已加载" : "还没有 progress.xlsx，点击同步后会自动创建表头";
     }
@@ -316,6 +449,7 @@ def _html_page() -> str:
         const response = await fetch("/api/sync", { method: "POST" });
         const result = await response.json();
         if (!result.ok) throw new Error(result.error || "同步失败");
+        jdMatches = result.jd_matches.matches || [];
         renderTable(result.table);
         const summary = result.summary;
         statusEl.textContent = `已同步，看到 ${summary.rows_seen} 行，更新 ${summary.rows_updated} 行`;
@@ -349,15 +483,154 @@ def _html_page() -> str:
         return;
       }
 
-      for (const values of table.rows) {
+      table.rows.forEach((values, index) => {
+        const rowKey = rowIdentity(table.headers, values, index);
+        const match = findMatch(table.headers, values);
         const row = document.createElement("tr");
-        for (const value of values) {
+        if (expandedKey === rowKey) row.classList.add("is-selected");
+
+        values.forEach((value, valueIndex) => {
           const td = document.createElement("td");
-          td.textContent = value;
+          if (table.headers[valueIndex] === "岗位") {
+            td.appendChild(renderJobCell(value, table, rowKey, match));
+          } else {
+            td.textContent = value;
+          }
           row.appendChild(td);
-        }
+        });
         tableBody.appendChild(row);
+
+        if (expandedKey === rowKey) {
+          tableBody.appendChild(renderJdRow(table.headers.length, match));
+        }
+      });
+    }
+
+    function renderJobCell(value, table, rowKey, match) {
+      const wrap = document.createElement("div");
+      wrap.className = "job-cell";
+      const title = document.createElement("span");
+      title.className = "job-title";
+      title.textContent = value;
+
+      const toggle = document.createElement("button");
+      toggle.className = "jd-toggle";
+      if (match) toggle.classList.add("has-match");
+      toggle.type = "button";
+      const isExpanded = expandedKey === rowKey;
+      toggle.textContent = isExpanded ? "▾" : "▸";
+      toggle.setAttribute("aria-expanded", String(isExpanded));
+      toggle.title = match ? "查看 JD" : "暂无 JD 匹配";
+      toggle.addEventListener("click", () => {
+        expandedKey = expandedKey === rowKey ? "" : rowKey;
+        renderTable(table);
+      });
+      wrap.appendChild(toggle);
+      wrap.appendChild(title);
+      return wrap;
+    }
+
+    function renderJdRow(colSpan, match) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.className = "jd-panel-cell";
+      cell.colSpan = colSpan;
+      cell.appendChild(renderJdPanel(match));
+      row.appendChild(cell);
+      return row;
+    }
+
+    function renderJdPanel(match) {
+      const panel = document.createElement("section");
+      panel.className = "jd-panel";
+
+      if (!match) {
+        const empty = document.createElement("p");
+        empty.className = "jd-text";
+        empty.textContent = "还没有 JD 匹配结果。可以先运行 collect-jds 生成 config/jd_matches.json。";
+        panel.appendChild(empty);
+        return panel;
       }
+
+      const header = document.createElement("div");
+      header.className = "jd-panel-header";
+      const titleWrap = document.createElement("div");
+      const title = document.createElement("h2");
+      title.className = "jd-title";
+      title.textContent = match.matched_title || match.applied_title || "未命名岗位";
+      titleWrap.appendChild(title);
+      titleWrap.appendChild(renderMeta(match));
+      header.appendChild(titleWrap);
+      if (match.job_url) {
+        const link = document.createElement("a");
+        link.className = "jd-link";
+        link.href = match.job_url;
+        link.target = "_blank";
+        link.rel = "noreferrer";
+        link.textContent = "打开官网";
+        header.appendChild(link);
+      }
+      panel.appendChild(header);
+
+      const grid = document.createElement("div");
+      grid.className = "jd-grid";
+      appendSection(grid, "职责", match.responsibilities || match.description);
+      appendSection(grid, "要求", match.requirements);
+      if (match.bonus) appendSection(grid, "加分项", match.bonus);
+      panel.appendChild(grid);
+
+      return panel;
+    }
+
+    function renderMeta(match) {
+      const meta = document.createElement("div");
+      meta.className = "jd-meta";
+      const items = [
+        match.project || "",
+        match.location || "",
+        match.department || "",
+      ].filter(Boolean);
+      for (const item of items) {
+        const span = document.createElement("span");
+        span.textContent = item;
+        meta.appendChild(span);
+      }
+      return meta;
+    }
+
+    function appendSection(parent, headingText, bodyText) {
+      if (!bodyText) return;
+      const section = document.createElement("div");
+      section.className = "jd-section";
+      const heading = document.createElement("h3");
+      heading.textContent = headingText;
+      const body = document.createElement("p");
+      body.className = "jd-text";
+      body.textContent = bodyText;
+      section.appendChild(heading);
+      section.appendChild(body);
+      parent.appendChild(section);
+    }
+
+    function findMatch(headers, values) {
+      const company = valueByHeader(headers, values, "公司");
+      const title = valueByHeader(headers, values, "岗位");
+      const key = normalize(`${company}|${title}`);
+      return jdMatches.find(match => normalize(`${match.company_label || match.company}|${match.applied_title}`) === key)
+        || jdMatches.find(match => normalize(`${match.company_label || match.company}|${match.matched_title || ""}`) === key);
+    }
+
+    function valueByHeader(headers, values, name) {
+      const index = headers.indexOf(name);
+      return index >= 0 ? values[index] || "" : "";
+    }
+
+    function rowIdentity(headers, values, index) {
+      return `${index}:${valueByHeader(headers, values, "公司")}:${valueByHeader(headers, values, "岗位")}`;
+    }
+
+    function normalize(value) {
+      return String(value || "").toLowerCase().replace(/\\s+/g, "");
     }
 
     button.addEventListener("click", syncNow);

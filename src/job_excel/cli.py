@@ -8,6 +8,7 @@ from job_excel.capture import applications_from_capture, capture_path, inspect_c
 from job_excel.config import load_session_configs
 from job_excel.dashboard import run_dashboard_from_args
 from job_excel.excel_sync import sync_workbook
+from job_excel.jd_collect import run_collect_jds_from_args
 from job_excel.models import ExcelColumns
 from job_excel.session_helper import run_session_helper_from_args
 
@@ -22,6 +23,9 @@ def main() -> None:
         return
     if getattr(args, "command", None) == "dashboard":
         run_dashboard_from_args(args)
+        return
+    if getattr(args, "command", None) == "collect-jds":
+        run_collect_jds_from_args(args)
         return
 
     registry = build_default_registry()
@@ -108,8 +112,48 @@ def parse_args() -> argparse.Namespace:
         default=Path("config") / "captures",
         help="Directory containing manual-query capture files.",
     )
+    dashboard.add_argument(
+        "--jd-matches",
+        type=Path,
+        default=Path("config") / "jd_matches.json",
+        help="Path to collect-jds JSON output.",
+    )
     dashboard.add_argument("--company-column", default="公司", help="Column containing company names.")
     dashboard.add_argument("--job-column", default="岗位", help="Column containing job titles.")
+
+    collect_jds = subparsers.add_parser(
+        "collect-jds",
+        help="Experimentally collect official JD matches for current applications.",
+    )
+    collect_jds.add_argument(
+        "--excel",
+        type=Path,
+        default=Path("progress.xlsx"),
+        help="Path to the Excel workbook. Defaults to progress.xlsx.",
+    )
+    collect_jds.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
+    collect_jds.add_argument(
+        "--captures-dir",
+        type=Path,
+        default=Path("config") / "captures",
+        help="Directory containing <company>-latest.json capture files.",
+    )
+    collect_jds.add_argument("--company-column", default="公司", help="Column containing company names.")
+    collect_jds.add_argument("--job-column", default="岗位", help="Column containing job titles.")
+    collect_jds.add_argument("--status-column", default="官网进度", help="Column containing official status.")
+    collect_jds.add_argument(
+        "--output",
+        type=Path,
+        default=Path("config") / "jd_matches.json",
+        help="JSON output path.",
+    )
+    collect_jds.add_argument(
+        "--markdown",
+        type=Path,
+        default=Path("config") / "jd_matches.md",
+        help="Markdown output path.",
+    )
+    collect_jds.add_argument("--timeout", type=int, default=30, help="HTTP timeout in seconds.")
 
     parser.add_argument(
         "--excel",

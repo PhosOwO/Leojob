@@ -31,10 +31,11 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 http://127.0.0.1:8770
 ```
 
-页面目前只有两个功能：
+页面目前支持：
 
 - 显示当前投递表
 - 点击「同步」
+- 点击投递行左侧的「JD」展开对应官网 JD
 
 如果默认数据文件 `progress.xlsx` 不存在，第一次同步会自动创建：
 
@@ -98,6 +99,21 @@ config/captures/<company>-latest.json
 .\.venv\Scripts\job-excel-sync.exe inspect-capture --company jd
 ```
 
+补全已投递岗位的官网 JD：
+
+```powershell
+.\.venv\Scripts\job-excel-sync.exe collect-jds
+```
+
+该命令会生成：
+
+```text
+config/jd_matches.json
+config/jd_matches.md
+```
+
+dashboard 默认读取 `config/jd_matches.json`，并在投递行展开后展示职责、要求、候选岗位和官网链接。
+
 ## 当前支持
 
 - 腾讯、快手、网易：优先走已捕获的官网 API。
@@ -113,6 +129,8 @@ config/captures/<company>-latest.json
 progress.xlsx
 config/sessions.toml
 config/captures/*.json
+config/jd_matches.json
+config/jd_matches.md
 ```
 
 ## 边界

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from job_excel.dashboard import _build_handler, read_table
+from job_excel.dashboard import _build_handler, read_jd_matches, read_table
 from job_excel.models import ExcelColumns
 
 
@@ -23,6 +23,29 @@ def test_dashboard_read_table_returns_default_headers_when_workbook_is_missing(t
     }
 
 
+def test_dashboard_read_jd_matches_returns_matches(tmp_path: Path) -> None:
+    path = tmp_path / "jd_matches.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "company": "kuaishou",
+                    "company_label": "快手",
+                    "applied_title": "AI Agent 全栈工程师-音视频方向",
+                    "status": "matched_exact",
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    payload = read_jd_matches(path)
+
+    assert payload["exists"] is True
+    assert payload["matches"][0]["company_label"] == "快手"
+
+
 def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -> None:
     workbook_path = tmp_path / "progress.xlsx"
     handler = _build_handler(
@@ -30,6 +53,7 @@ def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -
         sheet_name=None,
         sessions_path=tmp_path / "config" / "sessions.toml",
         captures_dir=tmp_path / "config" / "captures",
+        jd_matches_path=tmp_path / "config" / "jd_matches.json",
         columns=ExcelColumns(),
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -47,6 +71,7 @@ def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -
         assert result["ok"] is True
         assert result["summary"]["rows_seen"] == 0
         assert result["table"]["headers"] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+        assert result["jd_matches"] == {"exists": False, "matches": []}
         assert workbook_path.exists()
 
         workbook = load_workbook(workbook_path)
