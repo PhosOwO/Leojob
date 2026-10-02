@@ -119,6 +119,18 @@ def parse_args() -> argparse.Namespace:
         help="Path to collect-jds JSON output.",
     )
     dashboard.add_argument(
+        "--jd-categories",
+        type=Path,
+        default=Path("config") / "jd_categories.json",
+        help="Path to cached JD category analysis.",
+    )
+    dashboard.add_argument(
+        "--llm-config",
+        type=Path,
+        default=Path("config") / "llm.toml",
+        help="Path to local LLM config. Environment variables override this file.",
+    )
+    dashboard.add_argument(
         "--opportunities-excel",
         type=Path,
         help="Path to the campus opportunity workbook used by the industry panel.",

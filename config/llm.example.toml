@@ -1,0 +1,7 @@
+# Copy this file to llm.toml and fill in your local model credentials.
+# Do not commit llm.toml.
+
+base_url = "https://api.openai.com/v1"
+api_key = "TODO"
+model = "gpt-4.1-mini"
+timeout_seconds = 60

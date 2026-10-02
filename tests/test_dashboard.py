@@ -76,6 +76,8 @@ def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -
         sessions_path=tmp_path / "config" / "sessions.toml",
         captures_dir=tmp_path / "config" / "captures",
         jd_matches_path=tmp_path / "config" / "jd_matches.json",
+        jd_categories_path=tmp_path / "config" / "jd_categories.json",
+        llm_config_path=tmp_path / "config" / "llm.toml",
         opportunities_path=None,
         opportunities_sheet=None,
         columns=ExcelColumns(),
@@ -113,6 +115,8 @@ def test_dashboard_opportunities_endpoint_returns_empty_when_unconfigured(tmp_pa
         sessions_path=tmp_path / "config" / "sessions.toml",
         captures_dir=tmp_path / "config" / "captures",
         jd_matches_path=tmp_path / "config" / "jd_matches.json",
+        jd_categories_path=tmp_path / "config" / "jd_categories.json",
+        llm_config_path=tmp_path / "config" / "llm.toml",
         opportunities_path=None,
         opportunities_sheet=None,
         columns=ExcelColumns(),
@@ -128,6 +132,66 @@ def test_dashboard_opportunities_endpoint_returns_empty_when_unconfigured(tmp_pa
         assert result["ok"] is True
         assert result["opportunities"]["configured"] is False
         assert result["opportunities"]["rows"] == []
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dashboard_categories_endpoint_returns_cached_categories(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "jd_matches.json").write_text(
+        json.dumps(
+            [
+                {
+                    "company_label": "腾讯",
+                    "applied_title": "AI全栈工程师",
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (config_dir / "jd_categories.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "ai_agent",
+                    "label": "AI Agent",
+                    "summary": "强调 Agent。",
+                    "common_requirements": ["Agent"],
+                    "representative_job_keys": ["腾讯|AI全栈工程师"],
+                    "job_keys": ["腾讯|AI全栈工程师"],
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    handler = _build_handler(
+        excel_path=tmp_path / "progress.xlsx",
+        sheet_name=None,
+        sessions_path=config_dir / "sessions.toml",
+        captures_dir=config_dir / "captures",
+        jd_matches_path=config_dir / "jd_matches.json",
+        jd_categories_path=config_dir / "jd_categories.json",
+        llm_config_path=config_dir / "llm.toml",
+        opportunities_path=None,
+        opportunities_sheet=None,
+        columns=ExcelColumns(),
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/api/jd/categories", timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        assert result["ok"] is True
+        assert result["categories"][0]["label"] == "AI Agent"
+        assert result["categories"][0]["jd_count"] == 1
+        assert result["categories"][0]["all_jds"][0]["job_key"] == "腾讯|AI全栈工程师"
     finally:
         server.shutdown()
         server.server_close()

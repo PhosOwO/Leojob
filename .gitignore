@@ -1,6 +1,8 @@
 config/sessions.toml
+config/llm.toml
 config/captures/*.json
 !config/captures/.gitkeep
+config/jd_categories.json
 progress.xlsx
 .pytest_cache/
 .pytest-run-cache/

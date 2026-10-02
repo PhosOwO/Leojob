@@ -35,6 +35,7 @@ http://127.0.0.1:8770
 
 - 显示当前投递表
 - 在「行业机会」tab 按行业浏览校招机会和投递链接
+- 在「简历分析」tab 基于已有 JD 分类生成方向简历建议
 - 点击「同步」
 - 点击投递行左侧的「JD」展开对应官网 JD
 
@@ -123,6 +124,37 @@ config/jd_matches.md
 
 dashboard 默认读取 `config/jd_matches.json`，并在投递行展开后展示职责、要求、候选岗位和官网链接。
 
+## 简历分析
+
+简历分析不是为每个 JD 生成一份新简历，而是先根据已有 JD 归纳岗位类型，再针对某一类 JD 生成方向简历建议。
+
+先创建本地大模型配置：
+
+```powershell
+Copy-Item config\llm.example.toml config\llm.toml
+```
+
+然后编辑 `config/llm.toml`：
+
+```toml
+base_url = "https://api.openai.com/v1"
+api_key = "..."
+model = "gpt-4.1-mini"
+timeout_seconds = 60
+```
+
+也可以使用环境变量临时覆盖配置文件：`JOB_EXCEL_LLM_API_KEY`、`JOB_EXCEL_LLM_BASE_URL`、`JOB_EXCEL_LLM_MODEL`、`JOB_EXCEL_LLM_TIMEOUT_SECONDS`。
+
+使用流程：
+
+1. 先运行 `collect-jds`，确保已有 `config/jd_matches.json`。
+2. 启动 dashboard，打开「简历分析」tab。
+3. 点击「刷新分类」，系统会从已有 JD 归纳岗位类型，并写入 `config/jd_categories.json`。
+4. 选择一个岗位类型，粘贴当前母版简历。
+5. 点击「生成建议」，查看推荐投递 / 建议修改、建议简历版本、应突出经历和局部改写建议。
+
+简历原文默认不保存，只用于本次请求和页面展示。刷新页面或点击「清除」后，页面内输入和分析结果会被清空。
+
 ## 当前支持
 
 - 腾讯、快手、网易：优先走已捕获的官网 API。
@@ -138,8 +170,10 @@ dashboard 默认读取 `config/jd_matches.json`，并在投递行展开后展示
 progress.xlsx
 config/sessions.toml
 config/captures/*.json
+config/llm.toml
 config/jd_matches.json
 config/jd_matches.md
+config/jd_categories.json
 ```
 
 ## 边界

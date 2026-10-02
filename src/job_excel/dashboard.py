@@ -13,7 +13,11 @@ from openpyxl import load_workbook
 from job_excel.adapters import build_default_registry
 from job_excel.config import load_session_configs
 from job_excel.excel_sync import SyncSummary, sync_workbook
+from job_excel.jd_categories import category_payload, read_jd_categories, regenerate_jd_categories
 from job_excel.models import ExcelColumns
+from job_excel.resume_category_advice import generate_category_advice
+from job_excel.resume_jd import read_job_digests
+from job_excel.resume_llm import ResumeLlmError
 
 
 DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
@@ -24,6 +28,8 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
     sessions_path = args.sessions.resolve()
     captures_dir = args.captures_dir.resolve()
     jd_matches_path = args.jd_matches.resolve()
+    jd_categories_path = args.jd_categories.resolve()
+    llm_config_path = args.llm_config.resolve()
     opportunities_path = args.opportunities_excel.resolve() if args.opportunities_excel else None
     columns = ExcelColumns(
         company=args.company_column,
@@ -36,6 +42,8 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
         sessions_path=sessions_path,
         captures_dir=captures_dir,
         jd_matches_path=jd_matches_path,
+        jd_categories_path=jd_categories_path,
+        llm_config_path=llm_config_path,
         opportunities_path=opportunities_path,
         opportunities_sheet=args.opportunities_sheet,
         columns=columns,
@@ -62,6 +70,8 @@ def _build_handler(
     sessions_path: Path,
     captures_dir: Path,
     jd_matches_path: Path,
+    jd_categories_path: Path,
+    llm_config_path: Path,
     opportunities_path: Path | None,
     opportunities_sheet: str | None,
     columns: ExcelColumns,
@@ -93,6 +103,9 @@ def _build_handler(
                     },
                 )
                 return
+            if route == "/api/jd/categories":
+                self._send_json(200, {"ok": True, "categories": read_categories(jd_matches_path, jd_categories_path)})
+                return
             if route == "/health":
                 self._send_json(200, {"ok": True})
                 return
@@ -100,12 +113,54 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route != "/api/sync":
+            if route not in {"/api/sync", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
             if self.client_address[0] not in {"127.0.0.1", "::1"}:
                 self._send_json(403, {"ok": False, "error": "local requests only"})
+                return
+
+            if route == "/api/jd/categories/regenerate":
+                try:
+                    categories = regenerate_jd_categories(
+                        jd_matches_path=jd_matches_path,
+                        categories_path=jd_categories_path,
+                        llm_config_path=llm_config_path,
+                    )
+                    jobs = read_job_digests(jd_matches_path)
+                    self._send_json(200, {"ok": True, "categories": [category_payload(item, jobs) for item in categories]})
+                except ResumeLlmError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/resume/category-advice":
+                try:
+                    payload = self._read_json_body()
+                    category_id = str(payload.get("category_id") or "").strip()
+                    resume_text = str(payload.get("resume_text") or "").strip()
+                    if not category_id:
+                        self._send_json(400, {"ok": False, "error": "请选择岗位分类。"})
+                        return
+                    if not resume_text:
+                        self._send_json(400, {"ok": False, "error": "请粘贴简历内容。"})
+                        return
+                    result = generate_category_advice(
+                        category_id=category_id,
+                        resume_text=resume_text,
+                        jd_matches_path=jd_matches_path,
+                        categories_path=jd_categories_path,
+                        llm_config_path=llm_config_path,
+                    )
+                    self._send_json(200, {"ok": True, **result})
+                except ResumeLlmError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
                 return
 
             try:
@@ -154,6 +209,14 @@ def _build_handler(
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+
+        def _read_json_body(self) -> dict[str, object]:
+            length = int(self.headers.get("Content-Length") or "0")
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8")
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
 
     return DashboardHandler
 
@@ -277,6 +340,12 @@ def read_opportunities(path: Path | None, sheet_name: str | None) -> dict[str, o
         "rows": rows,
         "industry_counts": industry_counts,
     }
+
+
+def read_categories(jd_matches_path: Path, jd_categories_path: Path) -> list[dict[str, object]]:
+    jobs = read_job_digests(jd_matches_path)
+    categories = read_jd_categories(jd_categories_path)
+    return [category_payload(category, jobs) for category in categories]
 
 
 def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
@@ -547,6 +616,128 @@ def _html_page() -> str:
       display: grid;
       gap: 10px;
     }
+    .resume-body {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 16px;
+      padding: 16px 18px 18px;
+    }
+    .resume-sidebar,
+    .resume-main {
+      min-width: 0;
+    }
+    .resume-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .resume-actions button,
+    .resume-input-actions button,
+    .resume-toolbar button {
+      width: auto;
+      min-height: 34px;
+      margin: 0;
+      padding: 0 12px;
+      font-size: 13px;
+    }
+    .category-list,
+    .advice-sections {
+      display: grid;
+      gap: 10px;
+    }
+    .category-item,
+    .advice-item,
+    .parsed-block {
+      border: 1px solid #e1e8ef;
+      border-radius: var(--pico-border-radius);
+      background: #fff;
+      padding: 12px;
+    }
+    .category-item {
+      cursor: pointer;
+    }
+    .category-item[aria-selected="true"] {
+      border-color: #9cc7d4;
+      background: #f3fafc;
+    }
+    .category-item h3,
+    .advice-item h3,
+    .parsed-block h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .category-item p,
+    .advice-item p,
+    .parsed-block p {
+      margin: 0;
+      color: var(--muted-text);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .jd-mini-list {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      color: #40535f;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .resume-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .resume-file-panel {
+      display: grid;
+      gap: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+      border: 1px solid #e1e8ef;
+      border-radius: var(--pico-border-radius);
+      background: #fff;
+    }
+    .resume-file-name {
+      margin: 0;
+      color: var(--muted-text);
+      font-size: 13px;
+    }
+    #resumeFile {
+      display: none;
+    }
+    #deleteResumeButton {
+      border-color: #e6b7b7;
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+    #deleteResumeButton:hover {
+      border-color: #d78f8f;
+      background: #f9dada;
+    }
+    .decision-pill {
+      display: inline-flex;
+      width: fit-content;
+      border-radius: 999px;
+      padding: 4px 9px;
+      margin-bottom: 8px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .decision-pill.recommend {
+      background: var(--success-bg);
+      color: var(--success-text);
+    }
+    .decision-pill.revise {
+      background: var(--warning-bg);
+      color: var(--warning-text);
+    }
+    .advice-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
     .opportunity-item {
       margin: 0;
       padding: 12px;
@@ -767,6 +958,10 @@ def _html_page() -> str:
       .opportunity-toolbar {
         grid-template-columns: 1fr;
       }
+      .resume-body,
+      .advice-grid {
+        grid-template-columns: 1fr;
+      }
       .job-cell .jd-toggle { width: 28px; }
       .jd-grid { grid-template-columns: 1fr; }
       .jd-panel-header { flex-direction: column; }
@@ -789,6 +984,7 @@ def _html_page() -> str:
     <nav class="view-tabs" role="tablist" aria-label="Dashboard 视图">
       <button id="progressTab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="progressPanel">投递进度</button>
       <button id="opportunitiesTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="opportunitiesPanel">行业机会</button>
+      <button id="resumeTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="resumePanel">简历分析</button>
     </nav>
     <section id="progressPanel" class="dashboard-panel tab-panel" aria-labelledby="progressTab" role="tabpanel">
       <div class="panel-header">
@@ -827,6 +1023,34 @@ def _html_page() -> str:
           <div id="opportunityList" class="opportunity-list"></div>
         </div>
       </section>
+    <section id="resumePanel" class="dashboard-panel tab-panel" aria-labelledby="resumeTab" role="tabpanel" hidden>
+      <div class="panel-header">
+        <div>
+          <h2>简历分析</h2>
+        </div>
+        <span id="resumeCategoryCount" class="table-count">0 类</span>
+      </div>
+      <div class="resume-body">
+        <aside class="resume-sidebar">
+          <div class="resume-actions">
+            <button id="refreshCategoriesButton" type="button">刷新分类</button>
+          </div>
+          <div id="categoryList" class="category-list"></div>
+        </aside>
+        <section class="resume-main">
+          <div class="resume-file-panel">
+            <input id="resumeFile" type="file" accept=".txt,.md,text/plain,text/markdown">
+            <p id="resumeFileName" class="resume-file-name">未选择文件</p>
+            <div class="resume-toolbar">
+              <button id="uploadResumeButton" type="button">上传</button>
+              <button id="generateAdviceButton" type="button">建立分析</button>
+              <button id="deleteResumeButton" type="button">删除</button>
+            </div>
+          </div>
+          <div id="adviceOutput" class="advice-sections"></div>
+        </section>
+      </div>
+    </section>
   </main>
   <script>
     const statusEl = document.querySelector("#status");
@@ -834,8 +1058,10 @@ def _html_page() -> str:
     const button = document.querySelector("#syncButton");
     const progressTab = document.querySelector("#progressTab");
     const opportunitiesTab = document.querySelector("#opportunitiesTab");
+    const resumeTab = document.querySelector("#resumeTab");
     const progressPanel = document.querySelector("#progressPanel");
     const opportunitiesPanel = document.querySelector("#opportunitiesPanel");
+    const resumePanel = document.querySelector("#resumePanel");
     const opportunityCount = document.querySelector("#opportunityCount");
     const opportunitySummary = document.querySelector("#opportunitySummary");
     const opportunitySearch = document.querySelector("#opportunitySearch");
@@ -845,8 +1071,22 @@ def _html_page() -> str:
     const tableCount = document.querySelector("#tableCount");
     const tableHead = document.querySelector("#tableHead");
     const tableBody = document.querySelector("#tableBody");
+    const refreshCategoriesButton = document.querySelector("#refreshCategoriesButton");
+    const resumeCategoryCount = document.querySelector("#resumeCategoryCount");
+    const categoryList = document.querySelector("#categoryList");
+    const resumeFile = document.querySelector("#resumeFile");
+    const resumeFileName = document.querySelector("#resumeFileName");
+    const uploadResumeButton = document.querySelector("#uploadResumeButton");
+    const generateAdviceButton = document.querySelector("#generateAdviceButton");
+    const deleteResumeButton = document.querySelector("#deleteResumeButton");
+    const adviceOutput = document.querySelector("#adviceOutput");
     let jdMatches = [];
     let opportunities = [];
+    let jdCategories = [];
+    let activeCategoryId = "";
+    let expandedCategoryId = "";
+    let uploadedResumeText = "";
+    let adviceCache = loadAdviceCache();
     let industryCounts = [];
     let activeIndustry = "全部";
     let batchTypes = [];
@@ -856,10 +1096,14 @@ def _html_page() -> str:
 
     function showTab(name) {
       const showingProgress = name === "progress";
+      const showingOpportunities = name === "opportunities";
+      const showingResume = name === "resume";
       progressTab.setAttribute("aria-selected", String(showingProgress));
-      opportunitiesTab.setAttribute("aria-selected", String(!showingProgress));
+      opportunitiesTab.setAttribute("aria-selected", String(showingOpportunities));
+      resumeTab.setAttribute("aria-selected", String(showingResume));
       progressPanel.hidden = !showingProgress;
-      opportunitiesPanel.hidden = showingProgress;
+      opportunitiesPanel.hidden = !showingOpportunities;
+      resumePanel.hidden = !showingResume;
     }
 
     async function loadDashboard() {
@@ -875,10 +1119,221 @@ def _html_page() -> str:
       currentTable = tableResult.table;
       renderTable(currentTable);
       renderOpportunityState(opportunityResult.opportunities);
+      await loadCategories();
       if (tableResult.table.exists) {
         setStatus("表格已加载", "就绪", "is-success");
       } else {
         setStatus("还没有 progress.xlsx，点击同步后会自动创建表头", "待创建", "is-warning");
+      }
+    }
+
+    async function loadCategories() {
+      const response = await fetch("/api/jd/categories");
+      const result = await response.json();
+      if (!result.ok) throw new Error(result.error || "岗位分类读取失败");
+      jdCategories = result.categories || [];
+      if (!activeCategoryId && jdCategories.length) activeCategoryId = jdCategories[0].id;
+      renderCategories();
+    }
+
+    async function refreshCategories() {
+      refreshCategoriesButton.disabled = true;
+      setStatus("正在分析已有 JD 分类...", "分析中", "");
+      try {
+        const response = await fetch("/api/jd/categories/regenerate", { method: "POST" });
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "岗位分类生成失败");
+        jdCategories = result.categories || [];
+        activeCategoryId = jdCategories[0]?.id || "";
+        renderCategories();
+        setStatus("岗位分类已刷新", "已刷新", "is-success");
+      } catch (error) {
+        setStatus(error.message, "失败", "is-error");
+      } finally {
+        refreshCategoriesButton.disabled = false;
+      }
+    }
+
+    async function generateAdvice() {
+      if (!activeCategoryId) {
+        setStatus("请先选择或刷新岗位分类", "待选择", "is-warning");
+        return;
+      }
+      const text = uploadedResumeText.trim();
+      if (!text) {
+        setStatus("请先上传简历文件", "待上传", "is-warning");
+        return;
+      }
+      generateAdviceButton.disabled = true;
+      adviceOutput.replaceChildren(renderAdviceEmpty("正在生成方向简历建议..."));
+      setStatus("正在生成方向简历建议...", "生成中", "");
+      try {
+        const response = await fetch("/api/resume/category-advice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ category_id: activeCategoryId, resume_text: text }),
+        });
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "建议生成失败");
+        adviceCache[activeCategoryId] = {
+          advice: result.advice,
+          saved_at: new Date().toISOString(),
+        };
+        saveAdviceCache();
+        renderAdvice(result.advice);
+        setStatus("方向简历建议已生成", "已生成", "is-success");
+      } catch (error) {
+        adviceOutput.replaceChildren(renderAdviceEmpty(error.message));
+        setStatus(error.message, "失败", "is-error");
+      } finally {
+        generateAdviceButton.disabled = false;
+      }
+    }
+
+    function renderCategories() {
+      categoryList.replaceChildren();
+      resumeCategoryCount.textContent = `${jdCategories.length} 类`;
+      if (!jdCategories.length) {
+        categoryList.appendChild(renderAdviceEmpty("还没有岗位分类，点击刷新分类。"));
+        return;
+      }
+      for (const category of jdCategories) {
+        const item = document.createElement("article");
+        item.className = "category-item";
+        item.setAttribute("aria-selected", String(category.id === activeCategoryId));
+        item.tabIndex = 0;
+        item.addEventListener("click", () => {
+          activeCategoryId = category.id;
+          expandedCategoryId = expandedCategoryId === category.id ? "" : category.id;
+          renderCategories();
+          renderCachedAdvice();
+        });
+        const title = document.createElement("h3");
+        title.textContent = category.label;
+        item.appendChild(title);
+        if (expandedCategoryId === category.id) {
+          const summary = document.createElement("p");
+          summary.textContent = category.summary || "暂无描述";
+          item.appendChild(summary);
+        }
+        categoryList.appendChild(item);
+      }
+      renderCachedAdvice();
+    }
+
+    function renderCachedAdvice() {
+      const cached = adviceCache[activeCategoryId];
+      if (!cached) {
+        adviceOutput.replaceChildren();
+        return;
+      }
+      renderAdvice(cached.advice);
+    }
+
+    function renderAdvice(advice) {
+      adviceOutput.replaceChildren();
+      if (!advice) {
+        adviceOutput.appendChild(renderAdviceEmpty("没有生成建议。"));
+        return;
+      }
+      const decision = advice.delivery_decision || {};
+      const overview = document.createElement("article");
+      overview.className = "advice-item";
+      const pill = document.createElement("span");
+      pill.className = `decision-pill ${decision.decision === "recommend_apply" ? "recommend" : "revise"}`;
+      pill.textContent = decision.label || "建议修改";
+      overview.appendChild(pill);
+      const title = document.createElement("h3");
+      title.textContent = advice.resume_version?.suggested_name || "方向简历建议";
+      overview.appendChild(title);
+      appendParagraph(overview, decision.reason || "");
+      appendParagraph(overview, advice.resume_version?.positioning || "");
+      appendParagraph(overview, advice.resume_version?.reason || "");
+      adviceOutput.appendChild(overview);
+
+      const grid = document.createElement("div");
+      grid.className = "advice-grid";
+      grid.appendChild(renderAdviceList("这一类 JD 关注", advice.category_focus, item => `${item.focus}${item.evidence_from_jds ? "：" + item.evidence_from_jds : ""}`));
+      grid.appendChild(renderAdviceList("优先突出", advice.highlight_first, item => `${item.resume_section}${item.reason ? "：" + item.reason : ""}`));
+      grid.appendChild(renderAdviceList("可以弱化", advice.deemphasize, item => `${item.resume_section}${item.reason ? "：" + item.reason : ""}`));
+      grid.appendChild(renderAdviceList("单个 JD 注意点", advice.jd_specific_notes, item => `${item.job_key}${item.note ? "：" + item.note : ""}`));
+      adviceOutput.appendChild(grid);
+      adviceOutput.appendChild(renderRewriteList(advice.rewrite_targets || []));
+    }
+
+    function renderAdviceList(titleText, items, formatter) {
+      const block = document.createElement("article");
+      block.className = "advice-item";
+      const title = document.createElement("h3");
+      title.textContent = titleText;
+      block.appendChild(title);
+      if (!items || !items.length) {
+        appendParagraph(block, "暂无");
+        return block;
+      }
+      const list = document.createElement("ul");
+      list.className = "jd-mini-list";
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.textContent = formatter(item);
+        list.appendChild(li);
+      }
+      block.appendChild(list);
+      return block;
+    }
+
+    function renderRewriteList(items) {
+      const block = document.createElement("article");
+      block.className = "advice-item";
+      const title = document.createElement("h3");
+      title.textContent = "局部改写建议";
+      block.appendChild(title);
+      if (!items.length) {
+        appendParagraph(block, "暂无");
+        return block;
+      }
+      for (const item of items.slice(0, 5)) {
+        const section = document.createElement("div");
+        section.className = "parsed-block";
+        appendParagraph(section, item.source_section || "");
+        appendParagraph(section, `原文：${item.original || ""}`);
+        appendParagraph(section, `建议：${item.suggested || ""}`);
+        appendParagraph(section, item.why ? `理由：${item.why}` : "");
+        appendParagraph(section, item.risk ? `风险：${item.risk}` : "");
+        block.appendChild(section);
+      }
+      return block;
+    }
+
+    function renderAdviceEmpty(message) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = message;
+      return empty;
+    }
+
+    function appendParagraph(parent, text) {
+      if (!text) return;
+      const p = document.createElement("p");
+      p.textContent = text;
+      parent.appendChild(p);
+    }
+
+    function loadAdviceCache() {
+      try {
+        const raw = localStorage.getItem("jobExcelResumeAdvice.v1");
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch (_error) {
+        return {};
+      }
+    }
+
+    function saveAdviceCache() {
+      try {
+        localStorage.setItem("jobExcelResumeAdvice.v1", JSON.stringify(adviceCache));
+      } catch (_error) {
+        setStatus("建议已生成，但浏览器暂存失败", "暂存失败", "is-warning");
       }
     }
 
@@ -1223,7 +1678,31 @@ def _html_page() -> str:
     button.addEventListener("click", syncNow);
     progressTab.addEventListener("click", () => showTab("progress"));
     opportunitiesTab.addEventListener("click", () => showTab("opportunities"));
+    resumeTab.addEventListener("click", () => showTab("resume"));
     opportunitySearch.addEventListener("input", renderOpportunities);
+    refreshCategoriesButton.addEventListener("click", refreshCategories);
+    uploadResumeButton.addEventListener("click", () => {
+      resumeFile.click();
+    });
+    generateAdviceButton.addEventListener("click", generateAdvice);
+    deleteResumeButton.addEventListener("click", () => {
+      uploadedResumeText = "";
+      resumeFile.value = "";
+      resumeFileName.textContent = "未选择文件";
+      if (activeCategoryId) {
+        delete adviceCache[activeCategoryId];
+        saveAdviceCache();
+      }
+      adviceOutput.replaceChildren();
+      setStatus("已删除简历和分析结果", "已删除", "is-success");
+    });
+    resumeFile.addEventListener("change", async () => {
+      const file = resumeFile.files && resumeFile.files[0];
+      if (!file) return;
+      uploadedResumeText = await file.text();
+      resumeFileName.textContent = file.name;
+      setStatus("简历文件已读取", "已读取", "is-success");
+    });
     loadDashboard().catch(error => {
       setStatus(error.message, "失败", "is-error");
     });
