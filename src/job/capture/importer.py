@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from urllib.parse import urlparse
 
-from job_excel.capture import inspect_capture
-from job_excel.session_import import ALLOWED_COMPANIES, SessionImportError
+from job.capture import inspect_capture
+from job.capture.session_import import ALLOWED_COMPANIES, SessionImportError
 
 
 def import_capture_payload(
@@ -129,3 +129,5 @@ def _has_auth_header(headers: dict[str, str]) -> bool:
         str(headers.get(name) or "").strip()
         for name in ["cookie", "authorization", "csrftoken", "x-csrf-token", "x-xsrf-token"]
     )
+
+

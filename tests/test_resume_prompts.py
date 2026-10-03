@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from job_excel.resume_prompts import CATEGORY_ADVICE_USER_PROMPT, JD_CATEGORY_USER_PROMPT
+from job.resume.prompts import CATEGORY_ADVICE_USER_PROMPT, JD_CATEGORY_USER_PROMPT
 
 
 def test_prompt_templates_can_be_formatted() -> None:
@@ -13,3 +13,5 @@ def test_prompt_templates_can_be_formatted() -> None:
 
     assert "JD 列表" in category_prompt
     assert "简历段落" in advice_prompt
+
+

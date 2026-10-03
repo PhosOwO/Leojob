@@ -3,6 +3,8 @@ config/llm.toml
 config/captures/*.json
 !config/captures/.gitkeep
 config/jd_categories.json
+config/jd_matches.json
+config/jd_matches.md
 progress.xlsx
 .pytest_cache/
 .pytest-run-cache/

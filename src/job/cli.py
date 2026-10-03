@@ -3,14 +3,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from job_excel.adapters import build_default_registry
-from job_excel.capture import applications_from_capture, capture_path, inspect_capture, load_capture
-from job_excel.config import load_session_configs
-from job_excel.dashboard import run_dashboard_from_args
-from job_excel.excel_sync import sync_workbook
-from job_excel.jd_collect import run_collect_jds_from_args
-from job_excel.models import ExcelColumns
-from job_excel.session_helper import run_session_helper_from_args
+from job.progress import build_default_registry
+from job.capture import applications_from_capture, capture_path, inspect_capture, load_capture
+from job.core.config import load_session_configs
+from job.dashboard import run_dashboard_from_args
+from job.sync import sync_workbook
+from job.jd.collect import run_collect_jds_from_args
+from job.core.models import ExcelColumns
+from job.capture.session_helper import run_session_helper_from_args
 
 
 def main() -> None:
@@ -245,3 +245,6 @@ def inspect_capture_from_args(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+

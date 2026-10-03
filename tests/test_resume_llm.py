@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from job_excel.resume_llm import ResumeLlmError, load_llm_config, parse_json_content
+from job.resume.llm import ResumeLlmError, load_llm_config, parse_json_content
 
 
 def test_load_llm_config_reads_toml_file(tmp_path: Path, monkeypatch) -> None:
@@ -67,3 +67,5 @@ def test_parse_json_content_accepts_common_llm_wrappers(content: str, expected: 
 def test_parse_json_content_rejects_missing_json_object() -> None:
     with pytest.raises(ResumeLlmError, match="不是合法 JSON"):
         parse_json_content("我无法生成。")
+
+

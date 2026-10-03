@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from job_excel.adapters.base import CompanyAdapter
-from job_excel.models import SessionConfig
+from job.progress.base import CompanyAdapter
+from job.core.models import SessionConfig
 
 
 class AdapterRegistry:
@@ -46,3 +46,6 @@ def normalize_company(value: str | None) -> str:
     if value is None:
         return ""
     return value.strip().lower().replace(" ", "").replace("　", "")
+
+
+

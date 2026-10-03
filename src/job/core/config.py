@@ -3,7 +3,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from job_excel.models import ApplicationEndpointConfig, SessionConfig
+from job.core.models import ApplicationEndpointConfig, SessionConfig
 
 
 def load_session_configs(path: Path) -> dict[str, SessionConfig]:
@@ -64,4 +64,6 @@ def _optional_config_value(value: object) -> str | None:
     if not text or text.upper() == "TODO":
         return None
     return text
+
+
 

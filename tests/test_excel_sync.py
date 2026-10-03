@@ -4,13 +4,13 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from job_excel.adapters import build_default_registry
-from job_excel.adapters.base import CompanyAdapter
-from job_excel.adapters.registry import AdapterRegistry
-from job_excel.capture_import import import_capture_payload
-from job_excel.cli import parse_args
-from job_excel.excel_sync import sync_workbook
-from job_excel.models import ApplicationEndpointConfig, ExcelColumns, RawApplication, SessionConfig
+from job.progress import build_default_registry
+from job.progress.base import CompanyAdapter
+from job.progress.registry import AdapterRegistry
+from job.capture.importer import import_capture_payload
+from job.cli import parse_args
+from job.sync import sync_workbook
+from job.core.models import ApplicationEndpointConfig, ExcelColumns, RawApplication, SessionConfig
 
 
 def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> None:
@@ -811,4 +811,7 @@ def test_sync_manual_query_without_capture_marks_needed(tmp_path: Path) -> None:
     headers = [cell.value for cell in updated_sheet[1]]
     sync_status_col = headers.index("同步状态") + 1
     assert updated_sheet.cell(row=2, column=sync_status_col).value == "需要先在官网完成一次查询并保存抓包结果"
+
+
+
 

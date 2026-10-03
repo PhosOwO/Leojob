@@ -7,9 +7,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from job_excel.config import load_session_configs
-from job_excel.session_import import SessionImportError, import_session_payload_to_sessions
-from job_excel.session_helper import _build_handler
+from job.core.config import load_session_configs
+from job.capture.session_import import SessionImportError, import_session_payload_to_sessions
+from job.capture.session_helper import _build_handler
 
 
 SESSION_PAYLOAD = {
@@ -246,3 +246,5 @@ def test_session_helper_rejects_bad_token(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from job_excel.models import RawApplication
+from job.core.models import RawApplication
 
 
 APPLICATION_LIST_NAMES = {
@@ -427,3 +427,5 @@ def _tencent_raw_status(process: dict[str, object]) -> str:
         return " / ".join(parts)
 
     return "UNKNOWN"
+
+

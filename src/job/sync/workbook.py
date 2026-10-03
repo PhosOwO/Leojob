@@ -7,10 +7,10 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-from job_excel.adapters.base import AdapterNotImplementedError, AdapterSessionError
-from job_excel.adapters.registry import AdapterRegistry
-from job_excel.capture import applications_from_capture, capture_path, load_capture
-from job_excel.models import ExcelColumns, RawApplication, SessionConfig
+from job.progress.base import AdapterNotImplementedError, AdapterSessionError
+from job.progress.registry import AdapterRegistry
+from job.capture import applications_from_capture, capture_path, load_capture
+from job.core.models import ExcelColumns, RawApplication, SessionConfig
 
 
 @dataclass(frozen=True)
@@ -348,3 +348,6 @@ def _unique(values: list[str]) -> list[str]:
             result.append(value)
             seen.add(value)
     return result
+
+
+

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from job_excel.resume_category_advice import generate_category_advice
+from job.resume.category_advice import generate_category_advice
 
 
 def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> None:
@@ -115,3 +115,5 @@ def test_generate_category_advice_rejects_unknown_category(tmp_path: Path) -> No
         assert "岗位分类不存在" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+

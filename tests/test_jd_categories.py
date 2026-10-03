@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from job_excel.jd_categories import normalize_categories, read_jd_categories, regenerate_jd_categories
-from job_excel.resume_jd import build_job_digest, read_job_digests
+from job.jd.categories import normalize_categories, read_jd_categories, regenerate_jd_categories
+from job.resume.job_digest import build_job_digest, read_job_digests
 
 
 def test_read_job_digests_builds_stable_job_key(tmp_path: Path) -> None:
@@ -90,3 +90,5 @@ def test_regenerate_jd_categories_writes_file_with_fake_llm(tmp_path: Path) -> N
     assert categories[0].label == "AI Agent"
     assert categories_path.exists()
     assert read_jd_categories(categories_path)[0].job_keys == ["腾讯|AI全栈工程师", "大疆|AI全栈开发工程师"]
+
+

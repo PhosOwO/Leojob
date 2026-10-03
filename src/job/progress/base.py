@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC
 
-from job_excel.models import RawApplication, SessionConfig
+from job.core.models import RawApplication, SessionConfig
 
 
 class AdapterNotImplementedError(NotImplementedError):
@@ -36,3 +36,5 @@ class CompanyAdapter(ABC):
         if any(value.strip().upper() == "TODO" for value in self.session.headers.values()):
             raise AdapterSessionError("Cookie/Header 仍是 TODO，请替换为登录后的真实值")
         return self.session
+
+

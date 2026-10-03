@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from job_excel.resume_jd import JobDigest, digest_for_llm, find_job_digest, read_job_digests
-from job_excel.resume_llm import complete_json
-from job_excel.resume_prompts import JD_CATEGORY_SYSTEM_PROMPT, JD_CATEGORY_USER_PROMPT
+from job.resume.job_digest import JobDigest, digest_for_llm, find_job_digest, read_job_digests
+from job.resume.llm import complete_json
+from job.resume.prompts import JD_CATEGORY_SYSTEM_PROMPT, JD_CATEGORY_USER_PROMPT
 
 
 PRESET_CATEGORIES = [
@@ -217,3 +217,5 @@ def _text(value: object) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+

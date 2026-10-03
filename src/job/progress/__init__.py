@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from job_excel.adapters.dji import DJIAdapter
-from job_excel.adapters.jd import JDAdapter
-from job_excel.adapters.kuaishou import KuaishouAdapter
-from job_excel.adapters.netease import NetEaseAdapter
-from job_excel.adapters.registry import AdapterRegistry
-from job_excel.adapters.tencent import TencentAdapter
+from job.progress.dji import DJIAdapter
+from job.progress.jd import JDAdapter
+from job.progress.kuaishou import KuaishouAdapter
+from job.progress.netease import NetEaseAdapter
+from job.progress.registry import AdapterRegistry
+from job.progress.tencent import TencentAdapter
 
 
 def build_default_registry() -> AdapterRegistry:
@@ -19,3 +19,6 @@ def build_default_registry() -> AdapterRegistry:
 
 
 __all__ = ["build_default_registry"]
+
+
+

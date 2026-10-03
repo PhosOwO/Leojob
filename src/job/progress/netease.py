@@ -4,8 +4,8 @@ import json
 import urllib.request
 from urllib.parse import urljoin
 
-from job_excel.adapters.base import CompanyAdapter
-from job_excel.models import RawApplication, SessionConfig
+from job.progress.base import CompanyAdapter
+from job.core.models import RawApplication, SessionConfig
 
 
 class NetEaseAdapter(CompanyAdapter):
@@ -44,7 +44,7 @@ class NetEaseAdapter(CompanyAdapter):
         return applications
 
     def _not_implemented(self) -> NotImplementedError:
-        from job_excel.adapters.base import AdapterNotImplementedError
+        from job.progress.base import AdapterNotImplementedError
 
         return AdapterNotImplementedError(
             "网易个人投递进度接口尚未配置；请先导出 /api/campuspc/apply/find 的登录态"
@@ -94,3 +94,6 @@ def _optional_string(value: object) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+

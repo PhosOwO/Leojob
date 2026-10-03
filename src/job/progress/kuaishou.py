@@ -4,18 +4,18 @@ import json
 import urllib.request
 from urllib.parse import urljoin
 
-from job_excel.adapters.base import CompanyAdapter
-from job_excel.models import RawApplication, SessionConfig
+from job.progress.base import CompanyAdapter
+from job.core.models import RawApplication, SessionConfig
 
-DEFAULT_ITEMS_PATH = "data.data.applications"
-DEFAULT_JOB_TITLE_PATH = "jobTitle"
-DEFAULT_STATUS_PATH = "stage"
-DEFAULT_ID_PATH = "id"
+DEFAULT_ITEMS_PATH = "result.list"
+DEFAULT_JOB_TITLE_PATH = "applyPositionName"
+DEFAULT_STATUS_PATH = "applyStageCode"
+DEFAULT_ID_PATH = "applyCode"
 
 
-class DJIAdapter(CompanyAdapter):
-    company = "dji"
-    display_name = "大疆"
+class KuaishouAdapter(CompanyAdapter):
+    company = "kuaishou"
+    display_name = "快手"
 
     def _fetch_applications(self, session: SessionConfig) -> list[RawApplication]:
         endpoint = session.applications
@@ -26,6 +26,7 @@ class DJIAdapter(CompanyAdapter):
         payload = None
         headers = dict(session.headers)
         method = endpoint.method.upper()
+
         if method == "POST":
             payload = json.dumps(endpoint.payload, ensure_ascii=False).encode("utf-8")
             headers.setdefault("content-type", "application/json")
@@ -41,17 +42,15 @@ class DJIAdapter(CompanyAdapter):
 
         items = _get_path(data, items_path)
         if not isinstance(items, list):
-            error_message = _optional_string(_get_path(data, "data.message")) or _optional_string(data.get("msg"))
-            if error_message:
-                raise ValueError(f"dji: {error_message}")
-            raise ValueError(f"dji: items_path did not resolve to a list: {items_path}")
+            raise ValueError(f"kuaishou: items_path did not resolve to a list: {items_path}")
 
         applications: list[RawApplication] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
 
-            raw_status = _optional_string(_get_path(item, status_path)) or "UNKNOWN"
+            stage_status = _string_or_unknown(_get_path(item, status_path))
+            raw_status = _kuaishou_raw_status(stage_status, item)
             applications.append(
                 RawApplication(
                     company=self.company,
@@ -66,10 +65,10 @@ class DJIAdapter(CompanyAdapter):
         return applications
 
     def _not_implemented(self) -> NotImplementedError:
-        from job_excel.adapters.base import AdapterNotImplementedError
+        from job.progress.base import AdapterNotImplementedError
 
         return AdapterNotImplementedError(
-            "大疆个人投递进度接口尚未配置；请先导出 deliver-query 接口的登录态"
+            "快手个人投递进度接口尚未配置；请先完成 /campus/my-apply XHR discovery 后填写 [kuaishou.applications]"
         )
 
 
@@ -77,7 +76,7 @@ def _build_url(base_url: str | None, url: str) -> str:
     if url.startswith("http://") or url.startswith("https://"):
         return url
     if not base_url:
-        raise ValueError("dji: base_url is required when applications.url is relative")
+        raise ValueError("kuaishou: base_url is required when applications.url is relative")
     return urljoin(base_url.rstrip("/") + "/", url.lstrip("/"))
 
 
@@ -101,3 +100,16 @@ def _optional_string(value: object) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _string_or_unknown(value: object) -> str:
+    return _optional_string(value) or "UNKNOWN"
+
+
+def _kuaishou_raw_status(stage_status: str, item: dict[str, object]) -> str:
+    if item.get("ifArchive") is True:
+        return f"已结束（{stage_status}）"
+    return stage_status
+
+
+

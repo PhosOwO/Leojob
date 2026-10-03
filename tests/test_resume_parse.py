@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from job_excel.resume_parse import parse_resume_text
+from job.resume.parse import parse_resume_text
 
 
 def test_parse_resume_extracts_internship_header_fields() -> None:
@@ -95,3 +95,5 @@ icon:email [me@example.com](mailto:me@example.com) ｜icon:wechat 微信号：Xi
     assert parsed.education[0].major == "测绘工程"
     assert parsed.education[0].degree == "工学硕士"
     assert parsed.skills[0].category == "AI / Agent"
+
+

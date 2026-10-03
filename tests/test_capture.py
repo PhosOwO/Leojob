@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from job_excel.capture import applications_from_capture, capture_path, inspect_capture, load_capture
-from job_excel.capture_import import import_capture_payload, session_payload_from_capture
+from job.capture import applications_from_capture, capture_path, inspect_capture, load_capture
+from job.capture.importer import import_capture_payload, session_payload_from_capture
 
 
 DJI_CAPTURE = {
@@ -221,3 +221,5 @@ def test_session_payload_from_capture_marks_jd_dom_as_manual_query() -> None:
     assert session["mode"] == "manual_query"
     assert session["provider"] == "dom"
     assert session["base_url"] == "https://campus.jd.com"
+
+

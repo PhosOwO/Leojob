@@ -8,8 +8,8 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from job_excel.dashboard import _build_handler, read_jd_matches, read_opportunities, read_table
-from job_excel.models import ExcelColumns
+from job.dashboard import _build_handler, read_jd_matches, read_opportunities, read_table
+from job.core.models import ExcelColumns
 
 
 def test_dashboard_read_table_returns_default_headers_when_workbook_is_missing(tmp_path: Path) -> None:
@@ -195,3 +195,5 @@ def test_dashboard_categories_endpoint_returns_cached_categories(tmp_path: Path)
     finally:
         server.shutdown()
         server.server_close()
+
+

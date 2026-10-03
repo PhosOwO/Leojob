@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 from typing import Callable
 
-from job_excel.jd_categories import JdCategory, read_jd_categories
-from job_excel.resume_jd import JobDigest, digest_for_llm, find_job_digest, read_job_digests
-from job_excel.resume_llm import complete_json
-from job_excel.resume_parse import parse_resume_text
-from job_excel.resume_prompts import CATEGORY_ADVICE_SYSTEM_PROMPT, CATEGORY_ADVICE_USER_PROMPT
+from job.jd.categories import JdCategory, read_jd_categories
+from job.resume.job_digest import JobDigest, digest_for_llm, find_job_digest, read_job_digests
+from job.resume.llm import complete_json
+from job.resume.parse import parse_resume_text
+from job.resume.prompts import CATEGORY_ADVICE_SYSTEM_PROMPT, CATEGORY_ADVICE_USER_PROMPT
 
 
 AdviceLlm = Callable[[dict[str, object], list[dict[str, object]], dict[str, object]], dict[str, object]]
@@ -288,3 +288,5 @@ def _text(value: object) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+

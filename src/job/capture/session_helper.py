@@ -6,8 +6,8 @@ import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from job_excel.capture_import import import_capture_payload, session_payload_from_capture
-from job_excel.session_import import SessionImportError, import_session_payload_to_sessions
+from job.capture.importer import import_capture_payload, session_payload_from_capture
+from job.capture.session_import import SessionImportError, import_session_payload_to_sessions
 
 
 def run_session_helper_from_args(args: argparse.Namespace) -> None:
@@ -112,3 +112,5 @@ def _build_handler(*, sessions_path: Path, token: str) -> type[BaseHTTPRequestHa
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Job-Excel-Token")
 
     return SessionHelperHandler
+
+
