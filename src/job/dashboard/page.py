@@ -227,6 +227,40 @@ def html_page() -> str:
       display: grid;
       gap: 10px;
     }
+    .opportunity-pagination {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      min-height: 34px;
+    }
+    .opportunity-pagination[hidden] {
+      display: none;
+    }
+    .opportunity-pagination button {
+      width: 34px;
+      min-width: 34px;
+      height: 34px;
+      margin: 0;
+      padding: 0;
+      border: 1px solid #d5e0e8;
+      border-radius: 8px;
+      background: #fff;
+      color: #155e75;
+      box-shadow: none;
+      font-size: 18px;
+      line-height: 1;
+    }
+    .opportunity-pagination button:disabled {
+      color: #91a0aa;
+      cursor: not-allowed;
+    }
+    .opportunity-page-status {
+      min-width: 76px;
+      color: var(--muted-text);
+      font-size: 13px;
+      text-align: center;
+    }
     .resume-body {
       display: grid;
       grid-template-columns: 300px minmax(0, 1fr);
@@ -922,6 +956,11 @@ def html_page() -> str:
             <div id="batchTabs" class="industry-tabs" aria-label="批次筛选"></div>
           </div>
           <div id="opportunityList" class="opportunity-list"></div>
+          <nav id="opportunityPagination" class="opportunity-pagination" aria-label="机会分页" hidden>
+            <button id="opportunityPrevPage" type="button" title="上一页" aria-label="上一页">‹</button>
+            <span id="opportunityPageStatus" class="opportunity-page-status">1 / 1</span>
+            <button id="opportunityNextPage" type="button" title="下一页" aria-label="下一页">›</button>
+          </nav>
         </div>
       </section>
     <section id="resumePanel" class="dashboard-panel tab-panel" aria-labelledby="resumeTab" role="tabpanel" hidden>
@@ -953,7 +992,12 @@ def html_page() -> str:
     </section>
   </main>
   <script>
-    const ADVICE_CACHE_KEY = "jobExcelResumeAdvice.v3";
+    const LEGACY_ADVICE_CACHE_KEYS = [
+      "jobExcelResumeAdvice.v1",
+      "jobExcelResumeAdvice.v2",
+      "jobExcelResumeAdvice.v3",
+    ];
+    const OPPORTUNITY_PAGE_SIZE = 10;
     const statusEl = document.querySelector("#status");
     const statusPill = document.querySelector("#statusPill");
     const button = document.querySelector("#syncButton");
@@ -969,6 +1013,10 @@ def html_page() -> str:
     const industryTabs = document.querySelector("#industryTabs");
     const batchTabs = document.querySelector("#batchTabs");
     const opportunityList = document.querySelector("#opportunityList");
+    const opportunityPagination = document.querySelector("#opportunityPagination");
+    const opportunityPrevPage = document.querySelector("#opportunityPrevPage");
+    const opportunityNextPage = document.querySelector("#opportunityNextPage");
+    const opportunityPageStatus = document.querySelector("#opportunityPageStatus");
     const tableCount = document.querySelector("#tableCount");
     const tableHead = document.querySelector("#tableHead");
     const tableBody = document.querySelector("#tableBody");
@@ -989,11 +1037,12 @@ def html_page() -> str:
     let activeAnchorId = "";
     let activeCommentId = "";
     let uploadedResumeText = "";
-    let adviceCache = loadAdviceCache();
+    let adviceCache = {};
     let industryCounts = [];
     let activeIndustry = "全部";
     let batchTypes = [];
     let activeBatch = "全部批次";
+    let opportunityPage = 1;
     let currentTable = { headers: [], rows: [] };
     let expandedKey = "";
     let statusTimer = 0;
@@ -1012,19 +1061,32 @@ def html_page() -> str:
     }
 
     async function loadDashboard() {
-      const [tableResponse, opportunityResponse] = await Promise.all([
-        fetch("/api/table"),
-        fetch("/api/opportunities"),
+      await Promise.all([
+        loadProgressTable(),
+        loadOpportunities(),
       ]);
+      await loadCategories();
+    }
+
+    async function loadProgressTable() {
+      const tableResponse = await fetch("/api/table");
       const tableResult = await tableResponse.json();
-      const opportunityResult = await opportunityResponse.json();
       if (!tableResult.ok) throw new Error(tableResult.error || "读取失败");
-      if (!opportunityResult.ok) throw new Error(opportunityResult.error || "机会表读取失败");
       jdMatches = tableResult.jd_matches.matches || [];
       currentTable = tableResult.table;
       renderTable(currentTable);
-      renderOpportunityState(opportunityResult.opportunities);
-      await loadCategories();
+      setStatus("表格已读取", "已读取", "is-success");
+    }
+
+    async function loadOpportunities() {
+      try {
+        const opportunityResponse = await fetch("/api/opportunities");
+        const opportunityResult = await opportunityResponse.json();
+        if (!opportunityResult.ok) throw new Error(opportunityResult.error || "机会表读取失败");
+        renderOpportunityState(opportunityResult.opportunities);
+      } catch (error) {
+        renderOpportunityError(error.message || "机会表读取失败");
+      }
     }
 
     async function loadCategories() {
@@ -1085,7 +1147,6 @@ def html_page() -> str:
           advice: result.advice,
           saved_at: new Date().toISOString(),
         };
-        saveAdviceCache();
         activeAnchorId = "";
         activeCommentId = "";
         if (activeCategoryId === categoryId) {
@@ -1414,7 +1475,6 @@ def html_page() -> str:
       }
       if (adviceCache[activeCategoryId]) {
         adviceCache[activeCategoryId].advice = advice;
-        saveAdviceCache();
       }
       renderAdvice(advice);
     }
@@ -1625,37 +1685,13 @@ def html_page() -> str:
       parent.appendChild(p);
     }
 
-    function loadAdviceCache() {
+    function clearLegacyAdviceCache() {
       try {
-        localStorage.removeItem("jobExcelResumeAdvice.v1");
-        localStorage.removeItem("jobExcelResumeAdvice.v2");
-        const raw = localStorage.getItem(ADVICE_CACHE_KEY);
-        const parsed = raw ? JSON.parse(raw) : {};
-        if (!parsed || typeof parsed !== "object") return {};
-        const clean = {};
-        for (const [key, value] of Object.entries(parsed)) {
-          if (value?.category_id === key && value?.advice?.category_id === key && isRenderableAdvice(value?.advice)) {
-            clean[key] = value;
-          }
+        for (const key of LEGACY_ADVICE_CACHE_KEYS) {
+          localStorage.removeItem(key);
         }
-        return clean;
       } catch (_error) {
-        return {};
       }
-    }
-
-    function saveAdviceCache() {
-      try {
-        localStorage.setItem(ADVICE_CACHE_KEY, JSON.stringify(adviceCache));
-      } catch (_error) {
-        setStatus("暂存失败", "暂存失败", "is-warning");
-      }
-    }
-
-    function isRenderableAdvice(advice) {
-      if (!advice || typeof advice !== "object") return false;
-      if (!Array.isArray(advice.sections) || !Array.isArray(advice.comments)) return false;
-      return advice.sections.every(section => section && typeof section.anchor_id === "string");
     }
 
     async function syncNow() {
@@ -1684,8 +1720,10 @@ def html_page() -> str:
         industryCounts = [];
         batchTypes = [];
         opportunityCount.textContent = "未配置";
+        opportunitySummary.textContent = "未配置机会表";
         industryTabs.replaceChildren();
         batchTabs.replaceChildren();
+        renderOpportunityPagination(0, 0);
         opportunityList.replaceChildren(renderOpportunityEmpty("未配置机会表"));
         return;
       }
@@ -1697,6 +1735,7 @@ def html_page() -> str:
         opportunitySummary.textContent = "机会表不存在，请检查 --opportunities-excel 路径。";
         industryTabs.replaceChildren();
         batchTabs.replaceChildren();
+        renderOpportunityPagination(0, 0);
         opportunityList.replaceChildren(renderOpportunityEmpty("没有读取到机会表"));
         return;
       }
@@ -1704,9 +1743,22 @@ def html_page() -> str:
       opportunities = payload.rows || [];
       industryCounts = payload.industry_counts || [];
       batchTypes = [...new Set(opportunities.map(item => item.batch_type).filter(Boolean))].sort();
+      opportunitySummary.textContent = opportunities.length ? "" : "机会表中没有可展示的投递链接。";
       renderIndustryTabs();
       renderBatchTabs();
       renderOpportunities();
+    }
+
+    function renderOpportunityError(message) {
+      opportunities = [];
+      industryCounts = [];
+      batchTypes = [];
+      opportunityCount.textContent = "读取失败";
+      opportunitySummary.textContent = message;
+      industryTabs.replaceChildren();
+      batchTabs.replaceChildren();
+      renderOpportunityPagination(0, 0);
+      opportunityList.replaceChildren(renderOpportunityEmpty("机会表读取失败"));
     }
 
     function renderIndustryTabs() {
@@ -1720,6 +1772,7 @@ def html_page() -> str:
         chip.setAttribute("aria-pressed", String(activeIndustry === item.industry));
         chip.addEventListener("click", () => {
           activeIndustry = item.industry;
+          opportunityPage = 1;
           renderIndustryTabs();
           renderOpportunities();
         });
@@ -1738,6 +1791,7 @@ def html_page() -> str:
         chip.setAttribute("aria-pressed", String(activeBatch === item));
         chip.addEventListener("click", () => {
           activeBatch = item;
+          opportunityPage = 1;
           renderBatchTabs();
           renderOpportunities();
         });
@@ -1755,11 +1809,12 @@ def html_page() -> str:
         if (!query) return true;
         return normalize(`${item.company} ${item.jobs} ${item.location} ${item.batch_type} ${(item.industries || []).join(" ")}`).includes(query);
       });
-      const visible = filtered.slice(0, 120);
+      const totalPages = Math.max(1, Math.ceil(filtered.length / OPPORTUNITY_PAGE_SIZE));
+      opportunityPage = Math.min(Math.max(1, opportunityPage), totalPages);
+      const start = (opportunityPage - 1) * OPPORTUNITY_PAGE_SIZE;
+      const visible = filtered.slice(start, start + OPPORTUNITY_PAGE_SIZE);
       opportunityCount.textContent = `${filtered.length} 条`;
-      opportunitySummary.textContent = filtered.length > visible.length
-        ? `显示前 ${visible.length} 条，共 ${filtered.length} 条`
-        : `显示 ${filtered.length} 条`;
+      renderOpportunityPagination(filtered.length, totalPages);
       opportunityList.replaceChildren();
       if (!visible.length) {
         opportunityList.appendChild(renderOpportunityEmpty("没有匹配的机会"));
@@ -1768,6 +1823,14 @@ def html_page() -> str:
       for (const item of visible) {
         opportunityList.appendChild(renderOpportunityItem(item));
       }
+    }
+
+    function renderOpportunityPagination(total, totalPages) {
+      const hasPages = total > OPPORTUNITY_PAGE_SIZE;
+      opportunityPagination.hidden = !hasPages;
+      opportunityPageStatus.textContent = `${Math.min(opportunityPage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)}`;
+      opportunityPrevPage.disabled = opportunityPage <= 1;
+      opportunityNextPage.disabled = opportunityPage >= totalPages;
     }
 
     function renderOpportunityItem(item) {
@@ -2004,7 +2067,18 @@ def html_page() -> str:
     progressTab.addEventListener("click", () => showTab("progress"));
     opportunitiesTab.addEventListener("click", () => showTab("opportunities"));
     resumeTab.addEventListener("click", () => showTab("resume"));
-    opportunitySearch.addEventListener("input", renderOpportunities);
+    opportunitySearch.addEventListener("input", () => {
+      opportunityPage = 1;
+      renderOpportunities();
+    });
+    opportunityPrevPage.addEventListener("click", () => {
+      opportunityPage = Math.max(1, opportunityPage - 1);
+      renderOpportunities();
+    });
+    opportunityNextPage.addEventListener("click", () => {
+      opportunityPage += 1;
+      renderOpportunities();
+    });
     refreshCategoriesButton.addEventListener("click", refreshCategories);
     uploadResumeButton.addEventListener("click", () => {
       resumeFile.click();
@@ -2016,7 +2090,6 @@ def html_page() -> str:
       resumeFileName.textContent = "未选择文件";
       if (activeCategoryId) {
         delete adviceCache[activeCategoryId];
-        saveAdviceCache();
       }
       adviceOutput.replaceChildren();
       setStatus("已删除", "已删除", "is-success");
@@ -2028,6 +2101,7 @@ def html_page() -> str:
       resumeFileName.textContent = file.name;
       setStatus("上传完成", "已读取", "is-success");
     });
+    clearLegacyAdviceCache();
     loadDashboard().catch(error => {
       setStatus(error.message, "失败", "is-error");
     });

@@ -46,6 +46,24 @@ def test_import_session_payload_to_sessions(tmp_path: Path) -> None:
     assert config.applications.items_path == "result.list"
 
 
+def test_import_session_payload_accepts_new_company(tmp_path: Path) -> None:
+    sessions_path = tmp_path / "config" / "sessions.toml"
+    payload = {
+        **SESSION_PAYLOAD,
+        "company": "小红书",
+        "base_url": "https://job.xiaohongshu.com",
+    }
+
+    import_session_payload_to_sessions(
+        payload=payload,
+        sessions_path=sessions_path,
+    )
+
+    config = load_session_configs(sessions_path)["小红书"]
+    assert config.enabled is True
+    assert config.base_url == "https://job.xiaohongshu.com"
+
+
 def test_import_session_payload_rejects_missing_auth(tmp_path: Path) -> None:
     sessions_path = tmp_path / "config" / "sessions.toml"
     payload = {

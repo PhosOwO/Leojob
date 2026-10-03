@@ -28,6 +28,14 @@
     </div>
   </section>
 
+  <section id="manual-company" class="manual-company" hidden>
+    <label>
+      公司名称
+      <input id="company-label" placeholder="例如：小红书" />
+    </label>
+    <button id="remember-company">记住当前网址</button>
+  </section>
+
   <button id="primary" class="primary">开始捕获</button>
   <p id="status"></p>
 
@@ -48,6 +56,7 @@
     <div id="requests"></div>
   </details>
 
+  <script src="lib/company_detection.js"></script>
   <script src="popup.js"></script>
 </body>
 

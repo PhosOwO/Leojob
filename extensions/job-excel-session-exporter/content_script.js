@@ -1,3 +1,6 @@
+if (!window.__JOB_EXCEL_CAPTURE_BRIDGE_INSTALLED__) {
+  window.__JOB_EXCEL_CAPTURE_BRIDGE_INSTALLED__ = true;
+
 const script = document.createElement("script");
 script.src = chrome.runtime.getURL("page_hook.js");
 script.onload = () => script.remove();
@@ -13,3 +16,4 @@ window.addEventListener("message", event => {
     payload: event.data.payload
   });
 });
+}

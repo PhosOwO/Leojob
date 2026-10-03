@@ -51,6 +51,14 @@ p {
   overflow-wrap: anywhere;
 }
 
+.manual-company {
+  margin-bottom: 12px;
+  padding: 9px;
+  border: 1px solid #d8e0ea;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
 button,
 input {
   width: 100%;

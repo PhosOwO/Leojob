@@ -13,6 +13,10 @@ from job.core.models import ExcelColumns
 from job.capture.session_helper import run_session_helper_from_args
 
 
+DEFAULT_EXCEL_PATH = Path("assets") / "progress.xlsx"
+DEFAULT_OPPORTUNITIES_PATH = Path("assets") / "27秋招信息整理.xlsx"
+
+
 def main() -> None:
     args = parse_args()
     if getattr(args, "command", None) == "session-helper":
@@ -89,15 +93,15 @@ def parse_args() -> argparse.Namespace:
 
     dashboard = subparsers.add_parser(
         "dashboard",
-        help="Run a local page with one-click sync and progress.xlsx table view.",
+        help="Run a local page with one-click sync and assets/progress.xlsx table view.",
     )
     dashboard.add_argument("--host", default="127.0.0.1", help="Bind host. Keep the default for safety.")
     dashboard.add_argument("--port", type=int, default=8770, help="Bind port.")
     dashboard.add_argument(
         "--excel",
         type=Path,
-        default=Path("progress.xlsx"),
-        help="Path to the Excel workbook. Defaults to progress.xlsx.",
+        default=DEFAULT_EXCEL_PATH,
+        help="Path to the Excel workbook. Defaults to assets/progress.xlsx.",
     )
     dashboard.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
     dashboard.add_argument(
@@ -133,7 +137,8 @@ def parse_args() -> argparse.Namespace:
     dashboard.add_argument(
         "--opportunities-excel",
         type=Path,
-        help="Path to the campus opportunity workbook used by the industry panel.",
+        default=DEFAULT_OPPORTUNITIES_PATH,
+        help="Path to the campus opportunity workbook used by the industry panel. Defaults to assets/27秋招信息整理.xlsx.",
     )
     dashboard.add_argument(
         "--opportunities-sheet",
@@ -150,8 +155,8 @@ def parse_args() -> argparse.Namespace:
     collect_jds.add_argument(
         "--excel",
         type=Path,
-        default=Path("progress.xlsx"),
-        help="Path to the Excel workbook. Defaults to progress.xlsx.",
+        default=DEFAULT_EXCEL_PATH,
+        help="Path to the Excel workbook. Defaults to assets/progress.xlsx.",
     )
     collect_jds.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
     collect_jds.add_argument(
@@ -180,8 +185,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--excel",
         type=Path,
-        default=Path("progress.xlsx"),
-        help="Path to the existing Excel workbook. Defaults to progress.xlsx.",
+        default=DEFAULT_EXCEL_PATH,
+        help="Path to the existing Excel workbook. Defaults to assets/progress.xlsx.",
     )
     parser.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
     parser.add_argument(

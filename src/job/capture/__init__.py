@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from job.company import capture_filename
 from job.core.models import RawApplication
 
 
@@ -52,7 +53,7 @@ class CaptureCandidate:
 
 
 def capture_path(captures_dir: Path, company: str) -> Path:
-    return captures_dir / f"{company.lower()}-latest.json"
+    return captures_dir / capture_filename(company)
 
 
 def load_capture(path: Path) -> dict[str, object]:

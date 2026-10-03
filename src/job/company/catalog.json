@@ -1,0 +1,72 @@
+{
+  "companies": [
+    {
+      "key": "tencent",
+      "label": "腾讯",
+      "aliases": ["腾讯", "腾讯控股", "Tencent"],
+      "domains": ["join.qq.com"],
+      "provider": "custom",
+      "progress": { "adapter": "tencent", "mode": "auto" },
+      "jd": { "collector": "tencent" }
+    },
+    {
+      "key": "jd",
+      "label": "京东",
+      "aliases": ["京东", "京东集团", "JD", "Jingdong"],
+      "domains": ["campus.jd.com", "jobs.jd.com", "zhaopin.jd.com", "recruit.jd.com", "hr.jd.com"],
+      "provider": "custom",
+      "progress": { "adapter": "jd", "mode": "auto" },
+      "jd": { "collector": "jd" }
+    },
+    {
+      "key": "kuaishou",
+      "label": "快手",
+      "aliases": ["快手", "Kuaishou"],
+      "domains": ["campus.kuaishou.cn"],
+      "provider": "custom",
+      "progress": { "adapter": "kuaishou", "mode": "auto" },
+      "jd": { "collector": "kuaishou" }
+    },
+    {
+      "key": "netease",
+      "label": "网易",
+      "aliases": ["网易", "网易互娱", "NetEase", "163"],
+      "domains": ["campus.163.com", "hr.163.com"],
+      "provider": "custom",
+      "progress": { "adapter": "netease", "mode": "auto" },
+      "jd": { "collector": "netease" }
+    },
+    {
+      "key": "dji",
+      "label": "大疆",
+      "aliases": ["大疆", "DJI", "DJI 大疆"],
+      "domains": ["we.dji.com", "apply.careers.dji.com"],
+      "provider": "moka",
+      "progress": { "adapter": "moka", "mode": "manual_query" },
+      "jd": { "collector": "dji" }
+    }
+  ],
+  "providers": [
+    {
+      "key": "moka",
+      "label": "Moka",
+      "domains": ["*.mokahr.com", "*.moka.com"],
+      "progress": { "adapter": "moka", "mode": "manual_query" },
+      "jd": { "collector": "moka" }
+    },
+    {
+      "key": "beisen",
+      "label": "北森",
+      "domains": ["*.italent.cn"],
+      "progress": { "adapter": "beisen", "mode": "manual_query" },
+      "jd": { "collector": "beisen" }
+    },
+    {
+      "key": "niuke",
+      "label": "牛客",
+      "domains": ["*.nowcoder.com"],
+      "progress": { "adapter": "niuke", "mode": "manual_query" },
+      "jd": { "collector": "niuke" }
+    }
+  ]
+}

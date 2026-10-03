@@ -7,6 +7,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
+from job.company import default_catalog, validate_company_key
 from job.progress.base import AdapterNotImplementedError, AdapterSessionError
 from job.progress.registry import AdapterRegistry
 from job.capture import applications_from_capture, capture_path, load_capture
@@ -72,32 +73,45 @@ def sync_workbook(
     applications_cache: dict[str, list[RawApplication]] = {}
     capture_backed_companies: set[str] = set()
     adapter_errors: dict[str, SyncIssue] = {}
+    catalog = default_catalog()
+    resolved_by_label: dict[str, str] = {}
 
     for row in range(2, sheet.max_row + 1):
         company_name = _cell_text(sheet, row, company_col)
         if not company_name:
             continue
 
-        resolved_company = registry.resolve(company_name)
+        resolved_company = registry.resolve(company_name) or catalog.resolve_company_key(company_name)
         if resolved_company is None:
-            _write(sheet, row, sync_status_col, f"暂不支持同步：{company_name} 还没有适配")
-            continue
+            try:
+                resolved_company = resolved_by_label.get(company_name) or validate_company_key(company_name)
+            except ValueError:
+                _write(sheet, row, sync_status_col, f"暂不支持同步：{company_name} 不是有效公司标识")
+                continue
 
         if resolved_company not in applications_cache and resolved_company not in adapter_errors:
             session = sessions.get(resolved_company)
-            capture_file = capture_path(captures_dir or Path("config") / "captures", resolved_company)
+            capture_file = _capture_file_for_company(
+                captures_dir or Path("config") / "captures",
+                resolved_company=resolved_company,
+                company_name=company_name,
+                resolved_by_label=resolved_by_label,
+            )
+            if capture_file is not None:
+                resolved_company = capture_file.stem.removesuffix("-latest")
+                session = sessions.get(resolved_company)
 
             if session is not None and session.mode == "manual_query":
                 _load_manual_capture(
                     resolved_company=resolved_company,
                     provider=session.provider,
-                    capture_file=capture_file,
+                    capture_file=capture_file or capture_path(captures_dir or Path("config") / "captures", resolved_company),
                     applications_cache=applications_cache,
                     capture_backed_companies=capture_backed_companies,
                     adapter_errors=adapter_errors,
                 )
             else:
-                if session is None and capture_file.exists():
+                if session is None and capture_file is not None and capture_file.exists():
                     _try_load_capture_fallback(
                         resolved_company=resolved_company,
                         capture_file=capture_file,
@@ -193,6 +207,31 @@ def _load_manual_capture(
             code="CAPTURE_FAILED",
             message=f"抓包结果不可用：{exc}",
         )
+
+
+def _capture_file_for_company(
+    captures_dir: Path,
+    *,
+    resolved_company: str,
+    company_name: str,
+    resolved_by_label: dict[str, str],
+) -> Path | None:
+    direct = capture_path(captures_dir, resolved_company)
+    if direct.exists():
+        return direct
+
+    for path in captures_dir.glob("*-latest.json"):
+        try:
+            capture = load_capture(path)
+        except Exception:
+            continue
+        label = str(capture.get("companyLabel") or capture.get("company_label") or "").strip()
+        company = str(capture.get("company") or "").strip()
+        if company_name in {label, company}:
+            key = path.stem.removesuffix("-latest")
+            resolved_by_label[company_name] = key
+            return path
+    return direct if direct.exists() else None
 
 
 def _try_load_capture_fallback(

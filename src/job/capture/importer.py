@@ -5,7 +5,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from job.capture import inspect_capture
-from job.capture.session_import import ALLOWED_COMPANIES, SessionImportError
+from job.capture.session_import import SessionImportError
+from job.company import validate_company_key
 
 
 def import_capture_payload(
@@ -17,15 +18,17 @@ def import_capture_payload(
     if not isinstance(company_value, str) or not company_value.strip():
         raise SessionImportError("capture payload is missing company")
 
-    company = company_value.strip().lower()
-    if company not in ALLOWED_COMPANIES:
-        raise SessionImportError(f"unsupported company: {company}")
+    try:
+        company = validate_company_key(company_value)
+    except ValueError as exc:
+        raise SessionImportError(str(exc)) from exc
 
     requests = payload.get("requests")
     if not isinstance(requests, list):
         raise SessionImportError("capture payload is missing requests")
 
     captures_dir.mkdir(parents=True, exist_ok=True)
+    payload = {**payload, "company": company}
     path = captures_dir / f"{company}-latest.json"
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path

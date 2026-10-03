@@ -6,9 +6,14 @@ config/jd_categories.json
 config/jd_matches.json
 config/jd_matches.md
 progress.xlsx
+27秋招信息整理.xlsx
+assets/*.xlsx
+!assets/.gitkeep
 .pytest_cache/
 .pytest-run-cache/
 .pytest-run-tmp/
+.tmp-pytest/
+.tmp-pytest-dashboard/
 .tmp/
 .venv/
 *.tgz

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from job.dashboard import _build_handler, read_jd_matches, read_opportunities, read_table
+from job.dashboard import _build_handler, _is_local_client_address, read_jd_matches, read_opportunities, read_table
+from job.dashboard.page import html_page
 from job.core.models import ExcelColumns
 
 
@@ -66,6 +67,16 @@ def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Pat
     assert payload["rows"][0]["industries"] == ["互联网", "科技"]
     assert {"industry": "科技", "count": 1} in payload["industry_counts"]
     assert {"industry": "互联网", "count": 1} in payload["industry_counts"]
+
+
+def test_dashboard_opportunity_summary_does_not_stay_loading_when_unconfigured() -> None:
+    page = html_page()
+
+    assert 'opportunitySummary.textContent = "未配置机会表";' in page
+    assert 'opportunitySummary.textContent = opportunities.length ? "" : "机会表中没有可展示的投递链接。";' in page
+    assert "function renderOpportunityError(message)" in page
+    assert "loadOpportunities()" in page
+    assert "显示 ${start + 1}" not in page
 
 
 def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -> None:
@@ -135,6 +146,14 @@ def test_dashboard_opportunities_endpoint_returns_empty_when_unconfigured(tmp_pa
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_dashboard_local_address_detection_allows_loopback_only() -> None:
+    assert _is_local_client_address("127.0.0.1") is True
+    assert _is_local_client_address("::1") is True
+    assert _is_local_client_address("::ffff:127.0.0.1") is True
+    assert _is_local_client_address("192.168.1.8") is False
+    assert _is_local_client_address("10.0.0.5") is False
 
 
 def test_dashboard_categories_endpoint_returns_cached_categories(tmp_path: Path) -> None:

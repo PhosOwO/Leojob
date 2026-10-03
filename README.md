@@ -2,7 +2,7 @@
 
 一个本地小工具，用来查看和更新校招官网里的投递进度。
 
-默认使用 `progress.xlsx` 保存数据；推荐通过本地 dashboard 查看和同步。
+默认使用 `assets/progress.xlsx` 保存投递进度；推荐通过本地 dashboard 查看和同步。
 
 ## 快速开始
 
@@ -25,11 +25,15 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 .\.venv\Scripts\job-excel-sync.exe dashboard
 ```
 
+行业机会面板默认读取 `assets/27秋招信息整理.xlsx`。如果机会表放在其他位置，可以用 `--opportunities-excel` 指定。
+
 打开：
 
 ```text
 http://127.0.0.1:8770
 ```
+
+dashboard 业务接口只接受本机访问。即使启动时把 `--host` 改成 `0.0.0.0`，读取表格、读取 JD、读取机会表和写入同步接口也会拒绝非本机请求。
 
 页面目前支持：
 
@@ -39,15 +43,9 @@ http://127.0.0.1:8770
 - 点击「同步」
 - 点击投递行左侧的「JD」展开对应官网 JD
 
-如果要启用行业机会面板，启动时传入机会表：
-
-```powershell
-.\.venv\Scripts\job-excel-sync.exe dashboard --opportunities-excel "D:\桌面\27秋招信息整理.xlsx"
-```
-
 行业面板只负责浏览机会和打开投递链接。投递后的进度仍需要通过浏览器插件捕获。
 
-如果默认数据文件 `progress.xlsx` 不存在，第一次同步会自动创建：
+如果默认数据文件 `assets/progress.xlsx` 不存在，第一次同步会自动创建：
 
 ```text
 公司 | 岗位 | 官网进度 | 上次同步 | 同步状态
@@ -82,6 +80,20 @@ extensions/job-excel-session-exporter
 config/sessions.toml
 config/captures/<company>-latest.json
 ```
+
+项目内置公共公司目录：
+
+```text
+src/job/company/catalog.json
+```
+
+这份目录维护公司域名、招聘系统 provider、个人进度 adapter 和 JD collector。插件使用生成后的同源目录：
+
+```text
+extensions/job-excel-session-exporter/data/catalog.generated.json
+```
+
+已维护的网址会直接识别并复用规则；目录里没有的新网址，插件会让你填写公司名称并记住当前域名。保存抓包后，同步会先尝试用最近一次抓包里的通用结构读取岗位和官网进度，即使该公司还没有专用 adapter 也不会直接失败。
 
 ## 命令行
 
@@ -153,7 +165,7 @@ timeout_seconds = 60
 4. 选择一个岗位类型，粘贴当前母版简历。
 5. 点击「生成建议」，查看推荐投递 / 建议修改、建议简历版本、应突出经历和局部改写建议。
 
-简历原文默认不保存，只用于本次请求和页面展示。刷新页面或点击「清除」后，页面内输入和分析结果会被清空。
+简历原文默认不保存，只用于本次请求和页面展示。分析结果只保存在当前页面内存中，不写入浏览器 localStorage；刷新页面或点击「重置」后，页面内输入和分析结果会被清空。
 
 ## 当前支持
 
@@ -167,7 +179,8 @@ timeout_seconds = 60
 这些文件包含个人信息，不要提交：
 
 ```text
-progress.xlsx
+assets/progress.xlsx
+assets/27秋招信息整理.xlsx
 config/sessions.toml
 config/captures/*.json
 config/llm.toml

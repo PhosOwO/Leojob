@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from job.company import default_catalog
+from job.company.identity import capture_filename, company_key_from_host, validate_company_key
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_catalog_resolves_known_company_domains_and_aliases() -> None:
+    catalog = default_catalog()
+
+    assert catalog.company_for_host("join.qq.com").key == "tencent"
+    assert catalog.company_for_host("sub.campus.jd.com").key == "jd"
+    assert catalog.resolve_company_key("腾讯控股") == "tencent"
+    assert catalog.resolve_company_key("DJI 大疆") == "dji"
+
+
+def test_catalog_resolves_provider_domains() -> None:
+    catalog = default_catalog()
+
+    assert catalog.provider_for_host("abc.mokahr.com").key == "moka"
+    assert catalog.provider_for_host("tenant.italent.cn").key == "beisen"
+    assert catalog.provider_for_host("campus.nowcoder.com").key == "niuke"
+
+
+def test_company_identity_allows_labels_but_rejects_path_values() -> None:
+    assert validate_company_key("小红书") == "小红书"
+    assert capture_filename("DJI 大疆") == "dji大疆-latest.json"
+
+    with pytest.raises(ValueError):
+        validate_company_key("../secret")
+
+    with pytest.raises(ValueError):
+        validate_company_key("bad:name")
+
+
+def test_company_key_from_host_prefers_company_like_segment() -> None:
+    assert company_key_from_host("job.xiaohongshu.com") == "xiaohongshu"
+    assert company_key_from_host("apply.careers.dji.com") == "dji"
+
+
+def test_extension_catalog_matches_backend_catalog() -> None:
+    backend = json.loads((REPO_ROOT / "src" / "job" / "company" / "catalog.json").read_text(encoding="utf-8"))
+    extension = json.loads(
+        (REPO_ROOT / "extensions" / "job-excel-session-exporter" / "data" / "catalog.generated.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    assert extension == backend
+

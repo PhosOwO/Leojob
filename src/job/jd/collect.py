@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from openpyxl import load_workbook
 
+from job.company import default_catalog
 from job.capture import applications_from_capture, capture_path, load_capture
 from job.jd.collectors import (
     collect_dji,
@@ -23,14 +24,16 @@ from job.jd.models import AppliedJob, JDMatch
 from job.jd.render import render_markdown
 
 
-TARGET_COMPANIES = ["tencent", "netease", "kuaishou", "jd", "dji"]
+SUPPORTED_COLLECTORS = {"tencent", "netease", "kuaishou", "jd", "dji"}
+TARGET_COMPANIES = [
+    company.key
+    for company in default_catalog().companies
+    if company.jd.collector in SUPPORTED_COLLECTORS
+]
 COMPANY_ALIASES = {
-    "腾讯": "tencent",
-    "网易": "netease",
-    "快手": "kuaishou",
-    "京东": "jd",
-    "大疆": "dji",
-    "DJI 大疆": "dji",
+    alias: company.key
+    for company in default_catalog().companies
+    for alias in [company.label, *company.aliases]
 }
 Collector = Callable[[AppliedJob], JDMatch]
 

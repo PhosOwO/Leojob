@@ -5,12 +5,11 @@ import re
 import tomllib
 from pathlib import Path
 
+from job.company import validate_company_key
+
 
 class SessionImportError(ValueError):
     pass
-
-
-ALLOWED_COMPANIES = {"kuaishou", "jd", "tencent", "netease", "dji"}
 
 
 def import_session_payload_to_sessions(
@@ -22,9 +21,10 @@ def import_session_payload_to_sessions(
     if not isinstance(company_value, str) or not company_value.strip():
         raise SessionImportError("session payload is missing company")
 
-    company_key = company_value.strip().lower()
-    if company_key not in ALLOWED_COMPANIES:
-        raise SessionImportError(f"unsupported company: {company_key}")
+    try:
+        company_key = validate_company_key(company_value)
+    except ValueError as exc:
+        raise SessionImportError(str(exc)) from exc
 
     raw_config = _load_raw_toml(sessions_path)
     company_config = raw_config.setdefault(company_key, {})
@@ -107,7 +107,8 @@ def _dumps_toml(config: dict[str, object]) -> str:
         if not isinstance(values, dict):
             continue
 
-        lines.append(f"[{company}]")
+        company_key = _toml_key(str(company))
+        lines.append(f"[{company_key}]")
         for key, value in values.items():
             if isinstance(value, dict):
                 continue
@@ -117,7 +118,7 @@ def _dumps_toml(config: dict[str, object]) -> str:
         for section_name in ["headers", "applications"]:
             section = values.get(section_name)
             if isinstance(section, dict):
-                lines.append(f"[{company}.{section_name}]")
+                lines.append(f"[{company_key}.{section_name}]")
                 for key, value in section.items():
                     if isinstance(value, dict):
                         continue
@@ -126,7 +127,7 @@ def _dumps_toml(config: dict[str, object]) -> str:
 
                 for key, value in section.items():
                     if isinstance(value, dict):
-                        lines.append(f"[{company}.{section_name}.{key}]")
+                        lines.append(f"[{company_key}.{section_name}.{_toml_key(str(key))}]")
                         for nested_key, nested_value in value.items():
                             lines.append(f"{_toml_key(str(nested_key))} = {_toml_value(nested_value)}")
                         lines.append("")

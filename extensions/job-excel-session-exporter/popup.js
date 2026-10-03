@@ -1,36 +1,32 @@
-const COMPANY_BY_HOST = [
-  ["campus.kuaishou.cn", { company: "kuaishou", label: "快手", mode: "auto" }],
-  ["campus.jd.com", { company: "jd", label: "京东", mode: "auto" }],
-  ["jobs.jd.com", { company: "jd", label: "京东", mode: "auto" }],
-  ["zhaopin.jd.com", { company: "jd", label: "京东", mode: "auto" }],
-  ["recruit.jd.com", { company: "jd", label: "京东", mode: "auto" }],
-  ["hr.jd.com", { company: "jd", label: "京东", mode: "auto" }],
-  ["join.qq.com", { company: "tencent", label: "腾讯", mode: "auto" }],
-  ["campus.163.com", { company: "netease", label: "网易", mode: "auto" }],
-  ["hr.163.com", { company: "netease", label: "网易", mode: "auto" }],
-  ["we.dji.com", { company: "dji", label: "大疆", mode: "manual_query", provider: "moka" }],
-  ["apply.careers.dji.com", { company: "dji", label: "大疆", mode: "manual_query", provider: "moka" }]
-];
-
 let currentTab = null;
 let captureState = { recording: false, requests: [] };
+let catalog = { companies: [], providers: [] };
+let customCompanies = {};
 
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("primary").addEventListener("click", onPrimaryClick);
+  document.getElementById("remember-company").addEventListener("click", onRememberCompany);
   document.getElementById("helper-url").addEventListener("input", saveSettings);
   document.getElementById("helper-token").addEventListener("input", saveSettings);
+  await loadCatalog();
   await loadSettings();
   await refresh();
 });
 
+async function loadCatalog() {
+  const response = await fetch(chrome.runtime.getURL("data/catalog.generated.json"));
+  catalog = await response.json();
+}
+
 async function loadSettings() {
-  const settings = await chrome.storage.local.get(["helperUrl", "helperToken"]);
+  const settings = await chrome.storage.local.get(["helperUrl", "helperToken", "customCompanies"]);
   if (settings.helperUrl) {
     document.getElementById("helper-url").value = settings.helperUrl;
   }
   if (settings.helperToken) {
     document.getElementById("helper-token").value = settings.helperToken;
   }
+  customCompanies = settings.customCompanies || {};
 }
 
 async function saveSettings() {
@@ -51,8 +47,9 @@ async function refresh() {
   const tabUrl = new URL(currentTab.url);
   const companyInfo = detectCompany(tabUrl);
   document.getElementById("host").textContent = tabUrl.host;
-  document.getElementById("company").textContent = companyInfo?.label || "未识别";
+  document.getElementById("company").textContent = companyInfo?.company ? companyInfo.label : "未识别";
   document.getElementById("mode").textContent = modeLabel(companyInfo?.mode || "capture");
+  renderManualCompany(companyInfo);
 
   const response = await chrome.runtime.sendMessage({
     type: "getCaptureState",
@@ -60,6 +57,17 @@ async function refresh() {
   });
   captureState = response || { recording: false, requests: [] };
   render();
+}
+
+async function onRememberCompany() {
+  const companyInfo = manualCompanyInfo();
+  if (!companyInfo?.company) {
+    setStatus("请先填写公司名称。", true);
+    return;
+  }
+  await rememberCompany(companyInfo);
+  setStatus(`已记住：${new URL(currentTab.url).hostname} -> ${companyInfo.label}`);
+  await refresh();
 }
 
 async function onPrimaryClick() {
@@ -93,7 +101,7 @@ async function saveCapture() {
   try {
     const capture = await buildCapture();
     if (!capture.company) {
-      setStatus("当前网站未识别公司，暂不写入。", true);
+      setStatus("请先填写公司名称，再保存抓包。", true);
       return;
     }
 
@@ -119,12 +127,19 @@ async function saveCapture() {
 
 async function buildCapture() {
   const tabUrl = new URL(currentTab.url);
-  const companyInfo = detectCompany(tabUrl) || detectCompanyFromRequests(captureState.requests || []) || {};
+  const companyInfo = detectCompany(tabUrl)
+    || detectCompanyFromRequests(captureState.requests || [])
+    || manualCompanyInfo()
+    || {};
+  if (companyInfo.source === "manual") {
+    await rememberCompany(companyInfo);
+  }
   const cookies = await chrome.cookies.getAll({ domain: tabUrl.hostname });
   const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
 
   return {
     company: companyInfo.company || "",
+    companyLabel: companyInfo.label || companyInfo.company || "",
     provider: companyInfo.provider || null,
     mode: companyInfo.mode || "capture",
     pageUrl: currentTab.url,
@@ -183,18 +198,42 @@ function render() {
 }
 
 function detectCompany(url) {
-  const host = typeof url === "string" ? url : url.hostname;
-  const found = COMPANY_BY_HOST.find(([knownHost]) => host === knownHost || host.endsWith(`.${knownHost}`));
-  if (found) {
-    return found[1];
+  return window.JobExcelCompanyDetection.detectCompany(url, catalog, customCompanies);
+}
+
+function manualCompanyInfo() {
+  if (!currentTab?.url) {
+    return null;
   }
-  if (host === "jd.com" || host.endsWith(".jd.com")) {
-    const path = typeof url === "string" ? "" : `${url.pathname}${url.hash}`.toLowerCase();
-    if (path.includes("campus") || path.includes("job") || path.includes("recruit") || path.includes("deliver")) {
-      return { company: "jd", label: "京东", mode: "auto" };
+  const label = document.getElementById("company-label").value.trim();
+  if (!label) {
+    return null;
+  }
+  return window.JobExcelCompanyDetection.companyFromManualLabel(label, new URL(currentTab.url), catalog);
+}
+
+async function rememberCompany(companyInfo) {
+  const host = new URL(currentTab.url).hostname;
+  customCompanies = {
+    ...customCompanies,
+    [host]: {
+      company: companyInfo.company,
+      label: companyInfo.label,
+      provider: companyInfo.provider || null,
+      mode: companyInfo.mode || "manual_query"
     }
+  };
+  await chrome.storage.local.set({ customCompanies });
+}
+
+function renderManualCompany(companyInfo) {
+  const manual = document.getElementById("manual-company");
+  const label = document.getElementById("company-label");
+  const shouldShow = !companyInfo?.company;
+  manual.hidden = !shouldShow;
+  if (shouldShow && !label.value && document.title) {
+    label.value = "";
   }
-  return null;
 }
 
 function modeLabel(mode) {

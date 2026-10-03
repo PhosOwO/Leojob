@@ -6,15 +6,21 @@ from job.progress.kuaishou import KuaishouAdapter
 from job.progress.netease import NetEaseAdapter
 from job.progress.registry import AdapterRegistry
 from job.progress.tencent import TencentAdapter
+from job.company import default_catalog
 
 
 def build_default_registry() -> AdapterRegistry:
     registry = AdapterRegistry()
-    registry.register(TencentAdapter, aliases=["腾讯", "腾讯控股", "tencent"])
-    registry.register(KuaishouAdapter, aliases=["快手", "kuaishou"])
-    registry.register(NetEaseAdapter, aliases=["网易", "netease", "163"])
-    registry.register(JDAdapter, aliases=["京东", "jd", "jingdong"])
-    registry.register(DJIAdapter, aliases=["大疆", "dji"])
+    catalog = default_catalog()
+    aliases_by_key = {
+        company.key: [company.label, *company.aliases]
+        for company in catalog.companies
+    }
+    registry.register(TencentAdapter, aliases=aliases_by_key.get("tencent", ()))
+    registry.register(KuaishouAdapter, aliases=aliases_by_key.get("kuaishou", ()))
+    registry.register(NetEaseAdapter, aliases=aliases_by_key.get("netease", ()))
+    registry.register(JDAdapter, aliases=aliases_by_key.get("jd", ()))
+    registry.register(DJIAdapter, aliases=aliases_by_key.get("dji", ()))
     return registry
 
 

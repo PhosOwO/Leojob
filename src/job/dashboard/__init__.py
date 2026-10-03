@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -80,6 +81,10 @@ def _build_handler(
 
         def do_GET(self) -> None:
             route = urlparse(self.path).path
+            if route != "/health" and not self._is_local_request():
+                self._send_json(403, {"ok": False, "error": "local requests only"})
+                return
+
             if route == "/":
                 self._send_html(200, html_page())
                 return
@@ -116,7 +121,7 @@ def _build_handler(
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
-            if self.client_address[0] not in {"127.0.0.1", "::1"}:
+            if not self._is_local_request():
                 self._send_json(403, {"ok": False, "error": "local requests only"})
                 return
 
@@ -209,6 +214,9 @@ def _build_handler(
             self.end_headers()
             self.wfile.write(data)
 
+        def _is_local_request(self) -> bool:
+            return _is_local_client_address(self.client_address[0])
+
         def _read_json_body(self) -> dict[str, object]:
             length = int(self.headers.get("Content-Length") or "0")
             if length <= 0:
@@ -218,6 +226,18 @@ def _build_handler(
             return data if isinstance(data, dict) else {}
 
     return DashboardHandler
+
+
+def _is_local_client_address(host: str) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return host == "localhost"
+    if address.is_loopback:
+        return True
+    if address.version == 6 and address.ipv4_mapped:
+        return address.ipv4_mapped.is_loopback
+    return False
 
 
 

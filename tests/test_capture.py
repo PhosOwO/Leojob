@@ -114,6 +114,33 @@ def test_import_capture_payload_writes_latest_file(tmp_path: Path) -> None:
     assert len(loaded["requests"]) == 1
 
 
+def test_import_capture_payload_accepts_catalog_unknown_company(tmp_path: Path) -> None:
+    payload = {
+        **DJI_CAPTURE,
+        "company": "xiaohongshu",
+        "companyLabel": "小红书",
+    }
+
+    path = import_capture_payload(payload=payload, captures_dir=tmp_path / "captures")
+
+    assert path == tmp_path / "captures" / "xiaohongshu-latest.json"
+    assert load_capture(path)["company"] == "xiaohongshu"
+
+
+def test_import_capture_payload_rejects_unsafe_company_key(tmp_path: Path) -> None:
+    payload = {
+        **DJI_CAPTURE,
+        "company": "../secret",
+    }
+
+    try:
+        import_capture_payload(payload=payload, captures_dir=tmp_path / "captures")
+    except ValueError as exc:
+        assert "unsafe company key" in str(exc)
+    else:
+        raise AssertionError("unsafe company key was accepted")
+
+
 def test_inspect_capture_detects_moka_deliver_query() -> None:
     candidates = inspect_capture(DJI_CAPTURE)
 

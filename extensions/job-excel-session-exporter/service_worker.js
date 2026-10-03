@@ -39,26 +39,19 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       capturedAt: new Date(details.timeStamp).toISOString()
     };
 
-    const requests = recentRequestsByTab.get(details.tabId) || [];
-    requests.unshift(entry);
-    recentRequestsByTab.set(details.tabId, requests.slice(0, MAX_REQUESTS_PER_TAB));
-
     isRecording(details.tabId).then(recording => {
       if (recording) {
+        const requests = recentRequestsByTab.get(details.tabId) || [];
+        requests.unshift(entry);
+        recentRequestsByTab.set(details.tabId, requests.slice(0, MAX_REQUESTS_PER_TAB));
         upsertCapturedRequest(details.tabId, entry);
       }
     });
   },
   {
     urls: [
-      "https://campus.kuaishou.cn/*",
-      "https://campus.jd.com/*",
-      "https://*.jd.com/*",
-      "https://join.qq.com/*",
-      "https://hr.163.com/*",
-      "https://campus.163.com/*",
-      "https://we.dji.com/*",
-      "https://apply.careers.dji.com/*"
+      "http://*/*",
+      "https://*/*"
     ],
     types: ["xmlhttprequest", "main_frame", "sub_frame"]
   },
@@ -102,6 +95,15 @@ async function startCapture(tabId) {
     [recordingKey(tabId)]: true,
     [requestsKey(tabId)]: []
   });
+  recentRequestsByTab.set(tabId, []);
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      files: ["content_script.js"]
+    });
+  } catch {
+    // Some browser pages cannot be scripted; webRequest capture can still help when available.
+  }
 }
 
 async function stopCapture(tabId) {

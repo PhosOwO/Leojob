@@ -89,7 +89,16 @@ def test_cli_defaults_to_progress_xlsx(monkeypatch) -> None:
 
     args = parse_args()
 
-    assert args.excel == Path("progress.xlsx")
+    assert args.excel == Path("assets") / "progress.xlsx"
+
+
+def test_dashboard_defaults_to_assets_workbooks(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["job-excel-sync", "dashboard"])
+
+    args = parse_args()
+
+    assert args.excel == Path("assets") / "progress.xlsx"
+    assert args.opportunities_excel == Path("assets") / "27秋招信息整理.xlsx"
 
 
 def test_sync_removes_legacy_current_status_column(tmp_path: Path) -> None:
@@ -811,6 +820,131 @@ def test_sync_manual_query_without_capture_marks_needed(tmp_path: Path) -> None:
     headers = [cell.value for cell in updated_sheet[1]]
     sync_status_col = headers.index("同步状态") + 1
     assert updated_sheet.cell(row=2, column=sync_status_col).value == "需要先在官网完成一次查询并保存抓包结果"
+
+
+def test_sync_unknown_company_uses_generic_capture(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["xiaohongshu", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "xiaohongshu",
+            "companyLabel": "小红书",
+            "provider": "moka",
+            "mode": "manual_query",
+            "pageUrl": "https://job.xiaohongshu.com/applications",
+            "capturedAt": "2026-10-01T00:00:00Z",
+            "requests": [
+                {
+                    "url": "https://job.xiaohongshu.com/api/applications",
+                    "method": "GET",
+                    "responseStatus": 200,
+                    "responseContentType": "application/json",
+                    "responseJson": {
+                        "data": {
+                            "applications": [
+                                {
+                                    "id": 1,
+                                    "jobTitle": "后端开发工程师",
+                                    "stage": "面试",
+                                    "applied_at": "2026-09-20T04:42:33.000Z",
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        },
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "面试"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+
+
+def test_sync_unknown_company_matches_capture_by_company_label(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["小红书", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "xiaohongshu",
+            "companyLabel": "小红书",
+            "provider": "moka",
+            "mode": "manual_query",
+            "pageUrl": "https://job.xiaohongshu.com/applications",
+            "capturedAt": "2026-10-01T00:00:00Z",
+            "requests": [
+                {
+                    "url": "https://job.xiaohongshu.com/api/applications",
+                    "method": "GET",
+                    "responseStatus": 200,
+                    "responseContentType": "application/json",
+                    "responseJson": {
+                        "data": {
+                            "applications": [
+                                {
+                                    "id": 1,
+                                    "jobTitle": "客户端开发工程师",
+                                    "stage": "笔试",
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        },
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "客户端开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试"
 
 
 
