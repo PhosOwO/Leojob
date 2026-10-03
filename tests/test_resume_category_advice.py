@@ -63,20 +63,25 @@ def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> 
                 "positioning": "Agent / AI 应用开发工程师",
                 "reason": "分类强调 Agent。",
             },
-            "highlight_first": [
+            "comments": [
                 {
-                    "resume_section": "腾讯音乐 - 运营平台 Agent",
-                    "resume_evidence": "将内部接口封装为 Tool",
-                    "reason": "直接对应 Tool Calling。",
-                }
-            ],
-            "rewrite_targets": [
-                {
-                    "source_section": "腾讯音乐 - 运营平台 Agent",
-                    "original": "将自然语言需求解析为结构化参数。",
-                    "suggested": "基于 Dify 将自然语言需求转化为结构化参数，并封装内部接口为 Tool。",
-                    "why": "贴合 Agent 应用落地。",
-                    "risk": "",
+                    "id": "c1",
+                    "anchor_id": "internship:1:project:1",
+                    "target_quote": "将自然语言需求解析为结构化参数",
+                    "type": "edit",
+                    "priority": "must",
+                    "title": "强化业务闭环",
+                    "summary": "把 Tool 封装和业务执行链路放到同一条表达里。",
+                    "actions": ["Tool Calling 放前面", "突出业务闭环"],
+                    "rewrite": {
+                        "original": "将自然语言需求解析为结构化参数。",
+                        "suggested": "基于 Dify 将自然语言需求转化为结构化参数，并封装内部接口为 Tool。",
+                    },
+                    "details": {
+                        "jd_evidence": ["熟悉 Tool Calling"],
+                        "resume_evidence": ["将内部接口封装为 Tool"],
+                        "risk": "",
+                    },
                 }
             ],
         },
@@ -86,8 +91,12 @@ def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> 
     advice = result["advice"]
     assert advice["delivery_decision"]["decision"] == "recommend_apply"
     assert advice["resume_version"]["suggested_name"] == "Agent / AI 应用版"
-    assert advice["highlight_first"][0]["resume_section"] == "腾讯音乐 - 运营平台 Agent"
-    assert advice["rewrite_targets"][0]["suggested"].startswith("基于 Dify")
+    assert advice["sections"][0]["anchor_id"] == "basic:info"
+    assert advice["sections"][1]["anchor_id"] == "internship:1:project:1"
+    assert advice["sections"][1]["comment_count"] == 1
+    assert advice["comments"][0]["title"] == "强化业务闭环"
+    assert advice["comments"][0]["target_quote"] == "将自然语言需求解析为结构化参数"
+    assert advice["comments"][0]["rewrite"]["suggested"].startswith("基于 Dify")
 
 
 def test_generate_category_advice_rejects_unknown_category(tmp_path: Path) -> None:

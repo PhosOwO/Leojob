@@ -39,20 +39,31 @@ JD 列表：
 
 
 CATEGORY_ADVICE_SYSTEM_PROMPT = """你是方向简历建议助手。
-你的任务不是为单个 JD 生成新简历，而是为一类 JD 判断应维护什么方向简历。
+你的任务不是写长报告，而是为一类 JD 在简历段落旁生成简短批注。
 
 约束：
 - 不输出评分。
 - 投递决策只能是 recommend_apply 或 revise_first。
 - 不得编造经历、指标、技术栈、公司、奖项。
-- 建议必须具体到简历原文中的经历、项目或 bullet。
+- 每条批注必须锚定到给定 resume_sections 中的 anchor_id。
 - 改写只能基于原文事实。
 - 如果信息不足，明确说明需要用户补充，不要硬改。
+- 用户不想读长报告。请简洁、克制、直接。
+- 请主动合并重复建议，只保留最重要的 3-7 条批注。
+- 没有明确修改价值的段落不要批注。
+- 不要对 basic:info 或个人联系方式生成批注。
+- target_quote 必须是对应 raw_text 中连续出现的原文片段；无法定位就写空字符串。
+- resume_version.suggested_name 只写岗位/方向名称，不要包含候选人姓名。
+- resume_version.reason 只写一句最终判断，不要分点，不要复述 positioning。
+- 每个批注只解决一个问题。
+- title 不超过 16 个字，summary 不超过 60 字。
+- actions 最多 4 条，每条不超过 30 字。
+- details 里的依据最多各 2 条。
 - 输出必须是合法 JSON，不要输出 Markdown。
 """
 
 
-CATEGORY_ADVICE_USER_PROMPT = """请根据岗位分类、分类下 JD 和当前简历，生成方向简历建议。
+CATEGORY_ADVICE_USER_PROMPT = """请根据岗位分类、分类下 JD 和当前简历段落，生成简历批注。
 
 输出 JSON schema：
 {{
@@ -66,38 +77,25 @@ CATEGORY_ADVICE_USER_PROMPT = """请根据岗位分类、分类下 JD 和当前�
     "positioning": "简历定位",
     "reason": "原因"
   }},
-  "category_focus": [
+  "comments": [
     {{
-      "focus": "这类 JD 共同关注点",
-      "evidence_from_jds": "来自 JD 的依据"
-    }}
-  ],
-  "highlight_first": [
-    {{
-      "resume_section": "应优先突出的简历内容",
-      "resume_evidence": "简历原文证据",
-      "reason": "原因"
-    }}
-  ],
-  "deemphasize": [
-    {{
-      "resume_section": "可以弱化的内容",
-      "reason": "原因"
-    }}
-  ],
-  "rewrite_targets": [
-    {{
-      "source_section": "来源经历或项目",
-      "original": "原文 bullet 或句子",
-      "suggested": "建议改写",
-      "why": "为什么这样改",
-      "risk": "是否可能夸大；没有则写空字符串"
-    }}
-  ],
-  "jd_specific_notes": [
-    {{
-      "job_key": "公司|岗位",
-      "note": "分类内该 JD 的特殊注意点"
+      "id": "c1",
+      "anchor_id": "必须来自 resume_sections",
+      "target_quote": "来自该段 raw_text 的原文片段；没有则空字符串",
+      "type": "edit | confirm | strategy",
+      "priority": "must | should | optional",
+      "title": "不超过16字",
+      "summary": "不超过60字",
+      "actions": ["具体动作"],
+      "rewrite": {{
+        "original": "原文句子；没有则空字符串",
+        "suggested": "建议改写；没有则空字符串"
+      }},
+      "details": {{
+        "jd_evidence": ["JD依据"],
+        "resume_evidence": ["简历依据"],
+        "risk": "不超过60字"
+      }}
     }}
   ]
 }}
@@ -108,6 +106,6 @@ CATEGORY_ADVICE_USER_PROMPT = """请根据岗位分类、分类下 JD 和当前�
 分类下 JD：
 {jobs_json}
 
-结构化简历：
-{resume_json}
+简历段落：
+{resume_sections_json}
 """

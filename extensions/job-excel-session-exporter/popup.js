@@ -70,7 +70,7 @@ async function onPrimaryClick() {
   if (!captureState.recording) {
     await chrome.runtime.sendMessage({ type: "startCapture", tabId: currentTab.id });
     captureState = { recording: true, requests: [] };
-    setStatus("捕获中。请在官网完成一次查询，页面出现结果后再点保存。");
+    setStatus("捕获中...请在官网完成一次查询，页面出现结果后再点保存。");
     render();
     return;
   }

@@ -471,31 +471,44 @@ def _html_page() -> str:
       margin: 0;
       font-size: 14px;
     }
+    #syncButton[hidden] {
+      display: none;
+    }
     .status-bar {
-      display: flex;
+      position: fixed;
+      left: 50%;
+      top: 20px;
+      z-index: 20;
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: center;
       gap: 12px;
-      min-height: 42px;
-      margin-bottom: 14px;
-      padding: 10px 14px;
+      width: fit-content;
+      max-width: min(520px, calc(100vw - 32px));
+      min-height: 38px;
+      margin: 0;
+      padding: 9px 14px;
       border: 1px solid var(--panel-border);
       border-radius: var(--pico-border-radius);
       background: var(--panel-bg);
+      box-shadow: 0 10px 24px rgba(24, 32, 38, 0.12);
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -8px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .status-bar.is-visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
     }
     #status {
       margin: 0;
-      color: var(--muted-text);
+      color: #24313a;
       font-size: 14px;
+      line-height: 1.4;
     }
     .status-pill {
-      flex: 0 0 auto;
-      border-radius: 999px;
-      padding: 4px 9px;
-      background: var(--soft-bg);
-      color: #39515e;
-      font-size: 12px;
-      font-weight: 700;
+      display: none;
     }
     .dashboard-panel {
       margin: 0;
@@ -738,6 +751,299 @@ def _html_page() -> str:
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
     }
+    .annotation-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 18px;
+      align-items: start;
+    }
+    .annotation-layout {
+      display: grid;
+      gap: 10px;
+    }
+    .annotation-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+    .annotation-toolbar button {
+      width: auto;
+      min-width: 28px;
+      height: 28px;
+      min-height: 28px;
+      margin: 0;
+      padding: 0 8px;
+      border-radius: 6px;
+      border-color: #d8e0e7;
+      background: #fff;
+      color: #3f4f5b;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 26px;
+      box-shadow: none;
+    }
+    .annotation-toolbar button[aria-current="page"] {
+      border-color: #2f80ed;
+      background: #2f80ed;
+      color: #fff;
+    }
+    .page-ellipsis {
+      min-width: 18px;
+      color: var(--muted-text);
+      font-size: 13px;
+      text-align: center;
+    }
+    .comment-list {
+      display: grid;
+      gap: 8px;
+    }
+    .resume-paper {
+      display: block;
+      border: 1px solid #e7ebf0;
+      border-radius: 8px;
+      background: #fff;
+      padding: 24px 32px;
+      min-height: 420px;
+      box-shadow: 0 10px 28px rgba(31, 41, 55, 0.06);
+    }
+    .resume-page-header {
+      display: flex;
+      align-items: center;
+      margin-bottom: 18px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #edf1f5;
+    }
+    .resume-page-title {
+      display: grid;
+      gap: 4px;
+    }
+    .resume-page-title h3 {
+      margin: 0;
+      color: #1f2933;
+      font-size: 18px;
+      line-height: 1.35;
+      font-weight: 700;
+    }
+    .page-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .page-nav button {
+      width: 30px;
+      min-width: 30px;
+      min-height: 30px;
+      margin: 0;
+      padding: 0;
+      border-color: #d8e0e7;
+      background: #fff;
+      color: #3f4f5b;
+      border-radius: 999px;
+      font-weight: 700;
+      box-shadow: none;
+    }
+    .page-index {
+      min-width: 36px;
+      color: var(--muted-text);
+      font-size: 13px;
+      text-align: center;
+    }
+    .resume-doc-section {
+      position: relative;
+      padding: 4px 0 10px;
+    }
+    .comment-card {
+      border: 1px solid #e5eaf0;
+      border-radius: 8px;
+      background: #fff;
+      padding: 12px;
+    }
+    .comment-list .comment-card {
+      cursor: pointer;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .comment-list .comment-card:hover {
+      border-color: #b8d5df;
+      box-shadow: 0 6px 18px rgba(30, 44, 52, 0.08);
+    }
+    .resume-doc-section.is-active {
+      background: transparent;
+    }
+    .comment-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .resume-doc-section h3,
+    .comment-card h3 {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .resume-doc-text {
+      margin: 0;
+      color: #26323b;
+      font-size: 14px;
+      line-height: 1.78;
+    }
+    .resume-doc-text p,
+    .resume-doc-text ul,
+    .resume-doc-text ol {
+      margin: 8px 0;
+    }
+    .resume-doc-text ul,
+    .resume-doc-text ol {
+      padding-left: 20px;
+    }
+    .resume-doc-text li {
+      margin: 5px 0;
+    }
+    .resume-doc-text strong,
+    .quote-highlight strong {
+      color: #1f2933;
+      font-weight: 700;
+    }
+    .resume-doc-text h4 {
+      margin: 16px 0 8px;
+      color: #1f2933;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    .comment-panel {
+      position: sticky;
+      top: 76px;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      box-shadow: none;
+    }
+    .section-subtitle,
+    .comment-summary,
+    .comment-detail {
+      margin: 6px 0 0;
+      color: var(--muted-text);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .comment-count,
+    .comment-badge {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      padding: 3px 8px;
+      background: var(--soft-bg);
+      color: #40535f;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .comment-marker {
+      position: absolute;
+      top: 8px;
+      right: 0;
+      width: 28px;
+      min-width: 28px;
+      height: 28px;
+      min-height: 28px;
+      margin: 0;
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid #b8d5df;
+      background: #f3fafc;
+      color: #155e75;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 26px;
+      box-shadow: none;
+    }
+    .comment-marker.is-muted {
+      border-color: #d7dde3;
+      background: #f2f4f6;
+      color: #7a8790;
+    }
+    .quote-highlight {
+      background: #fff4c2;
+      border-bottom: 2px solid #f3c84b;
+      border-radius: 2px;
+      padding: 1px 2px;
+    }
+    .comment-index {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      min-width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: #2f80ed;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .comment-badge.must {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+    .comment-badge.should {
+      background: var(--warning-bg);
+      color: var(--warning-text);
+    }
+    .comment-badge.optional {
+      background: var(--soft-bg);
+      color: #40535f;
+    }
+    .comment-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .comment-actions button {
+      width: auto;
+      min-height: 30px;
+      margin: 0;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+    .comment-actions button.icon-action {
+      width: 30px;
+      min-width: 30px;
+      padding: 0;
+      font-weight: 700;
+    }
+    .comment-card.is-done,
+    .comment-card.is-ignored {
+      opacity: 0.62;
+    }
+    .comment-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .comment-section-label {
+      margin: 12px 0 4px;
+      color: #6b7a86;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .comment-bullets {
+      margin: 4px 0 0;
+      padding-left: 18px;
+      color: #33434f;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .rewrite-block {
+      margin: 6px 0 0;
+      padding: 10px 12px;
+      border-left: 3px solid #8bb8ff;
+      border-radius: 6px;
+      background: #f5f9ff;
+      color: #253746;
+      font-size: 13px;
+      line-height: 1.65;
+    }
     .opportunity-item {
       margin: 0;
       padding: 12px;
@@ -948,10 +1254,6 @@ def _html_page() -> str:
         flex-direction: column;
       }
       #syncButton { width: 100%; }
-      .status-bar {
-        align-items: flex-start;
-        flex-direction: column;
-      }
       .panel-header {
         flex-direction: column;
       }
@@ -959,7 +1261,8 @@ def _html_page() -> str:
         grid-template-columns: 1fr;
       }
       .resume-body,
-      .advice-grid {
+      .advice-grid,
+      .annotation-workspace {
         grid-template-columns: 1fr;
       }
       .job-cell .jd-toggle { width: 28px; }
@@ -1028,12 +1331,11 @@ def _html_page() -> str:
         <div>
           <h2>简历分析</h2>
         </div>
-        <span id="resumeCategoryCount" class="table-count">0 类</span>
       </div>
       <div class="resume-body">
         <aside class="resume-sidebar">
           <div class="resume-actions">
-            <button id="refreshCategoriesButton" type="button">刷新分类</button>
+            <button id="refreshCategoriesButton" type="button">刷新</button>
           </div>
           <div id="categoryList" class="category-list"></div>
         </aside>
@@ -1043,8 +1345,8 @@ def _html_page() -> str:
             <p id="resumeFileName" class="resume-file-name">未选择文件</p>
             <div class="resume-toolbar">
               <button id="uploadResumeButton" type="button">上传</button>
-              <button id="generateAdviceButton" type="button">建立分析</button>
-              <button id="deleteResumeButton" type="button">删除</button>
+              <button id="generateAdviceButton" type="button">简历分析</button>
+              <button id="deleteResumeButton" type="button">重置</button>
             </div>
           </div>
           <div id="adviceOutput" class="advice-sections"></div>
@@ -1053,6 +1355,7 @@ def _html_page() -> str:
     </section>
   </main>
   <script>
+    const ADVICE_CACHE_KEY = "jobExcelResumeAdvice.v3";
     const statusEl = document.querySelector("#status");
     const statusPill = document.querySelector("#statusPill");
     const button = document.querySelector("#syncButton");
@@ -1085,6 +1388,8 @@ def _html_page() -> str:
     let jdCategories = [];
     let activeCategoryId = "";
     let expandedCategoryId = "";
+    let activeAnchorId = "";
+    let activeCommentId = "";
     let uploadedResumeText = "";
     let adviceCache = loadAdviceCache();
     let industryCounts = [];
@@ -1093,6 +1398,7 @@ def _html_page() -> str:
     let activeBatch = "全部批次";
     let currentTable = { headers: [], rows: [] };
     let expandedKey = "";
+    let statusTimer = 0;
 
     function showTab(name) {
       const showingProgress = name === "progress";
@@ -1104,6 +1410,7 @@ def _html_page() -> str:
       progressPanel.hidden = !showingProgress;
       opportunitiesPanel.hidden = !showingOpportunities;
       resumePanel.hidden = !showingResume;
+      button.hidden = !showingProgress;
     }
 
     async function loadDashboard() {
@@ -1120,11 +1427,6 @@ def _html_page() -> str:
       renderTable(currentTable);
       renderOpportunityState(opportunityResult.opportunities);
       await loadCategories();
-      if (tableResult.table.exists) {
-        setStatus("表格已加载", "就绪", "is-success");
-      } else {
-        setStatus("还没有 progress.xlsx，点击同步后会自动创建表头", "待创建", "is-warning");
-      }
     }
 
     async function loadCategories() {
@@ -1138,7 +1440,7 @@ def _html_page() -> str:
 
     async function refreshCategories() {
       refreshCategoriesButton.disabled = true;
-      setStatus("正在分析已有 JD 分类...", "分析中", "");
+      setStatus("正在刷新", "分析中", "");
       try {
         const response = await fetch("/api/jd/categories/regenerate", { method: "POST" });
         const result = await response.json();
@@ -1146,7 +1448,7 @@ def _html_page() -> str:
         jdCategories = result.categories || [];
         activeCategoryId = jdCategories[0]?.id || "";
         renderCategories();
-        setStatus("岗位分类已刷新", "已刷新", "is-success");
+        setStatus("已刷新", "已刷新", "is-success");
       } catch (error) {
         setStatus(error.message, "失败", "is-error");
       } finally {
@@ -1159,31 +1461,45 @@ def _html_page() -> str:
         setStatus("请先选择或刷新岗位分类", "待选择", "is-warning");
         return;
       }
+      const categoryId = activeCategoryId;
+      const category = jdCategories.find(item => item.id === categoryId);
       const text = uploadedResumeText.trim();
       if (!text) {
         setStatus("请先上传简历文件", "待上传", "is-warning");
         return;
       }
       generateAdviceButton.disabled = true;
-      adviceOutput.replaceChildren(renderAdviceEmpty("正在生成方向简历建议..."));
-      setStatus("正在生成方向简历建议...", "生成中", "");
+      adviceOutput.replaceChildren(renderAdviceEmpty("制作中..."));
+      setStatus("正在分析", "生成中", "");
       try {
         const response = await fetch("/api/resume/category-advice", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ category_id: activeCategoryId, resume_text: text }),
+          body: JSON.stringify({ category_id: categoryId, resume_text: text }),
         });
         const result = await response.json();
         if (!result.ok) throw new Error(result.error || "建议生成失败");
-        adviceCache[activeCategoryId] = {
+        result.advice.category_id = categoryId;
+        result.advice.category_label = category?.label || "";
+        adviceCache[categoryId] = {
+          category_id: categoryId,
+          category_label: category?.label || "",
           advice: result.advice,
           saved_at: new Date().toISOString(),
         };
         saveAdviceCache();
-        renderAdvice(result.advice);
-        setStatus("方向简历建议已生成", "已生成", "is-success");
+        activeAnchorId = "";
+        activeCommentId = "";
+        if (activeCategoryId === categoryId) {
+          renderAdvice(result.advice);
+          setStatus("分析完成", "已生成", "is-success");
+        } else {
+          setStatus("分析已暂存", "已生成", "is-success");
+        }
       } catch (error) {
-        adviceOutput.replaceChildren(renderAdviceEmpty(error.message));
+        if (activeCategoryId === categoryId) {
+          adviceOutput.replaceChildren(renderAdviceEmpty(error.message));
+        }
         setStatus(error.message, "失败", "is-error");
       } finally {
         generateAdviceButton.disabled = false;
@@ -1192,7 +1508,6 @@ def _html_page() -> str:
 
     function renderCategories() {
       categoryList.replaceChildren();
-      resumeCategoryCount.textContent = `${jdCategories.length} 类`;
       if (!jdCategories.length) {
         categoryList.appendChild(renderAdviceEmpty("还没有岗位分类，点击刷新分类。"));
         return;
@@ -1205,6 +1520,8 @@ def _html_page() -> str:
         item.addEventListener("click", () => {
           activeCategoryId = category.id;
           expandedCategoryId = expandedCategoryId === category.id ? "" : category.id;
+          activeAnchorId = "";
+          activeCommentId = "";
           renderCategories();
           renderCachedAdvice();
         });
@@ -1223,7 +1540,7 @@ def _html_page() -> str:
 
     function renderCachedAdvice() {
       const cached = adviceCache[activeCategoryId];
-      if (!cached) {
+      if (!cached || cached.category_id !== activeCategoryId || cached.advice?.category_id !== activeCategoryId) {
         adviceOutput.replaceChildren();
         return;
       }
@@ -1236,6 +1553,20 @@ def _html_page() -> str:
         adviceOutput.appendChild(renderAdviceEmpty("没有生成建议。"));
         return;
       }
+      const sections = advice.sections || [];
+      const comments = advice.comments || [];
+      const visibleComments = comments.filter(comment => !isHiddenResumeSection(sections.find(section => section.anchor_id === comment.anchor_id)));
+      const annotatedSections = sections.filter(section =>
+        !isHiddenResumeSection(section) && visibleComments.some(comment => comment.anchor_id === section.anchor_id)
+      );
+      if (!annotatedSections.some(section => section.anchor_id === activeAnchorId)) {
+        activeAnchorId = annotatedSections[0]?.anchor_id || "";
+        activeCommentId = "";
+      }
+      if (activeCommentId && !visibleComments.some(comment => comment.id === activeCommentId && comment.anchor_id === activeAnchorId)) {
+        activeCommentId = "";
+      }
+
       const decision = advice.delivery_decision || {};
       const overview = document.createElement("article");
       overview.className = "advice-item";
@@ -1244,65 +1575,434 @@ def _html_page() -> str:
       pill.textContent = decision.label || "建议修改";
       overview.appendChild(pill);
       const title = document.createElement("h3");
-      title.textContent = advice.resume_version?.suggested_name || "方向简历建议";
+      title.textContent = cleanSuggestedName(advice.resume_version?.suggested_name || "方向简历建议");
       overview.appendChild(title);
-      appendParagraph(overview, decision.reason || "");
-      appendParagraph(overview, advice.resume_version?.positioning || "");
-      appendParagraph(overview, advice.resume_version?.reason || "");
+      appendParagraph(overview, advice.resume_version?.reason || decision.reason || advice.resume_version?.positioning || "");
       adviceOutput.appendChild(overview);
 
-      const grid = document.createElement("div");
-      grid.className = "advice-grid";
-      grid.appendChild(renderAdviceList("这一类 JD 关注", advice.category_focus, item => `${item.focus}${item.evidence_from_jds ? "：" + item.evidence_from_jds : ""}`));
-      grid.appendChild(renderAdviceList("优先突出", advice.highlight_first, item => `${item.resume_section}${item.reason ? "：" + item.reason : ""}`));
-      grid.appendChild(renderAdviceList("可以弱化", advice.deemphasize, item => `${item.resume_section}${item.reason ? "：" + item.reason : ""}`));
-      grid.appendChild(renderAdviceList("单个 JD 注意点", advice.jd_specific_notes, item => `${item.job_key}${item.note ? "：" + item.note : ""}`));
-      adviceOutput.appendChild(grid);
-      adviceOutput.appendChild(renderRewriteList(advice.rewrite_targets || []));
+      const pageIndex = Math.max(0, annotatedSections.findIndex(section => section.anchor_id === activeAnchorId));
+      const layout = document.createElement("section");
+      layout.className = "annotation-layout";
+      layout.appendChild(renderPageNav(advice, annotatedSections, pageIndex));
+      const workspace = document.createElement("section");
+      workspace.className = "annotation-workspace";
+      workspace.appendChild(renderResumePaper(annotatedSections, visibleComments, pageIndex));
+      workspace.appendChild(renderCommentPanel(advice, annotatedSections, visibleComments));
+      layout.appendChild(workspace);
+      adviceOutput.appendChild(layout);
     }
 
-    function renderAdviceList(titleText, items, formatter) {
+    function renderResumePaper(annotatedSections, comments, pageIndex) {
       const block = document.createElement("article");
-      block.className = "advice-item";
-      const title = document.createElement("h3");
-      title.textContent = titleText;
-      block.appendChild(title);
-      if (!items || !items.length) {
-        appendParagraph(block, "暂无");
+      block.className = "resume-paper";
+      if (!annotatedSections.length) {
+        appendParagraph(block, "暂无批注页");
         return block;
       }
-      const list = document.createElement("ul");
-      list.className = "jd-mini-list";
-      for (const item of items) {
-        const li = document.createElement("li");
-        li.textContent = formatter(item);
-        list.appendChild(li);
+      const section = annotatedSections[pageIndex] || annotatedSections[0];
+      const sectionComments = comments.filter(comment => comment.anchor_id === section.anchor_id);
+
+      const header = document.createElement("div");
+      header.className = "resume-page-header";
+      const titleBlock = document.createElement("div");
+      titleBlock.className = "resume-page-title";
+      const heading = document.createElement("h3");
+      heading.textContent = sectionDisplayTitle(section);
+      titleBlock.appendChild(heading);
+      if (section.subtitle) {
+        const subtitle = document.createElement("p");
+        subtitle.className = "section-subtitle";
+        subtitle.textContent = section.subtitle;
+        titleBlock.appendChild(subtitle);
+      }
+      header.appendChild(titleBlock);
+      block.appendChild(header);
+
+      const card = document.createElement("section");
+      card.className = "resume-doc-section is-active";
+      card.appendChild(renderResumeMarkdown(section.raw_text || "", sectionComments));
+      block.appendChild(card);
+      return block;
+    }
+
+    function renderPageNav(advice, annotatedSections, pageIndex) {
+      const nav = document.createElement("div");
+      nav.className = "annotation-toolbar";
+      if (!annotatedSections.length) return nav;
+      const prev = renderSmallButton("‹", () => {
+        const target = annotatedSections[Math.max(0, pageIndex - 1)];
+        activeAnchorId = target.anchor_id;
+        activeCommentId = "";
+        renderAdvice(advice);
+      }, "上一页");
+      prev.disabled = pageIndex <= 0;
+      nav.appendChild(prev);
+      for (const item of pageItems(pageIndex, annotatedSections.length)) {
+        if (item === "ellipsis") {
+          const ellipsis = document.createElement("span");
+          ellipsis.className = "page-ellipsis";
+          ellipsis.textContent = "...";
+          nav.appendChild(ellipsis);
+          continue;
+        }
+        const pageButton = renderSmallButton(String(item + 1), () => {
+          activeAnchorId = annotatedSections[item].anchor_id;
+          activeCommentId = "";
+          renderAdvice(advice);
+        }, `第 ${item + 1} 页`);
+        if (item === pageIndex) pageButton.setAttribute("aria-current", "page");
+        nav.appendChild(pageButton);
+      }
+      const next = renderSmallButton("›", () => {
+        const target = annotatedSections[Math.min(annotatedSections.length - 1, pageIndex + 1)];
+        activeAnchorId = target.anchor_id;
+        activeCommentId = "";
+        renderAdvice(advice);
+      }, "下一页");
+      next.disabled = pageIndex >= annotatedSections.length - 1;
+      nav.appendChild(next);
+      return nav;
+    }
+
+    function pageItems(current, total) {
+      if (total <= 7) return Array.from({ length: total }, (_item, index) => index);
+      const pages = new Set([0, total - 1, current - 1, current, current + 1]);
+      if (current <= 2) {
+        pages.add(1);
+        pages.add(2);
+        pages.add(3);
+      }
+      if (current >= total - 3) {
+        pages.add(total - 2);
+        pages.add(total - 3);
+        pages.add(total - 4);
+      }
+      const sorted = [...pages].filter(index => index >= 0 && index < total).sort((a, b) => a - b);
+      const result = [];
+      for (const page of sorted) {
+        if (result.length && page - result[result.length - 1] > 1) result.push("ellipsis");
+        result.push(page);
+      }
+      return result;
+    }
+
+    function renderCommentPanel(advice, annotatedSections, comments) {
+      const block = document.createElement("article");
+      block.className = "advice-item comment-panel";
+      const activeSection = annotatedSections.find(section => section.anchor_id === activeAnchorId);
+      const pageComments = activeSection
+        ? comments.filter(comment => comment.anchor_id === activeSection.anchor_id)
+        : [];
+      const activeIndex = pageComments.findIndex(comment => comment.id === activeCommentId);
+      const active = activeIndex >= 0 ? pageComments[activeIndex] : null;
+      if (active) {
+        const row = document.createElement("div");
+        row.className = "comment-title-row";
+        const title = document.createElement("h3");
+        title.textContent = "批注";
+        row.appendChild(title);
+        row.appendChild(renderSmallButton("全部", () => {
+          activeCommentId = "";
+          renderAdvice(advice);
+        }, "查看全部批注"));
+        block.appendChild(row);
+        block.appendChild(renderCommentCard(advice, active, activeIndex + 1));
+        return block;
+      }
+
+      const title = document.createElement("h3");
+      title.textContent = "批注";
+      block.appendChild(title);
+      if (!pageComments.length) {
+        appendParagraph(block, "暂无批注");
+        return block;
+      }
+      const list = document.createElement("div");
+      list.className = "comment-list";
+      for (const [index, comment] of pageComments.entries()) {
+        const item = document.createElement("div");
+        item.className = "comment-card";
+        if (comment.status === "done") item.classList.add("is-done");
+        if (comment.status === "ignored") item.classList.add("is-ignored");
+        item.addEventListener("click", () => {
+          activeAnchorId = comment.anchor_id;
+          activeCommentId = comment.id;
+          renderAdvice(advice);
+        });
+        const row = document.createElement("div");
+        row.className = "comment-title-row";
+        const meta = document.createElement("div");
+        meta.className = "comment-meta";
+        meta.appendChild(renderCommentIndex(index + 1));
+        const heading = document.createElement("h3");
+        heading.textContent = comment.title || "批注";
+        meta.appendChild(heading);
+        row.appendChild(meta);
+        const badge = document.createElement("span");
+        badge.className = `comment-badge ${comment.priority || "should"}`;
+        badge.textContent = priorityLabel(comment.priority);
+        row.appendChild(badge);
+        item.appendChild(row);
+        appendParagraphWithClass(item, comment.summary || "", "comment-summary");
+        list.appendChild(item);
       }
       block.appendChild(list);
       return block;
     }
 
-    function renderRewriteList(items) {
-      const block = document.createElement("article");
-      block.className = "advice-item";
-      const title = document.createElement("h3");
-      title.textContent = "局部改写建议";
-      block.appendChild(title);
-      if (!items.length) {
-        appendParagraph(block, "暂无");
-        return block;
+    function renderCommentCard(advice, comment, index = 1) {
+      const card = document.createElement("div");
+      card.className = "comment-card";
+      if (comment.status === "done") card.classList.add("is-done");
+      if (comment.status === "ignored") card.classList.add("is-ignored");
+
+      const row = document.createElement("div");
+      row.className = "comment-title-row";
+      const meta = document.createElement("div");
+      meta.className = "comment-meta";
+      meta.appendChild(renderCommentIndex(index));
+      const heading = document.createElement("h3");
+      heading.textContent = comment.title || "批注";
+      meta.appendChild(heading);
+      row.appendChild(meta);
+      const badge = document.createElement("span");
+      badge.className = `comment-badge ${comment.priority || "should"}`;
+      badge.textContent = priorityLabel(comment.priority);
+      row.appendChild(badge);
+      card.appendChild(row);
+
+      appendLabel(card, "问题");
+      appendParagraphWithClass(card, comment.summary || "", "comment-summary");
+      if ((comment.actions || []).length) {
+        appendLabel(card, "建议");
+        card.appendChild(renderBulletList(comment.actions || []));
       }
-      for (const item of items.slice(0, 5)) {
-        const section = document.createElement("div");
-        section.className = "parsed-block";
-        appendParagraph(section, item.source_section || "");
-        appendParagraph(section, `原文：${item.original || ""}`);
-        appendParagraph(section, `建议：${item.suggested || ""}`);
-        appendParagraph(section, item.why ? `理由：${item.why}` : "");
-        appendParagraph(section, item.risk ? `风险：${item.risk}` : "");
-        block.appendChild(section);
+      if (comment.rewrite?.suggested) {
+        appendLabel(card, "建议改写");
+        const rewrite = document.createElement("div");
+        rewrite.className = "rewrite-block";
+        rewrite.textContent = comment.rewrite.suggested;
+        card.appendChild(rewrite);
       }
-      return block;
+      if (comment.details?.risk) {
+        appendLabel(card, "风险");
+        appendParagraphWithClass(card, comment.details.risk, "comment-detail");
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "comment-actions";
+      if (comment.rewrite?.suggested) {
+        actions.appendChild(renderSmallButton("复制改写", () => copyText(comment.rewrite.suggested), "复制改写"));
+      }
+      actions.appendChild(renderSmallButton("✓", () => updateCommentStatus(advice, comment.id, "done"), "解决", "icon-action"));
+      actions.appendChild(renderSmallButton("×", () => updateCommentStatus(advice, comment.id, "ignored"), "忽略", "icon-action"));
+      card.appendChild(actions);
+      return card;
+    }
+
+    function renderSmallButton(label, onClick, title = "", className = "") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      if (title) button.title = title;
+      if (className) button.className = className;
+      button.addEventListener("click", onClick);
+      return button;
+    }
+
+    function updateCommentStatus(advice, commentId, status) {
+      for (const comment of advice.comments || []) {
+        if (comment.id === commentId) comment.status = status;
+      }
+      if (adviceCache[activeCategoryId]) {
+        adviceCache[activeCategoryId].advice = advice;
+        saveAdviceCache();
+      }
+      renderAdvice(advice);
+    }
+
+    function cleanSuggestedName(name) {
+      return String(name || "")
+        .replace(/^[\u4e00-\u9fa5]{2,4}\\s*[-—|｜]\\s*/, "")
+        .replace(/^[\u4e00-\u9fa5]{2,4}\\s+/, "")
+        .trim() || "方向简历建议";
+    }
+
+    function sectionDisplayTitle(section) {
+      const title = String(section?.title || "未命名段落");
+      if (section?.kind === "internship_project" || section?.kind === "internship") {
+        return title.split(/\\s+-\\s+/)[0] || title;
+      }
+      return title;
+    }
+
+    function isHiddenResumeSection(section) {
+      return !section || section.kind === "basic" || section.anchor_id === "basic:info";
+    }
+
+    function renderCommentIndex(value) {
+      const marker = document.createElement("span");
+      marker.className = "comment-index";
+      marker.textContent = String(value);
+      return marker;
+    }
+
+    function appendLabel(parent, text) {
+      const label = document.createElement("p");
+      label.className = "comment-section-label";
+      label.textContent = text;
+      parent.appendChild(label);
+    }
+
+    function renderBulletList(items) {
+      const list = document.createElement("ul");
+      list.className = "comment-bullets";
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.appendChild(li);
+      }
+      return list;
+    }
+
+    function renderResumeMarkdown(text, comments) {
+      const container = document.createElement("div");
+      container.className = "resume-doc-text";
+      const normalized = unescapeMarkdown(text);
+      const normalizedComments = (comments || []).map(comment => ({
+        ...comment,
+        target_quote: unescapeMarkdown(comment.target_quote || ""),
+      }));
+      const lines = normalized.split(/\\r?\\n/);
+      let list = null;
+      let listType = "";
+      const closeList = () => {
+        if (list) {
+          container.appendChild(list);
+          list = null;
+          listType = "";
+        }
+      };
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          closeList();
+          continue;
+        }
+        const heading = trimmed.match(/^#{1,4}\\s+(.+)$/);
+        if (heading) {
+          closeList();
+          const h = document.createElement("h4");
+          h.appendChild(renderHighlightedText(heading[1], normalizedComments));
+          container.appendChild(h);
+          continue;
+        }
+        const bullet = trimmed.match(/^[-*]\\s+(.+)$/);
+        if (bullet) {
+          if (!list || listType !== "ul") {
+            closeList();
+            list = document.createElement("ul");
+            listType = "ul";
+          }
+          const li = document.createElement("li");
+          li.appendChild(renderHighlightedText(bullet[1], normalizedComments));
+          list.appendChild(li);
+          continue;
+        }
+        const ordered = trimmed.match(/^\\d+[.)]\\s+(.+)$/);
+        if (ordered) {
+          if (!list || listType !== "ol") {
+            closeList();
+            list = document.createElement("ol");
+            listType = "ol";
+          }
+          const li = document.createElement("li");
+          li.appendChild(renderHighlightedText(ordered[1], normalizedComments));
+          list.appendChild(li);
+          continue;
+        }
+        closeList();
+        const p = document.createElement("p");
+        p.appendChild(renderHighlightedText(trimmed, normalizedComments));
+        container.appendChild(p);
+      }
+      closeList();
+      if (!container.childNodes.length) appendParagraph(container, "暂无原文");
+      return container;
+    }
+
+    function unescapeMarkdown(text) {
+      return String(text || "").replace(/\\\\([\\-*_[\\]()`])/g, "$1");
+    }
+
+    function renderHighlightedText(text, comments) {
+      const fragment = document.createDocumentFragment();
+      const quotes = [...new Set((comments || []).map(comment => comment.target_quote).filter(Boolean))]
+        .filter(quote => text.includes(quote))
+        .sort((a, b) => text.indexOf(a) - text.indexOf(b));
+      let cursor = 0;
+      for (const quote of quotes) {
+        const matchIndex = text.indexOf(quote, cursor);
+        if (matchIndex < 0) continue;
+        const bounds = expandHighlightBounds(text, matchIndex, matchIndex + quote.length);
+        appendInlineMarkdown(fragment, text.slice(cursor, bounds.start));
+        const mark = document.createElement("span");
+        mark.className = "quote-highlight";
+        appendInlineMarkdown(mark, text.slice(bounds.start, bounds.end));
+        fragment.appendChild(mark);
+        cursor = bounds.end;
+      }
+      appendInlineMarkdown(fragment, text.slice(cursor));
+      return fragment;
+    }
+
+    function expandHighlightBounds(text, start, end) {
+      const open = text.lastIndexOf("**", start);
+      const close = text.indexOf("**", end);
+      if (open < 0 || close < 0) return { start, end };
+      const delimitersBeforeOpen = (text.slice(0, open).match(/\\*\\*/g) || []).length;
+      if (delimitersBeforeOpen % 2 !== 0) return { start, end };
+      const delimitersInside = (text.slice(open + 2, close).match(/\\*\\*/g) || []).length;
+      if (delimitersInside !== 0) return { start, end };
+      return { start: open, end: close + 2 };
+    }
+
+    function appendInlineMarkdown(parent, text) {
+      let cursor = 0;
+      while (cursor < text.length) {
+        const start = text.indexOf("**", cursor);
+        if (start < 0) {
+          parent.appendChild(document.createTextNode(text.slice(cursor)));
+          return;
+        }
+        const end = text.indexOf("**", start + 2);
+        if (end < 0) {
+          parent.appendChild(document.createTextNode(text.slice(cursor)));
+          return;
+        }
+        if (start > cursor) {
+          parent.appendChild(document.createTextNode(text.slice(cursor, start)));
+        }
+        const strong = document.createElement("strong");
+        strong.textContent = text.slice(start + 2, end);
+        parent.appendChild(strong);
+        cursor = end + 2;
+      }
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus("已复制改写", "已复制", "is-success");
+      } catch (_error) {
+        setStatus("复制失败，请手动选择文本", "失败", "is-error");
+      }
+    }
+
+    function priorityLabel(priority) {
+      if (priority === "must") return "必改";
+      if (priority === "optional") return "可选";
+      return "建议";
     }
 
     function renderAdviceEmpty(message) {
@@ -1319,11 +2019,28 @@ def _html_page() -> str:
       parent.appendChild(p);
     }
 
+    function appendParagraphWithClass(parent, text, className) {
+      if (!text) return;
+      const p = document.createElement("p");
+      p.className = className;
+      p.textContent = text;
+      parent.appendChild(p);
+    }
+
     function loadAdviceCache() {
       try {
-        const raw = localStorage.getItem("jobExcelResumeAdvice.v1");
+        localStorage.removeItem("jobExcelResumeAdvice.v1");
+        localStorage.removeItem("jobExcelResumeAdvice.v2");
+        const raw = localStorage.getItem(ADVICE_CACHE_KEY);
         const parsed = raw ? JSON.parse(raw) : {};
-        return parsed && typeof parsed === "object" ? parsed : {};
+        if (!parsed || typeof parsed !== "object") return {};
+        const clean = {};
+        for (const [key, value] of Object.entries(parsed)) {
+          if (value?.category_id === key && value?.advice?.category_id === key && isRenderableAdvice(value?.advice)) {
+            clean[key] = value;
+          }
+        }
+        return clean;
       } catch (_error) {
         return {};
       }
@@ -1331,10 +2048,16 @@ def _html_page() -> str:
 
     function saveAdviceCache() {
       try {
-        localStorage.setItem("jobExcelResumeAdvice.v1", JSON.stringify(adviceCache));
+        localStorage.setItem(ADVICE_CACHE_KEY, JSON.stringify(adviceCache));
       } catch (_error) {
-        setStatus("建议已生成，但浏览器暂存失败", "暂存失败", "is-warning");
+        setStatus("暂存失败", "暂存失败", "is-warning");
       }
+    }
+
+    function isRenderableAdvice(advice) {
+      if (!advice || typeof advice !== "object") return false;
+      if (!Array.isArray(advice.sections) || !Array.isArray(advice.comments)) return false;
+      return advice.sections.every(section => section && typeof section.anchor_id === "string");
     }
 
     async function syncNow() {
@@ -1363,7 +2086,6 @@ def _html_page() -> str:
         industryCounts = [];
         batchTypes = [];
         opportunityCount.textContent = "未配置";
-        opportunitySummary.textContent = "启动 dashboard 时传入 --opportunities-excel 后展示行业机会。";
         industryTabs.replaceChildren();
         batchTabs.replaceChildren();
         opportunityList.replaceChildren(renderOpportunityEmpty("未配置机会表"));
@@ -1673,6 +2395,11 @@ def _html_page() -> str:
       statusPill.textContent = label;
       statusPill.className = "status-pill";
       if (stateClass) statusPill.classList.add(stateClass);
+      statusEl.closest(".status-bar").classList.add("is-visible");
+      window.clearTimeout(statusTimer);
+      statusTimer = window.setTimeout(() => {
+        statusEl.closest(".status-bar").classList.remove("is-visible");
+      }, stateClass === "is-error" ? 5200 : 2800);
     }
 
     button.addEventListener("click", syncNow);
@@ -1694,14 +2421,14 @@ def _html_page() -> str:
         saveAdviceCache();
       }
       adviceOutput.replaceChildren();
-      setStatus("已删除简历和分析结果", "已删除", "is-success");
+      setStatus("已删除", "已删除", "is-success");
     });
     resumeFile.addEventListener("change", async () => {
       const file = resumeFile.files && resumeFile.files[0];
       if (!file) return;
       uploadedResumeText = await file.text();
       resumeFileName.textContent = file.name;
-      setStatus("简历文件已读取", "已读取", "is-success");
+      setStatus("上传完成", "已读取", "is-success");
     });
     loadDashboard().catch(error => {
       setStatus(error.message, "失败", "is-error");

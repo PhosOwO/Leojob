@@ -112,6 +112,8 @@ def parse_json_content(content: str) -> dict[str, object]:
     fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", content, flags=re.DOTALL)
     if fenced:
         content = fenced.group(1).strip()
+    else:
+        content = _extract_json_object(content)
     try:
         data = json.loads(content)
     except json.JSONDecodeError as exc:
@@ -119,3 +121,31 @@ def parse_json_content(content: str) -> dict[str, object]:
     if not isinstance(data, dict):
         raise ResumeLlmError("大模型返回的 JSON 根节点不是对象。")
     return data
+
+
+def _extract_json_object(content: str) -> str:
+    start = content.find("{")
+    if start < 0:
+        return content
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(content)):
+        char = content[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return content[start : index + 1].strip()
+    return content
