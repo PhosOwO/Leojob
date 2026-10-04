@@ -9,6 +9,7 @@ progress.xlsx
 27秋招信息整理.xlsx
 assets/*.xlsx
 !assets/.gitkeep
+!assets/27秋招信息整理.xlsx
 .pytest_cache/
 .pytest-run-cache/
 .pytest-run-tmp/

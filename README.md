@@ -173,20 +173,6 @@ timeout_seconds = 60
 - 京东、大疆：使用插件保存的最近一次查询结果。
 
 官网进度变化后，验证码查询类网站通常需要重新打开官网查询一次，再用插件保存。
-
-## 本地文件
-
-这些文件包含个人信息，不要提交：
-
-```text
-assets/progress.xlsx
-assets/27秋招信息整理.xlsx
-config/sessions.toml
-config/captures/*.json
-config/llm.toml
-config/jd_matches.json
-config/jd_matches.md
-config/jd_categories.json
 ```
 
 ## 边界
