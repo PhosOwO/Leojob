@@ -4,13 +4,13 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from job.progress import build_default_registry
-from job.progress.base import CompanyAdapter
-from job.progress.registry import AdapterRegistry
-from job.capture.importer import import_capture_payload
-from job.cli import parse_args
-from job.sync import sync_workbook
-from job.core.models import ApplicationEndpointConfig, ExcelColumns, RawApplication, SessionConfig
+from jat.progress import build_default_registry
+from jat.progress.base import CompanyAdapter
+from jat.progress.registry import AdapterRegistry
+from jat.capture.importer import import_capture_payload
+from jat.cli import parse_args
+from jat.sync import sync_workbook
+from jat.core.models import ApplicationEndpointConfig, ExcelColumns, RawApplication, SessionConfig
 
 
 def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> None:
@@ -85,7 +85,7 @@ def test_sync_dry_run_does_not_create_missing_workbook(tmp_path: Path) -> None:
 
 
 def test_cli_defaults_to_progress_xlsx(monkeypatch) -> None:
-    monkeypatch.setattr("sys.argv", ["job-excel-sync"])
+    monkeypatch.setattr("sys.argv", ["job-application-tracker"])
 
     args = parse_args()
 
@@ -93,7 +93,7 @@ def test_cli_defaults_to_progress_xlsx(monkeypatch) -> None:
 
 
 def test_dashboard_defaults_to_assets_workbooks(monkeypatch) -> None:
-    monkeypatch.setattr("sys.argv", ["job-excel-sync", "dashboard"])
+    monkeypatch.setattr("sys.argv", ["job-application-tracker", "dashboard"])
 
     args = parse_args()
 
@@ -673,7 +673,7 @@ def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
                     "url": "https://campus.jd.com/#dom-probe-1790854314693",
                     "method": "DOM",
                     "responseStatus": 0,
-                    "responseContentType": "application/job-excel-dom-probe+json",
+                    "responseContentType": "application/job-application-tracker-dom-probe+json",
                     "responseJson": {
                         "domProbe": True,
                         "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",
@@ -749,7 +749,7 @@ def test_sync_jd_uses_capture_without_session_config(tmp_path: Path) -> None:
                     "url": "https://campus.jd.com/#dom-probe-1790854314693",
                     "method": "DOM",
                     "responseStatus": 0,
-                    "responseContentType": "application/job-excel-dom-probe+json",
+                    "responseContentType": "application/job-application-tracker-dom-probe+json",
                     "responseJson": {
                         "domProbe": True,
                         "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",

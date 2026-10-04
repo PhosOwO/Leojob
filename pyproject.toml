@@ -1,7 +1,7 @@
 [project]
-name = "job-excel"
+name = "job-application-tracker"
 version = "0.1.0"
-description = "Lightweight campus application progress syncer for an existing Excel workbook."
+description = "Local job application tracker for opportunities, official progress, JDs, and resume targeting."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-job-excel-sync = "job.cli:main"
+job-application-tracker = "jat.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -20,5 +20,5 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"job.company" = ["catalog.json"]
+"jat.company" = ["catalog.json"]
 

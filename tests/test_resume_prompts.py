@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from job.resume.prompts import CATEGORY_ADVICE_USER_PROMPT, JD_CATEGORY_USER_PROMPT
+from jat.resume.prompts import CATEGORY_ADVICE_USER_PROMPT, JD_CATEGORY_USER_PROMPT
 
 
 def test_prompt_templates_can_be_formatted() -> None:

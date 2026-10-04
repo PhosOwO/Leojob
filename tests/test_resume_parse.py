@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from job.resume.parse import parse_resume_text
+from jat.resume.parse import parse_resume_text
 
 
 def test_parse_resume_extracts_internship_header_fields() -> None:

@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from job.jd.categories import normalize_categories, read_jd_categories, regenerate_jd_categories
-from job.resume.job_digest import build_job_digest, read_job_digests
+from jat.jd.categories import normalize_categories, read_jd_categories, regenerate_jd_categories
+from jat.resume.job_digest import build_job_digest, read_job_digests
 
 
 def test_read_job_digests_builds_stable_job_key(tmp_path: Path) -> None:

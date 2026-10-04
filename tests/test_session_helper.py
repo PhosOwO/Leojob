@@ -7,9 +7,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from job.core.config import load_session_configs
-from job.capture.session_import import SessionImportError, import_session_payload_to_sessions
-from job.capture.session_helper import _build_handler
+from jat.core.config import load_session_configs
+from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
+from jat.capture.session_helper import _build_handler
 
 
 SESSION_PAYLOAD = {
@@ -162,7 +162,7 @@ def test_session_helper_import_session_endpoint(tmp_path: Path) -> None:
             data=json.dumps(SESSION_PAYLOAD).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
-                "X-Job-Excel-Token": "secret",
+                "X-Job-Application-Tracker-Token": "secret",
             },
             method="POST",
         )
@@ -213,7 +213,7 @@ def test_session_helper_import_capture_endpoint(tmp_path: Path) -> None:
             data=json.dumps(payload).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
-                "X-Job-Excel-Token": "secret",
+                "X-Job-Application-Tracker-Token": "secret",
             },
             method="POST",
         )
@@ -250,7 +250,7 @@ def test_session_helper_rejects_bad_token(tmp_path: Path) -> None:
             data=json.dumps(SESSION_PAYLOAD).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
-                "X-Job-Excel-Token": "wrong",
+                "X-Job-Application-Tracker-Token": "wrong",
             },
             method="POST",
         )

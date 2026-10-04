@@ -1,8 +1,34 @@
-# 校招投递进度面板
+# Job Application Tracker
 
-一个本地小工具，用来查看和更新校招官网里的投递进度。
+一个本地求职面板：管理岗位机会、投递进度、官网状态、JD 和简历方向。
 
 默认使用 `assets/progress.xlsx` 保存投递进度；推荐通过本地 dashboard 查看和同步。
+
+## 目录结构
+
+```text
+.
+├── assets/                         # 本地数据文件，例如投递进度和机会表
+├── config/                         # 本地配置、抓包结果和 JD 匹配结果
+├── extensions/
+│   └── job-application-tracker-capture/
+│       ├── data/                   # 插件使用的公司目录数据
+│       └── lib/                    # 插件公共脚本
+├── src/
+│   └── jat/
+│       ├── capture/                # 官网进度抓包
+│       ├── company/                # 公司识别与目录
+│       ├── core/                   # 核心配置和数据模型
+│       ├── dashboard/              # 本地 dashboard 页面
+│       ├── jd/                     # JD 采集、匹配、分类和渲染
+│       ├── progress/               # 各公司官网进度同步适配器
+│       ├── resume/                 # 简历解析和方向建议
+│       ├── sync/                   # Excel 同步逻辑
+│       └── cli.py                  # 命令行入口
+├── tests/                          # 自动化测试
+├── pyproject.toml                  # Python 包配置
+└── README.md
+```
 
 ## 快速开始
 
@@ -22,7 +48,7 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 启动本地页面：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe dashboard
+.\.venv\Scripts\job-application-tracker.exe dashboard
 ```
 
 行业机会面板默认读取 `assets/27秋招信息整理.xlsx`。如果机会表放在其他位置，可以用 `--opportunities-excel` 指定。
@@ -33,7 +59,6 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 http://127.0.0.1:8770
 ```
 
-dashboard 业务接口只接受本机访问。即使启动时把 `--host` 改成 `0.0.0.0`，读取表格、读取 JD、读取机会表和写入同步接口也会拒绝非本机请求。
 
 页面目前支持：
 
@@ -56,13 +81,13 @@ dashboard 业务接口只接受本机访问。即使启动时把 `--host` 改成
 启动 helper：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe session-helper
+.\.venv\Scripts\job-application-tracker.exe session-helper
 ```
 
 然后安装 Chrome 插件：
 
 ```text
-extensions/job-excel-session-exporter
+extensions/job-application-tracker-capture
 ```
 
 插件使用流程：
@@ -84,13 +109,13 @@ config/captures/<company>-latest.json
 项目内置公共公司目录：
 
 ```text
-src/job/company/catalog.json
+src/jat/company/catalog.json
 ```
 
 这份目录维护公司域名、招聘系统 provider、个人进度 adapter 和 JD collector。插件使用生成后的同源目录：
 
 ```text
-extensions/job-excel-session-exporter/data/catalog.generated.json
+extensions/job-application-tracker-capture/data/catalog.generated.json
 ```
 
 已维护的网址会直接识别并复用规则；目录里没有的新网址，插件会让你填写公司名称并记住当前域名。保存抓包后，同步会先尝试用最近一次抓包里的通用结构读取岗位和官网进度，即使该公司还没有专用 adapter 也不会直接失败。
@@ -100,31 +125,31 @@ extensions/job-excel-session-exporter/data/catalog.generated.json
 不用页面也可以直接同步默认数据文件：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe
+.\.venv\Scripts\job-application-tracker.exe
 ```
 
 试运行：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe --dry-run
+.\.venv\Scripts\job-application-tracker.exe --dry-run
 ```
 
 指定工作表：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe --sheet "我的offer1"
+.\.venv\Scripts\job-application-tracker.exe --sheet "我的offer1"
 ```
 
 分析最近一次抓包：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe inspect-capture --company jd
+.\.venv\Scripts\job-application-tracker.exe inspect-capture --company jd
 ```
 
 补全已投递岗位的官网 JD：
 
 ```powershell
-.\.venv\Scripts\job-excel-sync.exe collect-jds
+.\.venv\Scripts\job-application-tracker.exe collect-jds
 ```
 
 该命令会生成：
@@ -155,7 +180,7 @@ model = "gpt-4.1-mini"
 timeout_seconds = 60
 ```
 
-也可以使用环境变量临时覆盖配置文件：`JOB_EXCEL_LLM_API_KEY`、`JOB_EXCEL_LLM_BASE_URL`、`JOB_EXCEL_LLM_MODEL`、`JOB_EXCEL_LLM_TIMEOUT_SECONDS`。
+也可以使用环境变量临时覆盖配置文件：`JOB_APPLICATION_LLM_API_KEY`、`JOB_APPLICATION_LLM_BASE_URL`、`JOB_APPLICATION_LLM_MODEL`、`JOB_APPLICATION_LLM_TIMEOUT_SECONDS`。
 
 使用流程：
 
@@ -173,11 +198,3 @@ timeout_seconds = 60
 - 京东、大疆：使用插件保存的最近一次查询结果。
 
 官网进度变化后，验证码查询类网站通常需要重新打开官网查询一次，再用插件保存。
-```
-
-## 边界
-
-- 不自动登录。
-- 不绕过验证码。
-- 不做完整求职系统。
-- 只写官网原始进度，不做统一状态映射。

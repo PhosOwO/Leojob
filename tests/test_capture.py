@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from job.capture import applications_from_capture, capture_path, inspect_capture, load_capture
-from job.capture.importer import import_capture_payload, session_payload_from_capture
+from jat.capture import applications_from_capture, capture_path, inspect_capture, load_capture
+from jat.capture.importer import import_capture_payload, session_payload_from_capture
 
 
 DJI_CAPTURE = {
@@ -80,7 +80,7 @@ JD_DOM_CAPTURE = {
             "url": "https://campus.jd.com/#dom-probe-1790854314693",
             "method": "DOM",
             "responseStatus": 0,
-            "responseContentType": "application/job-excel-dom-probe+json",
+            "responseContentType": "application/job-application-tracker-dom-probe+json",
             "responseJson": {
                 "domProbe": True,
                 "pageUrl": "https://campus.jd.com/#/myDeliver?type=present",

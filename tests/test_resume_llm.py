@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from job.resume.llm import ResumeLlmError, load_llm_config, parse_json_content
+from jat.resume.llm import ResumeLlmError, load_llm_config, parse_json_content
 
 
 def test_load_llm_config_reads_toml_file(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("JOB_EXCEL_LLM_API_KEY", raising=False)
-    monkeypatch.delenv("JOB_EXCEL_LLM_BASE_URL", raising=False)
-    monkeypatch.delenv("JOB_EXCEL_LLM_MODEL", raising=False)
-    monkeypatch.delenv("JOB_EXCEL_LLM_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("JOB_APPLICATION_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("JOB_APPLICATION_LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("JOB_APPLICATION_LLM_MODEL", raising=False)
+    monkeypatch.delenv("JOB_APPLICATION_LLM_TIMEOUT_SECONDS", raising=False)
     config_path = tmp_path / "llm.toml"
     config_path.write_text(
         """
@@ -42,8 +42,8 @@ timeout_seconds = 12
 """.strip(),
         encoding="utf-8",
     )
-    monkeypatch.setenv("JOB_EXCEL_LLM_API_KEY", "env-key")
-    monkeypatch.setenv("JOB_EXCEL_LLM_MODEL", "env-model")
+    monkeypatch.setenv("JOB_APPLICATION_LLM_API_KEY", "env-key")
+    monkeypatch.setenv("JOB_APPLICATION_LLM_MODEL", "env-model")
 
     config = load_llm_config(config_path)
 

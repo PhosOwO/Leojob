@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from job.company import default_catalog
-from job.company.identity import capture_filename, company_key_from_host, validate_company_key
+from jat.company import default_catalog
+from jat.company.identity import capture_filename, company_key_from_host, validate_company_key
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -46,9 +46,9 @@ def test_company_key_from_host_prefers_company_like_segment() -> None:
 
 
 def test_extension_catalog_matches_backend_catalog() -> None:
-    backend = json.loads((REPO_ROOT / "src" / "job" / "company" / "catalog.json").read_text(encoding="utf-8"))
+    backend = json.loads((REPO_ROOT / "src" / "jat" / "company" / "catalog.json").read_text(encoding="utf-8"))
     extension = json.loads(
-        (REPO_ROOT / "extensions" / "job-excel-session-exporter" / "data" / "catalog.generated.json").read_text(
+        (REPO_ROOT / "extensions" / "job-application-tracker-capture" / "data" / "catalog.generated.json").read_text(
             encoding="utf-8"
         )
     )

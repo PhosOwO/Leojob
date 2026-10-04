@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from job.resume.category_advice import generate_category_advice
+from jat.resume.category_advice import generate_category_advice
 
 
 def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> None:
