@@ -1959,7 +1959,7 @@ def html_page() -> str:
       if (!match) {
         const empty = document.createElement("p");
         empty.className = "jd-text";
-        empty.textContent = "还没有 JD 匹配结果。可以先运行 collect-jds 生成 config/jd_matches.json。";
+        empty.textContent = "还没有 JD 匹配结果。可以先运行 collect-jds 生成 config/jd/jd_matches.json。";
         panel.appendChild(empty);
         return panel;
       }

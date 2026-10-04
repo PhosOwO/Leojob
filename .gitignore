@@ -2,9 +2,8 @@ config/sessions.toml
 config/llm.toml
 config/captures/*.json
 !config/captures/.gitkeep
-config/jd_categories.json
-config/jd_matches.json
-config/jd_matches.md
+config/jd/*.json
+config/jd/*.md
 progress.xlsx
 27秋招信息整理.xlsx
 assets/*.xlsx

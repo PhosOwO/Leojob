@@ -155,11 +155,11 @@ extensions/job-application-tracker-capture/data/catalog.generated.json
 该命令会生成：
 
 ```text
-config/jd_matches.json
-config/jd_matches.md
+config/jd/jd_matches.json
+config/jd/jd_matches.md
 ```
 
-dashboard 默认读取 `config/jd_matches.json`，并在投递行展开后展示职责、要求、候选岗位和官网链接。
+dashboard 默认读取 `config/jd/jd_matches.json`，并在投递行展开后展示职责、要求、候选岗位和官网链接。
 
 ## 简历分析
 
@@ -184,9 +184,9 @@ timeout_seconds = 60
 
 使用流程：
 
-1. 先运行 `collect-jds`，确保已有 `config/jd_matches.json`。
+1. 先运行 `collect-jds`，确保已有 `config/jd/jd_matches.json`。
 2. 启动 dashboard，打开「简历分析」tab。
-3. 点击「刷新分类」，系统会从已有 JD 归纳岗位类型，并写入 `config/jd_categories.json`。
+3. 点击「刷新分类」，系统会从已有 JD 归纳岗位类型，并写入 `config/jd/jd_categories.json`。
 4. 选择一个岗位类型，粘贴当前母版简历。
 5. 点击「生成建议」，查看推荐投递 / 建议修改、建议简历版本、应突出经历和局部改写建议。
 

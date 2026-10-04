@@ -15,6 +15,7 @@ from jat.capture.session_helper import run_session_helper_from_args
 
 DEFAULT_EXCEL_PATH = Path("assets") / "progress.xlsx"
 DEFAULT_OPPORTUNITIES_PATH = Path("assets") / "27秋招信息整理.xlsx"
+DEFAULT_JD_DIR = Path("config") / "jd"
 
 
 def main() -> None:
@@ -119,13 +120,13 @@ def parse_args() -> argparse.Namespace:
     dashboard.add_argument(
         "--jd-matches",
         type=Path,
-        default=Path("config") / "jd_matches.json",
+        default=DEFAULT_JD_DIR / "jd_matches.json",
         help="Path to collect-jds JSON output.",
     )
     dashboard.add_argument(
         "--jd-categories",
         type=Path,
-        default=Path("config") / "jd_categories.json",
+        default=DEFAULT_JD_DIR / "jd_categories.json",
         help="Path to cached JD category analysis.",
     )
     dashboard.add_argument(
@@ -171,13 +172,13 @@ def parse_args() -> argparse.Namespace:
     collect_jds.add_argument(
         "--output",
         type=Path,
-        default=Path("config") / "jd_matches.json",
+        default=DEFAULT_JD_DIR / "jd_matches.json",
         help="JSON output path.",
     )
     collect_jds.add_argument(
         "--markdown",
         type=Path,
-        default=Path("config") / "jd_matches.md",
+        default=DEFAULT_JD_DIR / "jd_matches.md",
         help="Markdown output path.",
     )
     collect_jds.add_argument("--timeout", type=int, default=30, help="HTTP timeout in seconds.")

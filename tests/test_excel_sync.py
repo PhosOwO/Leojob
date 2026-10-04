@@ -99,6 +99,17 @@ def test_dashboard_defaults_to_assets_workbooks(monkeypatch) -> None:
 
     assert args.excel == Path("assets") / "progress.xlsx"
     assert args.opportunities_excel == Path("assets") / "27秋招信息整理.xlsx"
+    assert args.jd_matches == Path("config") / "jd" / "jd_matches.json"
+    assert args.jd_categories == Path("config") / "jd" / "jd_categories.json"
+
+
+def test_collect_jds_defaults_to_config_jd_directory(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["job-application-tracker", "collect-jds"])
+
+    args = parse_args()
+
+    assert args.output == Path("config") / "jd" / "jd_matches.json"
+    assert args.markdown == Path("config") / "jd" / "jd_matches.md"
 
 
 def test_sync_removes_legacy_current_status_column(tmp_path: Path) -> None:
