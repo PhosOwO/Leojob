@@ -659,7 +659,7 @@ def test_sync_manual_query_company_uses_capture(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "AI全栈开发工程师（深圳）"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 
 def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
@@ -735,7 +735,7 @@ def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 
 def test_sync_jd_uses_capture_without_session_config(tmp_path: Path) -> None:
@@ -795,7 +795,7 @@ def test_sync_jd_uses_capture_without_session_config(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 
 def test_sync_manual_query_without_capture_marks_needed(tmp_path: Path) -> None:
@@ -894,7 +894,7 @@ def test_sync_unknown_company_uses_generic_capture(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "面试"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步（来自最近一次人工查询）"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 
 def test_sync_unknown_company_matches_capture_by_company_label(tmp_path: Path) -> None:

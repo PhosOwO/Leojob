@@ -1,6 +1,6 @@
 # Job Application Tracker Capture
 
-本目录是一个本地 Chrome Manifest V3 扩展，用来捕获招聘官网查询投递进度时产生的请求和响应。
+本目录是一个本地 Chrome Manifest V3 扩展，用来捕获招聘官网查询投递进度时产生的请求和响应，并上传给本地 helper 处理。
 
 
 ## 安装
@@ -29,23 +29,26 @@ extensions/job-application-tracker-capture
 URL: http://127.0.0.1:8765
 Token: ...
 Writing: config\sessions.toml
+Auto ingest: assets\progress.xlsx
 ```
 
 然后：
 
-1. 打开招聘官网查询页。
+1. 打开招聘官网并登录。
 2. 点击插件图标。
 3. 在「设置」里填写 helper token。
 4. 点击「开始捕获」。
-5. 在官网完成登录、验证码或投递进度查询。
+5. 从首页、职位页或个人中心入口进入投递进度页。
 6. 页面出现查询结果后，点击「停止并保存」。
 
 捕获状态会跟随当前标签页保存。即使查询过程中页面跳转、popup 关闭，也不需要重新点击「开始捕获」；在结果页重新打开插件，直接点击「停止并保存」即可。
 
-插件会写入：
+插件会把本次 capture 上传给 helper。helper 会写入：
 
 ```text
 config/captures/<company>-latest.json
+config/sessions.toml
+assets/progress.xlsx
 ```
 
 例如大疆：
@@ -54,13 +57,11 @@ config/captures/<company>-latest.json
 config/captures/dji-latest.json
 ```
 
-## 当前识别
+插件只负责采集和上传，不在浏览器里判断哪个请求是投递列表。解析、诊断和写表都由本地 helper 完成。
 
-- `campus.kuaishou.cn` -> 快手，自动同步
-- `campus.163.com` / `hr.163.com` -> 网易，自动同步
-- `apply.careers.dji.com` / `we.dji.com` -> 大疆，人工查询
-- `campus.jd.com` / `*.jd.com` -> 京东，人工查询 DOM capture
-- `join.qq.com` -> 腾讯，自动同步候选
+如果提示「保存失败，请确认本地助手已启动后重试」，本次记录会保留在 popup 里；启动 helper 后点击「重新保存」即可。如果提示「解析失败，请重试」，请重新开始捕获并从其他页面进入投递进度页。
+
+如果遇到未配置的网站，helper 会先尝试本地通用解析；配置了 `config\llm.toml` 时，还会用大模型从少量候选响应证据里识别个人投递接口，并把验证通过的规则沉淀到 `src\jat\capture\rules.builtin.json` 供下次复用。
 
 ## 安全提醒
 

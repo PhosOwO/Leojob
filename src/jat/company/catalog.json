@@ -44,6 +44,15 @@
       "provider": "moka",
       "progress": { "adapter": "moka", "mode": "manual_query" },
       "jd": { "collector": "dji" }
+    },
+    {
+      "key": "pddglobalhr",
+      "label": "拼多多",
+      "aliases": ["拼多多", "PDD", "Pinduoduo"],
+      "domains": ["careers.pddglobalhr.com"],
+      "provider": "custom",
+      "progress": { "adapter": "capture", "mode": "manual_query" },
+      "jd": { "collector": null }
     }
   ],
   "providers": [

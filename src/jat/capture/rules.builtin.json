@@ -1,0 +1,64 @@
+{
+  "rules": [
+    {
+      "company": "dji",
+      "method": "POST",
+      "url_contains": "/api/deliver-query",
+      "items_path": "data.data.applications",
+      "job_title_path": "jobTitle",
+      "status_path": "stage",
+      "id_path": "id",
+      "applied_at_path": "applied_at",
+      "kind": "list",
+      "source": "builtin"
+    },
+    {
+      "company": "tencent",
+      "method": "GET",
+      "url_contains": "/api/v1/apply/getApplyProcess",
+      "items_path": "data",
+      "job_title_path": "positionInfo.applyPositionTxt",
+      "status_path": "currentStatus.status",
+      "id_path": "resumeId",
+      "applied_at_path": null,
+      "kind": "tencent_apply_process",
+      "source": "builtin"
+    },
+    {
+      "company": "kuaishou",
+      "method": "GET",
+      "url_contains": "/recruit/campus/e/api/v1/apply/record/list",
+      "items_path": "result.list",
+      "job_title_path": "applyPositionName",
+      "status_path": "applyStageCode",
+      "id_path": "applyCode",
+      "applied_at_path": null,
+      "kind": "list",
+      "source": "builtin"
+    },
+    {
+      "company": "netease",
+      "method": "GET",
+      "url_contains": "/api/campuspc/apply/find",
+      "items_path": "data.hyList",
+      "job_title_path": "applyPosition",
+      "status_path": "applyStatusValue",
+      "id_path": "id",
+      "applied_at_path": null,
+      "kind": "list",
+      "source": "builtin"
+    },
+    {
+      "company": "pddglobalhr",
+      "method": "POST",
+      "url_contains": "/api/careers/api/recruit/position/apply/list",
+      "items_path": "result.list",
+      "job_title_path": "applyPositionVo.positionName",
+      "status_path": "interviewStatus",
+      "id_path": "applyId",
+      "applied_at_path": "applyTime",
+      "kind": "list",
+      "source": "builtin"
+    }
+  ]
+}

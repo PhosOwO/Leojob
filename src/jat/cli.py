@@ -10,6 +10,7 @@ from jat.dashboard import run_dashboard_from_args
 from jat.sync import sync_workbook
 from jat.jd.collect import run_collect_jds_from_args
 from jat.core.models import ExcelColumns
+from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_helper import run_session_helper_from_args
 
 
@@ -31,6 +32,9 @@ def main() -> None:
         return
     if getattr(args, "command", None) == "collect-jds":
         run_collect_jds_from_args(args)
+        return
+    if getattr(args, "command", None) == "ingest-capture":
+        ingest_capture_from_args(args)
         return
 
     registry = build_default_registry()
@@ -76,6 +80,24 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path("config") / "sessions.toml",
         help="Path to local session/cookie config.",
+    )
+    session_helper.add_argument(
+        "--excel",
+        type=Path,
+        default=DEFAULT_EXCEL_PATH,
+        help="Path to the Excel workbook updated after capture import. Defaults to assets/progress.xlsx.",
+    )
+    session_helper.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
+    session_helper.add_argument(
+        "--no-auto-ingest",
+        action="store_true",
+        help="Only save capture/session data; do not update the Excel workbook after capture import.",
+    )
+    session_helper.add_argument(
+        "--llm-config",
+        type=Path,
+        default=Path("config") / "llm.toml",
+        help="Path to local LLM config used for unknown capture discovery.",
     )
     session_helper.add_argument("--token", help="Optional fixed helper token. Defaults to a generated token.")
 
@@ -183,6 +205,42 @@ def parse_args() -> argparse.Namespace:
     )
     collect_jds.add_argument("--timeout", type=int, default=30, help="HTTP timeout in seconds.")
 
+    ingest_capture = subparsers.add_parser(
+        "ingest-capture",
+        help="Save/parse a capture and update the progress workbook.",
+    )
+    ingest_capture.add_argument("--company", required=True, help="Company key, for example: pddglobalhr.")
+    ingest_capture.add_argument(
+        "--capture",
+        type=Path,
+        help="Specific capture JSON file. Defaults to config/captures/<company>-latest.json.",
+    )
+    ingest_capture.add_argument(
+        "--captures-dir",
+        type=Path,
+        default=Path("config") / "captures",
+        help="Directory containing <company>-latest.json capture files.",
+    )
+    ingest_capture.add_argument(
+        "--sessions",
+        type=Path,
+        default=Path("config") / "sessions.toml",
+        help="Path to local session/cookie config.",
+    )
+    ingest_capture.add_argument(
+        "--excel",
+        type=Path,
+        default=DEFAULT_EXCEL_PATH,
+        help="Path to the Excel workbook. Defaults to assets/progress.xlsx.",
+    )
+    ingest_capture.add_argument("--sheet", help="Worksheet name. Defaults to the active sheet.")
+    ingest_capture.add_argument(
+        "--llm-config",
+        type=Path,
+        default=Path("config") / "llm.toml",
+        help="Path to local LLM config used for unknown capture discovery.",
+    )
+
     parser.add_argument(
         "--excel",
         type=Path,
@@ -247,6 +305,25 @@ def inspect_capture_from_args(args: argparse.Namespace) -> None:
         if candidate.id_path:
             print(f"  id_path = {candidate.id_path}")
         print(f"  score = {candidate.score}")
+
+
+def ingest_capture_from_args(args: argparse.Namespace) -> None:
+    path = args.capture or capture_path(args.captures_dir, args.company)
+    if not path.exists():
+        print(f"Capture not found: {path}")
+        return
+
+    payload = load_capture(path)
+    _, summary = ingest_capture_payload(
+        payload=payload,
+        captures_dir=args.captures_dir,
+        sessions_path=args.sessions,
+        workbook_path=args.excel,
+        sheet_name=args.sheet,
+        columns=ExcelColumns(),
+        llm_config_path=args.llm_config,
+    )
+    print(summary.message)
 
 
 if __name__ == "__main__":

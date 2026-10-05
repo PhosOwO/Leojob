@@ -1,8 +1,11 @@
 (function () {
-  if (window.__JOB_APPLICATION_TRACKER_CAPTURE_INSTALLED__) {
+  const CAPTURE_MESSAGE_SOURCE = "job-application-tracker-capture:v2";
+  const HOOK_INSTALLED_KEY = "__JOB_APPLICATION_TRACKER_CAPTURE_INSTALLED_V2__";
+
+  if (window[HOOK_INSTALLED_KEY]) {
     return;
   }
-  window.__JOB_APPLICATION_TRACKER_CAPTURE_INSTALLED__ = true;
+  window[HOOK_INSTALLED_KEY] = true;
 
   let runtimeProbeCounter = 0;
   const originalJsonParse = JSON.parse;
@@ -95,7 +98,7 @@
   function emitCapture(payload) {
     window.postMessage(
       {
-        source: "job-application-tracker-capture",
+        source: CAPTURE_MESSAGE_SOURCE,
         payload,
       },
       "*"

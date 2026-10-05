@@ -7,20 +7,33 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jat.capture.importer import import_capture_payload, session_payload_from_capture
+from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
+from jat.core.models import ExcelColumns
 
 
 def run_session_helper_from_args(args: argparse.Namespace) -> None:
     token = args.token or secrets.token_urlsafe(18)
     sessions_path = args.sessions.resolve()
+    excel_path = args.excel.resolve()
+    llm_config_path = args.llm_config.resolve()
 
-    handler_type = _build_handler(sessions_path=sessions_path, token=token)
+    handler_type = _build_handler(
+        sessions_path=sessions_path,
+        token=token,
+        auto_ingest=not args.no_auto_ingest,
+        excel_path=excel_path,
+        sheet_name=args.sheet,
+        llm_config_path=llm_config_path,
+    )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
 
     print("Session helper running")
     print(f"URL: http://{args.host}:{args.port}")
     print(f"Token: {token}")
     print(f"Writing: {sessions_path}")
+    if not args.no_auto_ingest:
+        print(f"Auto ingest: {excel_path}")
     print("Press Ctrl+C to stop.")
 
     try:
@@ -31,8 +44,17 @@ def run_session_helper_from_args(args: argparse.Namespace) -> None:
         server.server_close()
 
 
-def _build_handler(*, sessions_path: Path, token: str) -> type[BaseHTTPRequestHandler]:
+def _build_handler(
+    *,
+    sessions_path: Path,
+    token: str,
+    auto_ingest: bool = False,
+    excel_path: Path | None = None,
+    sheet_name: str | None = None,
+    llm_config_path: Path | None = None,
+) -> type[BaseHTTPRequestHandler]:
     captures_dir = sessions_path.parent / "captures"
+    workbook_path = excel_path or Path("assets") / "progress.xlsx"
 
     class SessionHelperHandler(BaseHTTPRequestHandler):
         server_version = "JobApplicationTrackerSessionHelper/0.1"
@@ -74,17 +96,48 @@ def _build_handler(*, sessions_path: Path, token: str) -> type[BaseHTTPRequestHa
                     )
                     self._send_json(200, {"ok": True, "sessions": str(sessions_path)})
                 else:
-                    capture_path = import_capture_payload(
-                        payload=payload,
-                        captures_dir=captures_dir,
-                    )
-                    session_payload = session_payload_from_capture(payload)
-                    if session_payload is not None:
-                        import_session_payload_to_sessions(
-                            payload=session_payload,
+                    if auto_ingest:
+                        capture_path, summary = ingest_capture_payload(
+                            payload=payload,
+                            captures_dir=captures_dir,
                             sessions_path=sessions_path,
+                            workbook_path=workbook_path,
+                            sheet_name=sheet_name,
+                            columns=ExcelColumns(),
+                            llm_config_path=llm_config_path,
                         )
-                    self._send_json(200, {"ok": True, "capture": str(capture_path), "sessions": str(sessions_path)})
+                        self._send_json(
+                            200,
+                            {
+                                "ok": True,
+                                "capture": str(capture_path),
+                                "sessions": str(sessions_path),
+                                "summary": summary.to_payload(),
+                            },
+                        )
+                    else:
+                        capture_path = import_capture_payload(
+                            payload=payload,
+                            captures_dir=captures_dir,
+                        )
+                        session_payload = session_payload_from_capture(payload)
+                        if session_payload is not None:
+                            import_session_payload_to_sessions(
+                                payload=session_payload,
+                                sessions_path=sessions_path,
+                            )
+                        self._send_json(
+                            200,
+                            {
+                                "ok": True,
+                                "capture": str(capture_path),
+                                "sessions": str(sessions_path),
+                                "summary": {
+                                    "status": "capture_saved_only",
+                                    "message": "保存成功",
+                                },
+                            },
+                        )
             except (SessionImportError, ValueError, json.JSONDecodeError) as exc:
                 self._send_json(400, {"ok": False, "error": str(exc)})
                 return

@@ -84,6 +84,22 @@ http://127.0.0.1:8770
 .\.venv\Scripts\job-application-tracker.exe session-helper
 ```
 
+helper 默认会在插件保存抓包后自动尝试解析最近一次投递记录，并写入 `assets/progress.xlsx`。如果只想保存抓包和 session，不自动写 Excel：
+
+```powershell
+.\.venv\Scripts\job-application-tracker.exe session-helper --no-auto-ingest
+```
+
+未知招聘网站会先走本地通用解析；如果无法解析且已配置 `config/llm.toml`，helper 会把本地粗筛后的少量候选交给大模型识别个人投递接口。识别结果通过本地验证后，写入投递进度规则库：
+
+```text
+src/jat/capture/rules.builtin.json
+```
+
+后续同一网站会优先使用内置规则，不需要再次调用模型。规则库只维护这一份。
+
+解析顺序是：内置规则 -> 通用解析 -> LLM 识别并写入内置规则。
+
 然后安装 Chrome 插件：
 
 ```text
@@ -93,10 +109,10 @@ extensions/job-application-tracker-capture
 插件使用流程：
 
 1. 打开招聘官网并登录。
-2. 进入能看到投递进度的页面。
+2. 先停留在首页、职位页或个人中心入口。
 3. 在插件里填入 helper token。
 4. 点击「开始捕获」。
-5. 刷新页面或重新进入投递进度页。
+5. 从当前页面进入投递进度页。
 6. 页面显示进度后，点击「停止并保存」。
 
 保存后会更新：
@@ -104,6 +120,7 @@ extensions/job-application-tracker-capture
 ```text
 config/sessions.toml
 config/captures/<company>-latest.json
+assets/progress.xlsx
 ```
 
 项目内置公共公司目录：
@@ -118,7 +135,11 @@ src/jat/company/catalog.json
 extensions/job-application-tracker-capture/data/catalog.generated.json
 ```
 
-已维护的网址会直接识别并复用规则；目录里没有的新网址，插件会让你填写公司名称并记住当前域名。保存抓包后，同步会先尝试用最近一次抓包里的通用结构读取岗位和官网进度，即使该公司还没有专用 adapter 也不会直接失败。
+已维护的网址会由插件带上公司标识；目录里没有的新网址会使用当前 host 生成本地公司标识。插件只负责采集和上传，保存后的解析、写表和诊断都由本地 helper 处理。
+
+插件提示会保持简短：成功时显示「解析成功」或「保存成功」；失败时显示「解析失败，请重试」「解析失败，请检查配置」或「保存失败，请确认本地助手已启动后重试」。
+
+如果是保存失败，本次记录会保留在 popup 里；启动 helper 后点击「重新保存」即可。如果是解析失败，请重新开始捕获并从其他页面进入投递进度页。
 
 ## 命令行
 
@@ -144,6 +165,18 @@ extensions/job-application-tracker-capture/data/catalog.generated.json
 
 ```powershell
 .\.venv\Scripts\job-application-tracker.exe inspect-capture --company jd
+```
+
+对已保存抓包重新执行解析和写表：
+
+```powershell
+.\.venv\Scripts\job-application-tracker.exe ingest-capture --company pddglobalhr
+```
+
+如果要指定大模型配置：
+
+```powershell
+.\.venv\Scripts\job-application-tracker.exe ingest-capture --company pddglobalhr --llm-config config\llm.toml
 ```
 
 补全已投递岗位的官网 JD：

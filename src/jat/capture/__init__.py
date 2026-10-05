@@ -20,17 +20,20 @@ JOB_TITLE_NAMES = [
     "jobTitle",
     "applyPosition",
     "applyPositionName",
+    "applyPositionVo.positionName",
+    "secondPosition.positionName",
     "positionName",
     "jobName",
 ]
 STATUS_NAMES = [
     "stage",
     "status",
+    "interviewStatus",
     "applyStatusValue",
     "applyStageCode",
     "progress",
 ]
-ID_NAMES = ["id", "applyCode", "applicationId", "recordId"]
+ID_NAMES = ["id", "applyId", "applyCode", "applicationId", "recordId"]
 
 
 @dataclass(frozen=True)
@@ -87,12 +90,12 @@ def inspect_capture(capture: dict[str, object]) -> list[CaptureCandidate]:
         if sample is None:
             continue
 
-        job_title_path = _first_present_key(sample, JOB_TITLE_NAMES)
-        status_path = _first_present_key(sample, STATUS_NAMES)
+        job_title_path = _first_present_path(sample, JOB_TITLE_NAMES)
+        status_path = _first_present_path(sample, STATUS_NAMES)
         if job_title_path is None or status_path is None:
             continue
 
-        id_path = _first_present_key(sample, ID_NAMES)
+        id_path = _first_present_path(sample, ID_NAMES)
         score = 50 + (20 if id_path else 0) + (10 if "deliver-query" in str(request.get("url", "")) else 0)
         candidates.append(
             CaptureCandidate(
@@ -368,12 +371,12 @@ def _looks_like_application_list(value: list[object]) -> bool:
     sample = next((item for item in value if isinstance(item, dict)), None)
     if sample is None:
         return False
-    return _first_present_key(sample, JOB_TITLE_NAMES) is not None and _first_present_key(sample, STATUS_NAMES) is not None
+    return _first_present_path(sample, JOB_TITLE_NAMES) is not None and _first_present_path(sample, STATUS_NAMES) is not None
 
 
-def _first_present_key(item: dict[str, object], names: list[str]) -> str | None:
+def _first_present_path(item: dict[str, object], names: list[str]) -> str | None:
     for name in names:
-        if name in item:
+        if _get_path(item, name) is not None:
             return name
     return None
 

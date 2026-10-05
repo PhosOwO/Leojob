@@ -3,7 +3,7 @@
 }
 
 body {
-  width: 360px;
+  width: 320px;
   margin: 0;
   padding: 14px;
   color: #172033;
@@ -26,7 +26,7 @@ p {
 
 .summary {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr 90px;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -49,14 +49,6 @@ p {
 .summary strong {
   display: block;
   overflow-wrap: anywhere;
-}
-
-.manual-company {
-  margin-bottom: 12px;
-  padding: 9px;
-  border: 1px solid #d8e0ea;
-  border-radius: 8px;
-  background: #ffffff;
 }
 
 button,
@@ -113,24 +105,6 @@ summary {
   min-height: 20px;
   margin-top: 9px;
   color: #166534;
-}
-
-#requests {
-  display: grid;
-  gap: 6px;
-  margin-top: 9px;
-}
-
-.request {
-  padding: 7px;
-  border-radius: 6px;
-  background: #f1f5f9;
-  overflow-wrap: anywhere;
-}
-
-.request.candidate {
-  border: 1px solid #16a34a;
-  background: #f0fdf4;
 }
 
 .warning {

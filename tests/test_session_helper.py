@@ -7,6 +7,8 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from openpyxl import load_workbook
+
 from jat.core.config import load_session_configs
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
 from jat.capture.session_helper import _build_handler
@@ -232,6 +234,91 @@ def test_session_helper_import_capture_endpoint(tmp_path: Path) -> None:
         assert config.applications is not None
         assert config.applications.url == "/api/deliver-query"
         assert config.applications.items_path == "data.data.applications"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_session_helper_auto_ingests_capture_to_workbook(tmp_path: Path) -> None:
+    sessions_path = tmp_path / "config" / "sessions.toml"
+    workbook_path = tmp_path / "assets" / "progress.xlsx"
+    handler = _build_handler(
+        sessions_path=sessions_path,
+        token="secret",
+        auto_ingest=True,
+        excel_path=workbook_path,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        payload = {
+            "company": "pddglobalhr",
+            "companyLabel": "拼多多",
+            "mode": "capture",
+            "pageUrl": "https://careers.pddglobalhr.com/campus/personal-center?t=example",
+            "requests": [
+                {
+                    "url": "https://careers.pddglobalhr.com/api/careers/api/recruit/position/apply/list",
+                    "method": "POST",
+                    "requestHeaders": {"cookie": "accessToken=example"},
+                    "responseStatus": 200,
+                    "responseContentType": "application/json;charset=UTF-8",
+                    "responseJson": {
+                        "success": True,
+                        "errorCode": 1000000,
+                        "result": {
+                            "list": [
+                                {
+                                    "applyId": "a744fabf-b343-4d2e-8ee9-14801ce0492f",
+                                    "applyTime": "2026-08-04 23:58:52",
+                                    "interviewStatus": "应聘终止",
+                                    "applyPositionVo": {
+                                        "positionId": "efb51bb9-c947-4b8d-b3dd-118a171f3b81",
+                                        "positionName": "AI Agent研发工程师",
+                                    },
+                                },
+                                {
+                                    "applyId": "3a87662a-869f-4c81-b7e6-4232ce8107d9",
+                                    "applyTime": "2026-03-09 18:33:17",
+                                    "interviewStatus": "应聘终止",
+                                    "applyPositionVo": {
+                                        "positionId": "9b7a2544-8afc-4be6-ac65-52bca027bebd",
+                                        "positionName": "服务端研发实习生",
+                                    },
+                                },
+                            ],
+                            "total": "2",
+                        },
+                    },
+                }
+            ],
+        }
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/import-capture",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Job-Application-Tracker-Token": "secret",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        assert result["ok"] is True
+        assert result["summary"]["status"] == "synced"
+        assert result["summary"]["message"] == "解析成功"
+        assert result["summary"]["applications_found"] == 2
+        assert result["summary"]["excel_rows_updated"] == 1
+
+        workbook = load_workbook(workbook_path)
+        sheet = workbook.active
+        rows = list(sheet.iter_rows(values_only=True))
+        assert rows[0] == ("公司", "岗位", "官网进度", "上次同步", "同步状态")
+        assert rows[1][0:3] == ("拼多多", "AI Agent研发工程师", "应聘终止")
+        assert len(rows) == 2
     finally:
         server.shutdown()
         server.server_close()

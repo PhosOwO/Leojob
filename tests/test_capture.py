@@ -104,6 +104,61 @@ JD_DOM_CAPTURE = {
     ],
 }
 
+PDD_CAPTURE = {
+    "company": "pddglobalhr",
+    "companyLabel": "拼多多",
+    "mode": "capture",
+    "pageUrl": "https://careers.pddglobalhr.com/campus/personal-center?t=example",
+    "capturedAt": "2026-10-04T09:14:16.859Z",
+    "requests": [
+        {
+            "url": "https://careers.pddglobalhr.com/api/careers/api/recruit/position/apply/list",
+            "method": "POST",
+            "requestHeaders": {"cookie": "accessToken=example"},
+            "responseStatus": 200,
+            "responseContentType": "application/json;charset=UTF-8",
+            "responseJson": {
+                "success": True,
+                "errorCode": 1000000,
+                "errorMsg": None,
+                "result": {
+                    "list": [
+                        {
+                            "applyId": "a744fabf-b343-4d2e-8ee9-14801ce0492f",
+                            "applyTime": "2026-08-04 23:58:52",
+                            "interviewStatus": "应聘终止",
+                            "siteName": "广深",
+                            "applyPositionVo": {
+                                "positionId": "efb51bb9-c947-4b8d-b3dd-118a171f3b81",
+                                "positionName": "AI Agent研发工程师",
+                                "job": "technology",
+                            },
+                            "secondPosition": {
+                                "positionId": "43f023b9-61d2-4d42-8cea-c5f7ceb32192",
+                                "positionName": "服务端研发工程师",
+                                "job": "technology",
+                            },
+                        },
+                        {
+                            "applyId": "3a87662a-869f-4c81-b7e6-4232ce8107d9",
+                            "applyTime": "2026-03-09 18:33:17",
+                            "interviewStatus": "应聘终止",
+                            "siteName": "广深",
+                            "applyPositionVo": {
+                                "positionId": "9b7a2544-8afc-4be6-ac65-52bca027bebd",
+                                "positionName": "服务端研发实习生",
+                                "job": "technology",
+                            },
+                            "secondPosition": None,
+                        },
+                    ],
+                    "total": "2",
+                },
+            },
+        }
+    ],
+}
+
 
 def test_import_capture_payload_writes_latest_file(tmp_path: Path) -> None:
     path = import_capture_payload(payload=DJI_CAPTURE, captures_dir=tmp_path / "captures")
@@ -248,5 +303,28 @@ def test_session_payload_from_capture_marks_jd_dom_as_manual_query() -> None:
     assert session["mode"] == "manual_query"
     assert session["provider"] == "dom"
     assert session["base_url"] == "https://campus.jd.com"
+
+
+def test_applications_from_capture_extracts_nested_pdd_apply_list() -> None:
+    applications = applications_from_capture(PDD_CAPTURE, company="pddglobalhr")
+
+    assert len(applications) == 2
+    assert applications[0].job_title == "AI Agent研发工程师"
+    assert applications[0].raw_status == "应聘终止"
+    assert applications[0].source_id == "a744fabf-b343-4d2e-8ee9-14801ce0492f"
+    assert applications[1].job_title == "服务端研发实习生"
+
+
+def test_session_payload_from_capture_uses_nested_pdd_apply_list() -> None:
+    session = session_payload_from_capture(PDD_CAPTURE)
+
+    assert session is not None
+    assert session["company"] == "pddglobalhr"
+    assert session["base_url"] == "https://careers.pddglobalhr.com"
+    assert session["applications"]["url"] == "/api/careers/api/recruit/position/apply/list"
+    assert session["applications"]["items_path"] == "result.list"
+    assert session["applications"]["job_title_path"] == "applyPositionVo.positionName"
+    assert session["applications"]["status_path"] == "interviewStatus"
+    assert session["applications"]["id_path"] == "applyId"
 
 

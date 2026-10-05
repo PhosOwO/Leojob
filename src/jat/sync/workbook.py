@@ -309,7 +309,7 @@ def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, column
 
 def _sync_status_for(session: SessionConfig | None, *, capture_backed: bool = False) -> str:
     if capture_backed or (session is not None and session.mode == "manual_query"):
-        return "已同步（来自最近一次人工查询）"
+        return "已同步"
     return "已同步"
 
 

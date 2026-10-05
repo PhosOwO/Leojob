@@ -21,4 +21,5 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "jat.company" = ["catalog.json"]
+"jat.capture" = ["rules.builtin.json"]
 

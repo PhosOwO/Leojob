@@ -34,6 +34,7 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       url: details.url,
       method: details.method,
       type: details.type,
+      source: "webRequest",
       headers,
       requestBody: null,
       capturedAt: new Date(details.timeStamp).toISOString()
@@ -71,6 +72,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "getCaptureState") {
     getCaptureState(message.tabId).then(state => sendResponse(state));
+    return true;
+  }
+
+  if (message?.type === "clearCapture") {
+    clearCapture(message.tabId).then(() => sendResponse({ ok: true }));
     return true;
   }
 
@@ -112,6 +118,11 @@ async function stopCapture(tabId) {
   return requests;
 }
 
+async function clearCapture(tabId) {
+  await chrome.storage.session.remove([recordingKey(tabId), requestsKey(tabId)]);
+  recentRequestsByTab.delete(tabId);
+}
+
 async function getCaptureState(tabId) {
   return {
     recording: await isRecording(tabId),
@@ -128,6 +139,7 @@ async function handlePageCapturedRequest(tabId, payload) {
     url: payload?.url || "",
     method: payload?.method || "GET",
     type: "page",
+    source: "page_hook",
     headers: {},
     requestBody: payload?.body || null,
     responseStatus: payload?.responseStatus || null,
@@ -179,17 +191,23 @@ function requestKey(entry) {
 }
 
 function mergeRequestEntries(left, right) {
+  const responseJson = right.responseJson || left.responseJson || null;
+  const responseText = right.responseText || left.responseText || null;
+  const responseStatus = right.responseStatus || left.responseStatus || null;
+  const responseContentType = right.responseContentType || left.responseContentType || "";
   return {
     ...left,
     ...right,
+    type: right.type || left.type || "",
+    source: responseJson || responseText ? (right.source || left.source || "") : (left.source || right.source || ""),
     headers: {
       ...(left.headers || {}),
       ...(right.headers || {})
     },
     requestBody: right.requestBody || left.requestBody || null,
-    responseStatus: right.responseStatus || left.responseStatus || null,
-    responseContentType: right.responseContentType || left.responseContentType || "",
-    responseJson: right.responseJson || left.responseJson || null,
-    responseText: right.responseText || left.responseText || null
+    responseStatus,
+    responseContentType,
+    responseJson,
+    responseText
   };
 }
