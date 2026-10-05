@@ -126,6 +126,46 @@
       "jd": {
         "collector": null
       }
+    },
+    {
+      "key": "bilibili",
+      "label": "哔哩哔哩",
+      "aliases": [
+        "哔哩哔哩",
+        "B站",
+        "bilibili"
+      ],
+      "domains": [
+        "jobs.bilibili.com"
+      ],
+      "provider": "custom",
+      "progress": {
+        "adapter": "capture",
+        "mode": "auto"
+      },
+      "jd": {
+        "collector": null
+      }
+    },
+    {
+      "key": "dewu",
+      "label": "得物",
+      "aliases": [
+        "得物",
+        "Dewu",
+        "POIZON"
+      ],
+      "domains": [
+        "poizon.jobs.feishu.cn"
+      ],
+      "provider": "custom",
+      "progress": {
+        "adapter": "capture",
+        "mode": "auto"
+      },
+      "jd": {
+        "collector": null
+      }
     }
   ],
   "providers": [

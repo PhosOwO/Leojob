@@ -14,6 +14,7 @@ from jat.dashboard.data import (
     read_table,
     run_sync,
     summary_to_payload,
+    update_company_label,
 )
 from jat.dashboard.page import html_page
 from jat.jd.categories import category_payload, regenerate_jd_categories
@@ -117,7 +118,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -135,6 +136,30 @@ def _build_handler(
                     jobs = read_job_digests(jd_matches_path)
                     self._send_json(200, {"ok": True, "categories": [category_payload(item, jobs) for item in categories]})
                 except ResumeLlmError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/table/company":
+                try:
+                    payload = self._read_json_body()
+                    update_company_label(
+                        excel_path=excel_path,
+                        sheet_name=sheet_name,
+                        row_index=int(payload.get("row_index", -1)),
+                        company_label=str(payload.get("company_label") or ""),
+                        columns=columns,
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "table": read_table(excel_path, sheet_name),
+                            "jd_matches": read_jd_matches(jd_matches_path),
+                        },
+                    )
+                except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})

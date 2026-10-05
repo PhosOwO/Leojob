@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 from openpyxl import load_workbook
 
+from jat.capture.rules import load_builtin_rules
+from jat.company import default_catalog, normalize_company_key
 from jat.progress import build_default_registry
 from jat.core.config import load_session_configs
 from jat.sync import SyncSummary, sync_workbook
@@ -47,6 +50,7 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
     for row in sheet.iter_rows(min_row=2, values_only=True):
         values = [_cell_value(value) for value in row[: len(headers)]]
         if any(values):
+            _normalize_status_values(headers, values)
             rows.append(values)
 
     return {
@@ -55,6 +59,44 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
         "headers": headers,
         "rows": rows,
     }
+
+
+def update_company_label(
+    *,
+    excel_path: Path,
+    sheet_name: str | None,
+    row_index: int,
+    company_label: str,
+    columns: ExcelColumns,
+) -> None:
+    label = company_label.strip()
+    if not label:
+        raise ValueError("公司不能为空")
+    if row_index < 0:
+        raise ValueError("行号无效")
+    if not excel_path.exists():
+        raise ValueError("进度表不存在")
+
+    workbook = load_workbook(excel_path)
+    sheet = workbook[sheet_name] if sheet_name else workbook.active
+    headers = [_cell_value(cell.value).strip() for cell in sheet[1]]
+    try:
+        company_col = headers.index(columns.company) + 1
+    except ValueError as exc:
+        raise ValueError(f"进度表缺少列：{columns.company}") from exc
+
+    visible_index = -1
+    for row_number in range(2, sheet.max_row + 1):
+        values = [_cell_value(sheet.cell(row=row_number, column=col).value) for col in range(1, len(headers) + 1)]
+        if not any(values):
+            continue
+        visible_index += 1
+        if visible_index == row_index:
+            sheet.cell(row=row_number, column=company_col).value = label
+            workbook.save(excel_path)
+            return
+
+    raise ValueError("行号无效")
 
 
 def read_jd_matches(path: Path) -> dict[str, object]:
@@ -159,6 +201,50 @@ def _cell_value(value: object) -> str:
     if value is None:
         return ""
     return str(value)
+
+
+def _normalize_status_values(headers: list[str], values: list[str]) -> None:
+    try:
+        company_index = headers.index("公司")
+        status_index = headers.index("官网进度")
+    except ValueError:
+        return
+    if company_index >= len(values) or status_index >= len(values):
+        return
+
+    company = _resolve_company_key(values[company_index])
+    if not company:
+        return
+
+    status_maps = _builtin_status_maps()
+    mapped = status_maps.get(company, {}).get(values[status_index])
+    if mapped:
+        values[status_index] = mapped
+
+
+def _resolve_company_key(value: str) -> str | None:
+    catalog = default_catalog()
+    resolved = catalog.resolve_company_key(value)
+    if resolved:
+        return resolved
+
+    normalized = normalize_company_key(value)
+    if normalized:
+        for company_key in _builtin_status_maps():
+            if normalized == normalize_company_key(company_key):
+                return company_key
+
+    host = value.strip().lower()
+    if host:
+        rule = catalog.company_for_host(host)
+        if rule is not None:
+            return rule.key
+    return None
+
+
+@lru_cache(maxsize=1)
+def _builtin_status_maps() -> dict[str, dict[str, str]]:
+    return {rule.company: dict(rule.status_map or {}) for rule in load_builtin_rules() if rule.status_map}
 
 
 def _find_opportunity_headers(sheet: object) -> tuple[int | None, list[str]]:

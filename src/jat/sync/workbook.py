@@ -3,14 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-from jat.company import default_catalog, validate_company_key
+from jat.company import default_catalog, normalize_company_key, validate_company_key
 from jat.progress.base import AdapterNotImplementedError, AdapterSessionError
 from jat.progress.registry import AdapterRegistry
+from jat.progress.rule_based import fetch_rule_based_applications
 from jat.capture import applications_from_capture, capture_path, load_capture
+from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules
 from jat.core.models import ExcelColumns, RawApplication, SessionConfig
 
 
@@ -51,6 +54,7 @@ def sync_workbook(
     sessions: dict[str, SessionConfig],
     columns: ExcelColumns,
     captures_dir: Path | None = None,
+    builtin_rules_path: Path | None = None,
     dry_run: bool = False,
 ) -> SyncSummary:
     workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
@@ -73,15 +77,21 @@ def sync_workbook(
     applications_cache: dict[str, list[RawApplication]] = {}
     capture_backed_companies: set[str] = set()
     adapter_errors: dict[str, SyncIssue] = {}
+    capture_rules = load_all_rules(builtin_path=builtin_rules_path)
     catalog = default_catalog()
     resolved_by_label: dict[str, str] = {}
+    sessions_by_label = _sessions_by_label(sessions)
 
     for row in range(2, sheet.max_row + 1):
         company_name = _cell_text(sheet, row, company_col)
         if not company_name:
             continue
 
-        resolved_company = registry.resolve(company_name) or catalog.resolve_company_key(company_name)
+        resolved_company = (
+            registry.resolve(company_name)
+            or catalog.resolve_company_key(company_name)
+            or sessions_by_label.get(normalize_company_key(company_name))
+        )
         if resolved_company is None:
             try:
                 resolved_company = resolved_by_label.get(company_name) or validate_company_key(company_name)
@@ -95,10 +105,11 @@ def sync_workbook(
                 captures_dir or Path("config") / "captures",
                 resolved_company=resolved_company,
                 company_name=company_name,
+                catalog=catalog,
                 resolved_by_label=resolved_by_label,
             )
             if capture_file is not None:
-                resolved_company = capture_file.stem.removesuffix("-latest")
+                resolved_company = resolved_by_label.get(company_name, resolved_company)
                 session = sessions.get(resolved_company)
 
             if session is not None and session.mode == "manual_query":
@@ -106,6 +117,7 @@ def sync_workbook(
                     resolved_company=resolved_company,
                     provider=session.provider,
                     capture_file=capture_file or capture_path(captures_dir or Path("config") / "captures", resolved_company),
+                    capture_rules=capture_rules,
                     applications_cache=applications_cache,
                     capture_backed_companies=capture_backed_companies,
                     adapter_errors=adapter_errors,
@@ -115,8 +127,23 @@ def sync_workbook(
                     _try_load_capture_fallback(
                         resolved_company=resolved_company,
                         capture_file=capture_file,
+                        capture_rules=capture_rules,
                         applications_cache=applications_cache,
                         capture_backed_companies=capture_backed_companies,
+                    )
+
+                has_registered_adapter = registry.resolve(resolved_company) is not None
+                if (
+                    resolved_company not in applications_cache
+                    and not has_registered_adapter
+                    and session is not None
+                    and session.applications is not None
+                ):
+                    _load_from_session_endpoint(
+                        resolved_company=resolved_company,
+                        session=session,
+                        applications_cache=applications_cache,
+                        adapter_errors=adapter_errors,
                     )
 
                 if resolved_company not in applications_cache:
@@ -184,6 +211,7 @@ def _load_manual_capture(
     resolved_company: str,
     provider: str | None,
     capture_file: Path,
+    capture_rules: list[CaptureRule],
     applications_cache: dict[str, list[RawApplication]],
     capture_backed_companies: set[str],
     adapter_errors: dict[str, SyncIssue],
@@ -196,10 +224,11 @@ def _load_manual_capture(
         return
 
     try:
-        applications_cache[resolved_company] = applications_from_capture(
-            load_capture(capture_file),
+        applications_cache[resolved_company] = _applications_from_capture_payload(
+            capture=load_capture(capture_file),
             company=resolved_company,
             provider=provider,
+            capture_rules=capture_rules,
         )
         capture_backed_companies.add(resolved_company)
     except Exception as exc:
@@ -214,6 +243,7 @@ def _capture_file_for_company(
     *,
     resolved_company: str,
     company_name: str,
+    catalog: object,
     resolved_by_label: dict[str, str],
 ) -> Path | None:
     direct = capture_path(captures_dir, resolved_company)
@@ -231,24 +261,105 @@ def _capture_file_for_company(
             key = path.stem.removesuffix("-latest")
             resolved_by_label[company_name] = key
             return path
+        if _capture_matches_company_domain(capture, catalog, resolved_company):
+            return path
     return direct if direct.exists() else None
+
+
+def _capture_matches_company_domain(capture: dict[str, object], catalog: object, resolved_company: str) -> bool:
+    company_rule = getattr(catalog, "companies_by_key", {}).get(resolved_company)
+    if company_rule is None:
+        return False
+    domains = getattr(company_rule, "domains", ())
+    if not domains:
+        return False
+
+    urls = [str(capture.get("pageUrl") or "")]
+    requests = capture.get("requests")
+    if isinstance(requests, list):
+        urls.extend(str(request.get("url") or "") for request in requests if isinstance(request, dict))
+
+    for url in urls:
+        host = urlparse(url).hostname or ""
+        if host and any(_domain_matches(host, domain) for domain in domains):
+            return True
+    return False
+
+
+def _domain_matches(host: str, pattern: str) -> bool:
+    normalized_host = host.lower().strip()
+    normalized_pattern = pattern.lower().strip()
+    if normalized_pattern.startswith("*."):
+        suffix = normalized_pattern[2:]
+        return normalized_host == suffix or normalized_host.endswith(f".{suffix}")
+    return normalized_host == normalized_pattern or normalized_host.endswith(f".{normalized_pattern}")
 
 
 def _try_load_capture_fallback(
     *,
     resolved_company: str,
     capture_file: Path,
+    capture_rules: list[CaptureRule],
     applications_cache: dict[str, list[RawApplication]],
     capture_backed_companies: set[str],
 ) -> None:
     try:
-        applications = applications_from_capture(load_capture(capture_file), company=resolved_company)
+        applications = _applications_from_capture_payload(
+            capture=load_capture(capture_file),
+            company=resolved_company,
+            provider=None,
+            capture_rules=capture_rules,
+        )
     except Exception:
         return
 
     if applications:
         applications_cache[resolved_company] = applications
         capture_backed_companies.add(resolved_company)
+
+
+def _applications_from_capture_payload(
+    *,
+    capture: dict[str, object],
+    company: str,
+    provider: str | None,
+    capture_rules: list[CaptureRule],
+) -> list[RawApplication]:
+    applications, _ = applications_from_rules(capture, company=company, rules=capture_rules)
+    if applications:
+        return applications
+    return applications_from_capture(capture, company=company, provider=provider)
+
+
+def _sessions_by_label(sessions: dict[str, SessionConfig]) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for key, session in sessions.items():
+        labels[normalize_company_key(key)] = key
+        labels[normalize_company_key(session.company)] = key
+        if session.company_label:
+            labels[normalize_company_key(session.company_label)] = key
+    return labels
+
+
+def _load_from_session_endpoint(
+    *,
+    resolved_company: str,
+    session: SessionConfig,
+    applications_cache: dict[str, list[RawApplication]],
+    adapter_errors: dict[str, SyncIssue],
+) -> None:
+    try:
+        applications_cache[resolved_company] = fetch_rule_based_applications(session)
+    except AdapterSessionError as exc:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="LOGIN_REQUIRED",
+            message=str(exc),
+        )
+    except Exception as exc:
+        adapter_errors[resolved_company] = SyncIssue(
+            code="FETCH_FAILED",
+            message=f"同步失败：{exc}",
+        )
 
 
 def _load_from_adapter(

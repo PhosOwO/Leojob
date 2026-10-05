@@ -30,6 +30,10 @@ def import_session_payload_to_sessions(
     company_config = raw_config.setdefault(company_key, {})
     company_config["enabled"] = True
 
+    company_label = payload.get("company_label") or payload.get("companyLabel")
+    if isinstance(company_label, str) and company_label.strip():
+        company_config["company_label"] = company_label.strip()
+
     mode = payload.get("mode")
     if isinstance(mode, str) and mode.strip():
         company_config["mode"] = mode.strip().lower()

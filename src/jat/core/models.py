@@ -11,6 +11,8 @@ class ApplicationEndpointConfig:
     job_title_path: str | None = None
     status_path: str | None = None
     id_path: str | None = None
+    applied_at_path: str | None = None
+    status_map: dict[str, str] = field(default_factory=dict)
     source_url: str | None = None
     payload: dict[str, object] = field(default_factory=dict)
 
@@ -31,6 +33,7 @@ class SessionConfig:
     enabled: bool
     base_url: str | None
     headers: dict[str, str]
+    company_label: str | None = None
     mode: str = "auto"
     provider: str | None = None
     applications: ApplicationEndpointConfig | None = None

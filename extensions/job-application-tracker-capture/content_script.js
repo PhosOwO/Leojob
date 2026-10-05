@@ -1,48 +1,50 @@
-const CAPTURE_MESSAGE_SOURCE = "job-application-tracker-capture:v2";
-const BRIDGE_INSTALLED_KEY = "__JOB_APPLICATION_TRACKER_CAPTURE_BRIDGE_INSTALLED_V2__";
+(function () {
+  const CAPTURE_MESSAGE_SOURCE = "job-application-tracker-capture:v2";
+  const BRIDGE_INSTALLED_KEY = "__JOB_APPLICATION_TRACKER_CAPTURE_BRIDGE_INSTALLED_V2__";
 
-if (!window[BRIDGE_INSTALLED_KEY]) {
-  window[BRIDGE_INSTALLED_KEY] = true;
+  if (!window[BRIDGE_INSTALLED_KEY]) {
+    window[BRIDGE_INSTALLED_KEY] = true;
 
-  injectPageHook();
+    injectPageHook();
 
-  window.addEventListener("message", event => {
+    window.addEventListener("message", event => {
+      try {
+        if (event.source !== window || event.data?.source !== CAPTURE_MESSAGE_SOURCE) {
+          return;
+        }
+
+        sendToBackground({
+          type: "pageCapturedRequest",
+          payload: event.data.payload
+        });
+      } catch {
+        // Ignore stale page messages from an extension context that has been reloaded.
+      }
+    });
+  }
+
+  function injectPageHook() {
     try {
-      if (event.source !== window || event.data?.source !== CAPTURE_MESSAGE_SOURCE) {
+      const script = document.createElement("script");
+      script.src = chrome.runtime.getURL("page_hook.js");
+      script.onload = () => script.remove();
+      (document.documentElement || document.head).appendChild(script);
+    } catch {
+      // The tab can outlive the extension context after reload/update.
+    }
+  }
+
+  function sendToBackground(message) {
+    try {
+      if (!chrome || !chrome.runtime || !chrome.runtime.id) {
         return;
       }
-
-      sendToBackground({
-        type: "pageCapturedRequest",
-        payload: event.data.payload
+      chrome.runtime.sendMessage(message, () => {
+        // Reading lastError prevents noisy unchecked runtime errors when the extension is reloaded.
+        void chrome.runtime.lastError;
       });
     } catch {
-      // Ignore stale page messages from an extension context that has been reloaded.
+      // The page can outlive the extension context after reload/update. Ignore stale bridge messages.
     }
-  });
-}
-
-function injectPageHook() {
-  try {
-    const script = document.createElement("script");
-    script.src = chrome.runtime.getURL("page_hook.js");
-    script.onload = () => script.remove();
-    (document.documentElement || document.head).appendChild(script);
-  } catch {
-    // The tab can outlive the extension context after reload/update.
   }
-}
-
-function sendToBackground(message) {
-  try {
-    if (!chrome || !chrome.runtime || !chrome.runtime.id) {
-      return;
-    }
-    chrome.runtime.sendMessage(message, () => {
-      // Reading lastError prevents noisy unchecked runtime errors when the extension is reloaded.
-      void chrome.runtime.lastError;
-    });
-  } catch {
-    // The page can outlive the extension context after reload/update. Ignore stale bridge messages.
-  }
-}
+})();

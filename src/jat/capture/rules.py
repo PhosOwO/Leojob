@@ -20,6 +20,7 @@ class CaptureRule:
     status_path: str
     id_path: str | None = None
     applied_at_path: str | None = None
+    status_map: dict[str, str] | None = None
     kind: str = "list"
     source: str = "builtin"
 
@@ -66,6 +67,7 @@ def _rules_from_json_text(text: str) -> list[CaptureRule]:
                     status_path=str(item["status_path"]).strip(),
                     id_path=_optional_string(item.get("id_path")),
                     applied_at_path=_optional_string(item.get("applied_at_path")),
+                    status_map=_string_map(item.get("status_map")),
                     kind=_optional_string(item.get("kind")) or "list",
                     source=_optional_string(item.get("source")) or "builtin",
                 )
@@ -123,7 +125,7 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
         if not isinstance(item, dict):
             continue
         title = _optional_string(_get_path(item, rule.job_title_path))
-        status = _optional_string(_get_path(item, rule.status_path))
+        status = _mapped_status(_get_path(item, rule.status_path), rule.status_map)
         if not title or not status:
             continue
         extra = dict(item)
@@ -217,6 +219,19 @@ def _optional_string(value: object) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _string_map(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(item) for key, item in value.items()}
+
+
+def _mapped_status(value: object, status_map: dict[str, str] | None) -> str | None:
+    status = _optional_string(value)
+    if not status:
+        return None
+    return (status_map or {}).get(status, status)
 
 
 def _tencent_raw_status(process: dict[str, object]) -> str:

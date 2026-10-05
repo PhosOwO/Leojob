@@ -9,9 +9,9 @@ from openpyxl import Workbook, load_workbook
 
 from jat.capture import applications_from_capture
 from jat.capture.discovery import discover_candidates
-from jat.capture.importer import import_capture_payload, session_payload_from_capture
+from jat.capture.importer import import_capture_payload, normalize_capture_payload, session_payload_from_capture
 from jat.capture.llm_discovery import RuleProposalLlm, propose_rule_with_llm
-from jat.capture.rules import applications_from_rules, load_all_rules, save_builtin_rule, validate_rule
+from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules, save_builtin_rule, validate_rule
 from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.models import ExcelColumns, RawApplication
 from jat.resume.llm import ResumeLlmError
@@ -56,6 +56,7 @@ def ingest_capture_payload(
     llm_config_path: Path | None = None,
     llm: RuleProposalLlm | None = None,
 ) -> tuple[Path, CaptureIngestSummary]:
+    payload = normalize_capture_payload(payload)
     capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
 
     session_payload = session_payload_from_capture(payload)
@@ -65,7 +66,7 @@ def ingest_capture_payload(
     company = str(payload.get("company") or "").strip().lower()
     provider = str(payload.get("provider") or "").strip() or None
     requests_seen, json_responses = _capture_counts(payload)
-    applications, failure_status = _extract_applications(
+    applications, failure_status, query_session_payload = _extract_applications(
         payload,
         company=company,
         provider=provider,
@@ -73,6 +74,8 @@ def ingest_capture_payload(
         llm_config_path=llm_config_path,
         llm=llm,
     )
+    if query_session_payload is not None:
+        import_session_payload_to_sessions(payload=query_session_payload, sessions_path=sessions_path)
 
     if not applications:
         if failure_status in {"llm_failed", "rule_failed"}:
@@ -115,19 +118,19 @@ def _extract_applications(
     builtin_rules_path: Path | None,
     llm_config_path: Path | None,
     llm: RuleProposalLlm | None,
-) -> tuple[list[RawApplication], str]:
+) -> tuple[list[RawApplication], str, dict[str, object] | None]:
     rules = load_all_rules(builtin_path=builtin_rules_path)
     applications, rule = applications_from_rules(payload, company=company, rules=rules)
-    if applications:
-        return applications, ""
+    if applications and rule is not None:
+        return applications, "", _session_payload_from_rule(payload, rule)
 
     applications = applications_from_capture(payload, company=company, provider=provider)
     if applications:
-        return applications, ""
+        return applications, "", None
 
     candidates = discover_candidates(payload)
     if not candidates:
-        return [], "no_applications"
+        return [], "no_applications", None
 
     try:
         proposed = propose_rule_with_llm(
@@ -137,19 +140,94 @@ def _extract_applications(
             llm=llm,
         )
     except ResumeLlmError:
-        return [], "llm_failed"
+        return [], "llm_failed", None
 
     try:
         applications = validate_rule(payload, proposed)
     except ValueError:
-        return [], "rule_failed"
+        return [], "rule_failed", None
 
     save_builtin_rule(proposed, builtin_rules_path)
-    return applications, ""
+    return applications, "", _session_payload_from_rule(payload, proposed)
 
 
 def summary_message(status: str) -> str:
     return SUMMARY_MESSAGES.get(status, "解析失败，请重试")
+
+
+def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:
+    request = _request_for_rule(capture, rule)
+    if request is None:
+        return None
+
+    url = str(request.get("url") or "")
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+
+    applications: dict[str, object] = {
+        "method": rule.method,
+        "url": parsed.path + (f"?{parsed.query}" if parsed.query else ""),
+        "items_path": rule.items_path,
+        "job_title_path": rule.job_title_path,
+        "status_path": rule.status_path,
+        "source_url": str(capture.get("pageUrl") or ""),
+    }
+    if rule.id_path:
+        applications["id_path"] = rule.id_path
+    if rule.applied_at_path:
+        applications["applied_at_path"] = rule.applied_at_path
+    if rule.status_map:
+        applications["status_map"] = rule.status_map
+
+    request_body = request.get("requestBody")
+    if isinstance(request_body, dict):
+        applications["payload"] = request_body
+
+    session_payload: dict[str, object] = {
+        "company": rule.company,
+        "enabled": True,
+        "mode": "auto",
+        "base_url": f"{parsed.scheme}://{parsed.netloc}",
+        "applications": applications,
+    }
+
+    company_label = capture.get("companyLabel") or capture.get("company_label")
+    if isinstance(company_label, str) and company_label.strip():
+        session_payload["company_label"] = company_label.strip()
+
+    provider = capture.get("provider")
+    if isinstance(provider, str) and provider.strip():
+        session_payload["provider"] = provider.strip().lower()
+
+    headers = request.get("requestHeaders")
+    if isinstance(headers, dict):
+        clean_headers = {str(key).lower(): str(value) for key, value in headers.items() if str(value).strip()}
+        if _has_auth_header(clean_headers):
+            session_payload["headers"] = clean_headers
+
+    return session_payload
+
+
+def _request_for_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:
+    requests = capture.get("requests")
+    if not isinstance(requests, list):
+        return None
+    for request in requests:
+        if not isinstance(request, dict):
+            continue
+        method = str(request.get("method") or "GET").upper()
+        url = str(request.get("url") or "")
+        if method == rule.method and rule.url_contains in url:
+            return request
+    return None
+
+
+def _has_auth_header(headers: dict[str, str]) -> bool:
+    return any(
+        str(headers.get(name) or "").strip()
+        for name in ["cookie", "authorization", "csrftoken", "x-csrf-token", "x-xsrf-token"]
+    )
 
 
 def upsert_applications_to_workbook(

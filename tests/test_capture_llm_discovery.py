@@ -8,6 +8,7 @@ from openpyxl import Workbook, load_workbook
 from jat.capture.discovery import discover_candidates
 from jat.capture.ingest import ingest_capture_payload
 from jat.capture.rules import applications_from_rules, load_all_rules, load_builtin_rules
+from jat.core.config import load_session_configs
 from jat.core.models import ExcelColumns
 from jat.resume.llm import ResumeLlmError
 
@@ -181,6 +182,36 @@ NETEASE_CAPTURE = {
     ],
 }
 
+DEWU_CAPTURE = {
+    "company": "poizon-jobs-feishu-cn",
+    "companyLabel": "poizon.jobs.feishu.cn",
+    "mode": "capture",
+    "pageUrl": "https://poizon.jobs.feishu.cn/referral/campus/position/application?token=example",
+    "requests": [
+        {
+            "url": "https://poizon.jobs.feishu.cn/api/v1/search/user/applications",
+            "method": "POST",
+            "requestBody": {"limit": 10, "offset": 0},
+            "responseStatus": 200,
+            "responseContentType": "application/json",
+            "responseJson": {
+                "code": 0,
+                "data": {
+                    "delivery_list": [
+                        {
+                            "application_id": "dewu-001",
+                            "biz_create_time": 1788879566591,
+                            "current_stage": {"stage_id": 0},
+                            "job_post_info": {"title": "【27届校招】AI研发工程师（研发效能）"},
+                        }
+                    ]
+                },
+                "message": "ok",
+            },
+        }
+    ],
+}
+
 
 def test_discover_candidates_extracts_small_evidence_for_unknown_capture() -> None:
     candidates = discover_candidates(UNKNOWN_CAPTURE)
@@ -205,7 +236,7 @@ def test_builtin_rules_include_pdd_progress_rule() -> None:
 def test_builtin_rules_include_existing_known_company_rules() -> None:
     rules = load_builtin_rules()
 
-    assert {"dji", "tencent", "kuaishou", "netease", "pddglobalhr"}.issubset(
+    assert {"dji", "tencent", "kuaishou", "netease", "pddglobalhr", "dewu"}.issubset(
         {rule.company for rule in rules}
     )
 
@@ -214,6 +245,7 @@ def test_builtin_rules_include_existing_known_company_rules() -> None:
         "tencent": (TENCENT_CAPTURE, "AI全栈工程师", "测评"),
         "kuaishou": (KUAISHOU_CAPTURE, "后端开发工程师", "简历筛选中"),
         "netease": (NETEASE_CAPTURE, "服务端开发工程师", "已投递"),
+        "dewu": ({**DEWU_CAPTURE, "company": "dewu", "companyLabel": "得物"}, "【27届校招】AI研发工程师（研发效能）", "已投递"),
     }
     for company, (capture, title, status) in captures.items():
         applications, rule = applications_from_rules(capture, company=company, rules=rules)
@@ -221,6 +253,34 @@ def test_builtin_rules_include_existing_known_company_rules() -> None:
         assert rule.source == "builtin"
         assert applications[0].job_title == title
         assert applications[0].raw_status == status
+
+
+def test_ingest_normalizes_dewu_feishu_host_and_reuses_builtin_rule(tmp_path: Path) -> None:
+    def should_not_call_llm(company: str, candidates: list[dict[str, object]]) -> dict[str, object]:
+        raise AssertionError("LLM should not be called when Dewu builtin rule works")
+
+    workbook_path = tmp_path / "progress.xlsx"
+    capture_path, summary = ingest_capture_payload(
+        payload=DEWU_CAPTURE,
+        captures_dir=tmp_path / "captures",
+        sessions_path=tmp_path / "sessions.toml",
+        workbook_path=workbook_path,
+        columns=ExcelColumns(),
+        llm=should_not_call_llm,
+    )
+
+    assert capture_path.name == "dewu-latest.json"
+    assert summary.status == "synced"
+    assert summary.message == "解析成功"
+
+    workbook = load_workbook(workbook_path)
+    rows = list(workbook.active.iter_rows(values_only=True))
+    assert rows[1][0:3] == ("得物", "【27届校招】AI研发工程师（研发效能）", "已投递")
+
+    session = load_session_configs(tmp_path / "sessions.toml")["dewu"]
+    assert session.company_label == "得物"
+    assert session.applications is not None
+    assert session.applications.status_map == {"0": "已投递"}
 
 
 def test_ingest_uses_llm_rule_proposal_and_saves_builtin_rule(tmp_path: Path) -> None:
@@ -265,6 +325,19 @@ def test_ingest_uses_llm_rule_proposal_and_saves_builtin_rule(tmp_path: Path) ->
     assert rules[0].source == "builtin"
     assert rules[0].items_path == "data.rows"
     assert rules[0].job_title_path == "appliedRole.name"
+
+    session = load_session_configs(tmp_path / "sessions.toml")["acmejobs"]
+    assert session.mode == "auto"
+    assert session.company_label == "Acme Jobs"
+    assert session.base_url == "https://jobs.example.test"
+    assert session.applications is not None
+    assert session.applications.method == "POST"
+    assert session.applications.url == "/api/me/records"
+    assert session.applications.items_path == "data.rows"
+    assert session.applications.job_title_path == "appliedRole.name"
+    assert session.applications.status_path == "flowText"
+    assert session.applications.id_path == "recordNo"
+    assert session.applications.applied_at_path == "createdOn"
 
     workbook = load_workbook(workbook_path)
     sheet = workbook.active

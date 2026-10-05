@@ -9,6 +9,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 
 from jat.dashboard import _build_handler, _is_local_client_address, read_jd_matches, read_opportunities, read_table
+from jat.dashboard.data import update_company_label
 from jat.dashboard.page import html_page
 from jat.core.models import ExcelColumns
 
@@ -45,6 +46,39 @@ def test_dashboard_read_jd_matches_returns_matches(tmp_path: Path) -> None:
 
     assert payload["exists"] is True
     assert payload["matches"][0]["company_label"] == "快手"
+
+
+def test_dashboard_update_company_label_writes_progress_workbook(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["jobs.bilibili.com", "研发工程师"])
+    workbook.save(workbook_path)
+
+    update_company_label(
+        excel_path=workbook_path,
+        sheet_name=None,
+        row_index=0,
+        company_label="哔哩哔哩",
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    updated = load_workbook(workbook_path)
+    assert updated.active.cell(row=2, column=1).value == "哔哩哔哩"
+
+
+def test_dashboard_read_table_maps_dewu_numeric_status(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位", "官网进度", "上次同步", "同步状态"])
+    sheet.append(["得物", "AI研发工程师", 0, "", "已同步"])
+    workbook.save(workbook_path)
+
+    table = read_table(workbook_path, sheet_name=None)
+
+    assert table["rows"][0][2] == "已投递"
 
 
 def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Path) -> None:

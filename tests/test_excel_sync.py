@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -956,6 +957,251 @@ def test_sync_unknown_company_matches_capture_by_company_label(tmp_path: Path) -
 
     assert updated_sheet.cell(row=2, column=job_col).value == "客户端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试"
+
+
+def test_sync_unknown_company_uses_builtin_capture_rule_without_adapter(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["哔哩哔哩", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "jobs-bilibili-com",
+            "companyLabel": "jobs.bilibili.com",
+            "mode": "capture",
+            "pageUrl": "https://jobs.bilibili.com/candidate/applications",
+            "capturedAt": "2026-10-05T00:00:00Z",
+            "requests": [
+                {
+                    "url": "https://jobs.bilibili.com/api/candidate/progress",
+                    "method": "POST",
+                    "responseStatus": 200,
+                    "responseContentType": "application/json",
+                    "responseJson": {
+                        "data": {
+                            "records": [
+                                {
+                                    "applicationNo": "bl-001",
+                                    "createdAt": "2026-10-01 10:00:00",
+                                    "position": {"title": "推荐算法工程师"},
+                                    "flow": {"name": "简历筛选中"},
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        },
+    )
+    builtin_rules_path = tmp_path / "rules.builtin.json"
+    builtin_rules_path.write_text(
+        json.dumps(
+            {
+                "rules": [
+                    {
+                        "company": "bilibili",
+                        "method": "POST",
+                        "url_contains": "/api/candidate/progress",
+                        "items_path": "data.records",
+                        "job_title_path": "position.title",
+                        "status_path": "flow.name",
+                        "id_path": "applicationNo",
+                        "applied_at_path": "createdAt",
+                        "source": "builtin",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=captures_dir,
+        builtin_rules_path=builtin_rules_path,
+    )
+
+    assert summary.rows_updated == 1
+    assert summary.messages == []
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "推荐算法工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_unknown_company_uses_session_application_endpoint_without_adapter(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["bilibili", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "data": [
+                        {
+                            "deliverRecordId": "bl-001",
+                            "positionName": "推荐算法工程师",
+                            "recordOriginName": "简历筛选中",
+                            "ctime": "2026-10-01 10:00:00",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        assert timeout == 30
+        assert request.full_url == "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList"
+        assert request.get_method() == "POST"
+        assert json.loads(request.data.decode("utf-8")) == {"page": 1}
+        assert request.headers["Cookie"] == "SESSDATA=example"
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "bilibili": SessionConfig(
+                company="bilibili",
+                enabled=True,
+                base_url="https://jobs.bilibili.com",
+                headers={"cookie": "SESSDATA=example"},
+                mode="auto",
+                applications=ApplicationEndpointConfig(
+                    method="POST",
+                    url="/api/campus/deliverRecord/getDeliverRecordList",
+                    items_path="data",
+                    job_title_path="positionName",
+                    status_path="recordOriginName",
+                    id_path="deliverRecordId",
+                    applied_at_path="ctime",
+                    payload={"page": 1},
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+    assert summary.messages == []
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "推荐算法工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_unknown_company_resolves_session_by_company_label(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["哔哩哔哩", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "data": [
+                        {
+                            "deliverRecordId": "bl-001",
+                            "positionName": "研发工程师（主站）【2027届】",
+                            "recordOriginName": "主动内推投递",
+                            "ctime": "2026-10-05 17:19:30",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "bilibili": SessionConfig(
+                company="bilibili",
+                company_label="哔哩哔哩",
+                enabled=True,
+                base_url="https://jobs.bilibili.com",
+                headers={"cookie": "SESSDATA=example"},
+                mode="auto",
+                applications=ApplicationEndpointConfig(
+                    method="POST",
+                    url="/api/campus/deliverRecord/getDeliverRecordList",
+                    items_path="data",
+                    job_title_path="positionName",
+                    status_path="recordOriginName",
+                    id_path="deliverRecordId",
+                    applied_at_path="ctime",
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+    assert summary.messages == []
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "主动内推投递"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 
 

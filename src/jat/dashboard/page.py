@@ -782,6 +782,24 @@ def html_page() -> str:
       align-items: center;
       gap: 8px;
     }
+    .company-input {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+      padding: 5px 6px;
+      font: inherit;
+      line-height: 1.4;
+    }
+    .company-input:hover,
+    .company-input:focus {
+      border-color: #bfd3df;
+      background: #fff;
+      outline: none;
+    }
     .job-title {
       min-width: 0;
       line-height: 1.45;
@@ -1903,7 +1921,9 @@ def html_page() -> str:
 
         values.forEach((value, valueIndex) => {
           const td = document.createElement("td");
-          if (table.headers[valueIndex] === "岗位") {
+          if (table.headers[valueIndex] === "公司") {
+            td.appendChild(renderCompanyCell(value, index));
+          } else if (table.headers[valueIndex] === "岗位") {
             td.appendChild(renderJobCell(value, table, rowKey, match));
           } else {
             td.textContent = value;
@@ -1916,6 +1936,55 @@ def html_page() -> str:
           tableBody.appendChild(renderJdRow(table.headers.length, match));
         }
       });
+    }
+
+    function renderCompanyCell(value, rowIndex) {
+      const input = document.createElement("input");
+      input.className = "company-input";
+      input.type = "text";
+      input.value = value;
+      input.title = "编辑公司名称";
+      input.setAttribute("aria-label", "公司");
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          input.blur();
+        }
+        if (event.key === "Escape") {
+          input.value = value;
+          input.blur();
+        }
+      });
+      input.addEventListener("blur", () => {
+        const next = input.value.trim();
+        if (!next || next === value) {
+          input.value = value;
+          return;
+        }
+        updateCompanyLabel(rowIndex, next, input);
+      });
+      return input;
+    }
+
+    async function updateCompanyLabel(rowIndex, companyLabel, input) {
+      input.disabled = true;
+      try {
+        const response = await fetch("/api/table/company", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ row_index: rowIndex, company_label: companyLabel }),
+        });
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "保存失败");
+        jdMatches = result.jd_matches.matches || [];
+        currentTable = result.table;
+        renderTable(currentTable);
+        renderOpportunities();
+        setStatus("已保存", "已保存", "is-success");
+      } catch (error) {
+        input.disabled = false;
+        setStatus(error.message, "失败", "is-error");
+      }
     }
 
     function renderJobCell(value, table, rowKey, match) {

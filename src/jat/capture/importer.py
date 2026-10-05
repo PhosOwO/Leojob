@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
 from jat.capture import inspect_capture
 from jat.capture.session_import import SessionImportError
-from jat.company import validate_company_key
+from jat.company import default_catalog, validate_company_key
 
 
 def import_capture_payload(
@@ -14,6 +15,7 @@ def import_capture_payload(
     payload: dict[str, object],
     captures_dir: Path,
 ) -> Path:
+    payload = normalize_capture_payload(payload)
     company_value = payload.get("company")
     if not isinstance(company_value, str) or not company_value.strip():
         raise SessionImportError("capture payload is missing company")
@@ -34,7 +36,36 @@ def import_capture_payload(
     return path
 
 
+def normalize_capture_payload(payload: dict[str, object]) -> dict[str, object]:
+    company_value = payload.get("company")
+    if not isinstance(company_value, str) or not company_value.strip():
+        return payload
+
+    company = validate_company_key(company_value)
+    catalog = default_catalog()
+    company_rule = catalog.resolve_company_key(company)
+    if company_rule is not None:
+        rule = catalog.companies_by_key.get(company_rule)
+    elif _should_resolve_company_from_host(payload, company):
+        rule = _company_rule_from_capture_hosts(payload)
+    else:
+        rule = None
+
+    if rule is None:
+        return payload
+
+    normalized = {**payload, "company": rule.key}
+    label = payload.get("companyLabel") or payload.get("company_label")
+    if not isinstance(label, str) or not label.strip() or _looks_like_host_label(label):
+        normalized["companyLabel"] = rule.label
+    if not isinstance(payload.get("provider"), str) or not str(payload.get("provider")).strip():
+        if rule.provider:
+            normalized["provider"] = rule.provider
+    return normalized
+
+
 def session_payload_from_capture(payload: dict[str, object]) -> dict[str, object] | None:
+    payload = normalize_capture_payload(payload)
     company = str(payload.get("company") or "").strip().lower()
     if not company:
         return None
@@ -54,6 +85,10 @@ def session_payload_from_capture(payload: dict[str, object]) -> dict[str, object
         "enabled": True,
         "base_url": f"{parsed.scheme}://{parsed.netloc}",
     }
+
+    company_label = payload.get("companyLabel") or payload.get("company_label")
+    if isinstance(company_label, str) and company_label.strip():
+        session["company_label"] = company_label.strip()
 
     mode = payload.get("mode")
     if isinstance(mode, str) and mode.strip():
@@ -132,5 +167,46 @@ def _has_auth_header(headers: dict[str, str]) -> bool:
         str(headers.get(name) or "").strip()
         for name in ["cookie", "authorization", "csrftoken", "x-csrf-token", "x-xsrf-token"]
     )
+
+
+def _company_rule_from_capture_hosts(payload: dict[str, object]) -> object | None:
+    catalog = default_catalog()
+    for url in _capture_urls(payload):
+        parsed = urlparse(url)
+        if not parsed.hostname:
+            continue
+        rule = catalog.company_for_host(parsed.hostname)
+        if rule is not None:
+            return rule
+    return None
+
+
+def _capture_urls(payload: dict[str, object]) -> list[str]:
+    urls = [str(payload.get("pageUrl") or "")]
+    requests = payload.get("requests")
+    if isinstance(requests, list):
+        urls.extend(str(request.get("url") or "") for request in requests if isinstance(request, dict))
+    return [url for url in urls if url]
+
+
+def _looks_like_host_label(value: str) -> bool:
+    text = value.strip()
+    return "." in text and " " not in text and all("\u4e00" > char or char > "\u9fff" for char in text)
+
+
+def _should_resolve_company_from_host(payload: dict[str, object], company: str) -> bool:
+    label = payload.get("companyLabel") or payload.get("company_label")
+    if isinstance(label, str) and _looks_like_host_label(label):
+        return True
+
+    for url in _capture_urls(payload):
+        host = urlparse(url).hostname
+        if host and company == _host_slug(host):
+            return True
+    return False
+
+
+def _host_slug(host: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", host.lower()).strip("-")
 
 

@@ -26,6 +26,7 @@ def load_session_configs(path: Path) -> dict[str, SessionConfig]:
             enabled=bool(values.get("enabled", False)),
             base_url=values.get("base_url"),
             headers={str(key): str(value) for key, value in headers.items()},
+            company_label=_optional_config_value(values.get("company_label")),
             mode=str(values.get("mode", "auto")).strip().lower() or "auto",
             provider=_optional_config_value(values.get("provider")),
             applications=_parse_applications(values.get("applications")),
@@ -52,6 +53,8 @@ def _parse_applications(raw: object) -> ApplicationEndpointConfig | None:
         job_title_path=_optional_config_value(raw.get("job_title_path")),
         status_path=_optional_config_value(raw.get("status_path")),
         id_path=_optional_config_value(raw.get("id_path")),
+        applied_at_path=_optional_config_value(raw.get("applied_at_path")),
+        status_map=_string_map(raw.get("status_map")),
         source_url=_optional_config_value(raw.get("source_url")),
         payload=dict(payload),
     )
@@ -64,6 +67,12 @@ def _optional_config_value(value: object) -> str | None:
     if not text or text.upper() == "TODO":
         return None
     return text
+
+
+def _string_map(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(item) for key, item in value.items()}
 
 
 
