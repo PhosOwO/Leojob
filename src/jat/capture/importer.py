@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from jat.capture import inspect_capture
 from jat.capture.session_import import SessionImportError
@@ -30,13 +31,14 @@ def import_capture_payload(
         raise SessionImportError("capture payload is missing requests")
 
     captures_dir.mkdir(parents=True, exist_ok=True)
-    payload = {**payload, "company": company}
+    payload = _ensure_capture_uuid({**payload, "company": company})
     path = captures_dir / f"{company}-latest.json"
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
 
 def normalize_capture_payload(payload: dict[str, object]) -> dict[str, object]:
+    payload = _ensure_capture_uuid(payload)
     company_value = payload.get("company")
     if not isinstance(company_value, str) or not company_value.strip():
         return payload
@@ -71,6 +73,10 @@ def session_payload_from_capture(payload: dict[str, object]) -> dict[str, object
         return None
 
     candidates = inspect_capture(payload)
+    has_jd_dom_probe = company == "jd" and _has_dom_probe(payload)
+    if not candidates and not has_jd_dom_probe:
+        return None
+
     request = _request_for_candidate(payload, candidates[0]) if candidates else _first_request(payload)
     if request is None:
         return None
@@ -98,7 +104,7 @@ def session_payload_from_capture(payload: dict[str, object]) -> dict[str, object
     if isinstance(provider, str) and provider.strip():
         session["provider"] = provider.strip().lower()
 
-    if company == "jd" and _has_dom_probe(payload):
+    if has_jd_dom_probe:
         session["mode"] = "manual_query"
         session["provider"] = "dom"
 
@@ -208,5 +214,12 @@ def _should_resolve_company_from_host(payload: dict[str, object], company: str) 
 
 def _host_slug(host: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", host.lower()).strip("-")
+
+
+def _ensure_capture_uuid(payload: dict[str, object]) -> dict[str, object]:
+    capture_uuid = payload.get("capture_uuid") or payload.get("captureUuid")
+    if isinstance(capture_uuid, str) and capture_uuid.strip():
+        return {**payload, "capture_uuid": capture_uuid.strip()}
+    return {**payload, "capture_uuid": str(uuid4())}
 
 

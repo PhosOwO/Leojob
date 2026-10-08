@@ -12,6 +12,7 @@ assets/*.xlsx
 .pytest_cache/
 .pytest-run-cache/
 .pytest-run-tmp/
+.pytest-tmp/
 .tmp-pytest/
 .tmp-pytest-dashboard/
 .tmp/

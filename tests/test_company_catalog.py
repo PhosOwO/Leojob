@@ -19,10 +19,12 @@ def test_catalog_resolves_known_company_domains_and_aliases() -> None:
     assert catalog.company_for_host("sub.campus.jd.com").key == "jd"
     assert catalog.company_for_host("jobs.bilibili.com").key == "bilibili"
     assert catalog.company_for_host("poizon.jobs.feishu.cn").key == "dewu"
+    assert catalog.company_for_host("zhaopin.meituan.com").key == "meituan"
     assert catalog.resolve_company_key("腾讯控股") == "tencent"
     assert catalog.resolve_company_key("DJI 大疆") == "dji"
     assert catalog.resolve_company_key("哔哩哔哩") == "bilibili"
     assert catalog.resolve_company_key("得物") == "dewu"
+    assert catalog.resolve_company_key("美团") == "meituan"
 
 
 def test_catalog_resolves_provider_domains() -> None:

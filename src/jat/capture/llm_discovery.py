@@ -23,6 +23,7 @@ SYSTEM_PROMPT = """
 - 输出严格 JSON 对象，不要解释正文。
 - rule.items_path 是列表路径。
 - rule.job_title_path/status_path/id_path/applied_at_path 是相对于列表 item 的路径。
+- 如果同一个列表 item 存在多种结构，可以返回 job_title_paths/status_paths/id_paths/applied_at_paths 数组，按优先级从高到低排列。
 """.strip()
 
 
@@ -55,6 +56,10 @@ def propose_rule_with_llm(
                             "status_path": "string",
                             "id_path": "string or null",
                             "applied_at_path": "string or null",
+                            "job_title_paths": "optional string[] fallback paths",
+                            "status_paths": "optional string[] fallback paths",
+                            "id_paths": "optional string[] fallback paths",
+                            "applied_at_paths": "optional string[] fallback paths",
                         },
                         "reason": "string",
                     },
@@ -88,17 +93,23 @@ def _rule_from_payload(
         raise ResumeLlmError("模型未返回 rule 对象。")
 
     items_path = _required_text(rule_payload, "items_path")
-    job_title_path = _required_text(rule_payload, "job_title_path")
-    status_path = _required_text(rule_payload, "status_path")
+    job_title_paths = _required_paths(rule_payload, "job_title_path", "job_title_paths")
+    status_paths = _required_paths(rule_payload, "status_path", "status_paths")
+    id_paths = _optional_paths(rule_payload, "id_path", "id_paths")
+    applied_at_paths = _optional_paths(rule_payload, "applied_at_path", "applied_at_paths")
     return CaptureRule(
         company=company,
         method=candidate.method,
         url_contains=candidate.url_path,
         items_path=items_path,
-        job_title_path=job_title_path,
-        status_path=status_path,
-        id_path=_optional_text(rule_payload.get("id_path")),
-        applied_at_path=_optional_text(rule_payload.get("applied_at_path")),
+        job_title_path=job_title_paths[0],
+        status_path=status_paths[0],
+        id_path=id_paths[0] if id_paths else None,
+        applied_at_path=applied_at_paths[0] if applied_at_paths else None,
+        job_title_paths=tuple(job_title_paths),
+        status_paths=tuple(status_paths),
+        id_paths=tuple(id_paths),
+        applied_at_paths=tuple(applied_at_paths),
         source="llm",
     )
 
@@ -117,3 +128,32 @@ def _optional_text(value: object) -> str | None:
     if not text or text.lower() == "null":
         return None
     return text
+
+
+def _required_paths(payload: dict[str, object], singular_key: str, plural_key: str) -> list[str]:
+    paths = _optional_paths(payload, singular_key, plural_key)
+    if not paths:
+        raise ResumeLlmError(f"模型 rule 缺少 {singular_key}。")
+    return paths
+
+
+def _optional_paths(payload: dict[str, object], singular_key: str, plural_key: str) -> list[str]:
+    paths: list[str] = []
+    singular = _optional_text(payload.get(singular_key))
+    if singular:
+        paths.append(singular)
+    plural = payload.get(plural_key)
+    if isinstance(plural, list):
+        paths.extend(text for item in plural if (text := _optional_text(item)))
+    return _dedupe(paths)
+
+
+def _dedupe(values: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if value in seen:
+            continue
+        result.append(value)
+        seen.add(value)
+    return result

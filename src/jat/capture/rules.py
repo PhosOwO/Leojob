@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, replace
 from importlib import resources
 from pathlib import Path
@@ -20,6 +21,10 @@ class CaptureRule:
     status_path: str
     id_path: str | None = None
     applied_at_path: str | None = None
+    job_title_paths: tuple[str, ...] = ()
+    status_paths: tuple[str, ...] = ()
+    id_paths: tuple[str, ...] = ()
+    applied_at_paths: tuple[str, ...] = ()
     status_map: dict[str, str] | None = None
     kind: str = "list"
     source: str = "builtin"
@@ -57,16 +62,24 @@ def _rules_from_json_text(text: str) -> list[CaptureRule]:
         if not isinstance(item, dict):
             continue
         try:
+            job_title_paths = _required_paths(item, "job_title_path", "job_title_paths")
+            status_paths = _required_paths(item, "status_path", "status_paths")
+            id_paths = _optional_paths(item, "id_path", "id_paths")
+            applied_at_paths = _optional_paths(item, "applied_at_path", "applied_at_paths")
             rules.append(
                 CaptureRule(
                     company=str(item["company"]).strip().lower(),
                     method=str(item.get("method") or "GET").upper(),
                     url_contains=str(item["url_contains"]).strip(),
                     items_path=str(item["items_path"]).strip(),
-                    job_title_path=str(item["job_title_path"]).strip(),
-                    status_path=str(item["status_path"]).strip(),
-                    id_path=_optional_string(item.get("id_path")),
-                    applied_at_path=_optional_string(item.get("applied_at_path")),
+                    job_title_path=job_title_paths[0],
+                    status_path=status_paths[0],
+                    id_path=id_paths[0] if id_paths else None,
+                    applied_at_path=applied_at_paths[0] if applied_at_paths else None,
+                    job_title_paths=tuple(job_title_paths),
+                    status_paths=tuple(status_paths),
+                    id_paths=tuple(id_paths),
+                    applied_at_paths=tuple(applied_at_paths),
                     status_map=_string_map(item.get("status_map")),
                     kind=_optional_string(item.get("kind")) or "list",
                     source=_optional_string(item.get("source")) or "builtin",
@@ -124,12 +137,12 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
     for item in items:
         if not isinstance(item, dict):
             continue
-        title = _optional_string(_get_path(item, rule.job_title_path))
-        status = _mapped_status(_get_path(item, rule.status_path), rule.status_map)
+        title = _first_string_at_path(item, _candidate_paths(rule.job_title_path, rule.job_title_paths))
+        status = _first_status_at_path(item, _candidate_paths(rule.status_path, rule.status_paths), rule.status_map)
         if not title or not status:
             continue
         extra = dict(item)
-        applied_at = _optional_string(_get_path(item, rule.applied_at_path))
+        applied_at = _first_string_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths))
         if applied_at:
             extra["applied_at"] = applied_at
         applications.append(
@@ -137,7 +150,7 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
                 company=rule.company,
                 job_title=title,
                 raw_status=status,
-                source_id=_optional_string(_get_path(item, rule.id_path)),
+                source_id=_first_string_at_path(item, _candidate_paths(rule.id_path, rule.id_paths)),
                 source_url=str(capture.get("pageUrl") or request.get("url") or ""),
                 extra=extra,
             )
@@ -204,14 +217,38 @@ def _get_path(value: object, path: str | None) -> object:
     if not path:
         return value
     current = value
-    for part in path.split("."):
+    for part in _path_parts(path):
         if isinstance(current, dict):
             current = current.get(part)
-        elif isinstance(current, list) and part.isdigit():
-            current = current[int(part)]
+        elif isinstance(current, list) and _is_int(part):
+            index = int(part)
+            if not -len(current) <= index < len(current):
+                return None
+            current = current[index]
         else:
             return None
     return current
+
+
+def _path_parts(path: str) -> list[str]:
+    parts: list[str] = []
+    for raw_part in path.split("."):
+        part = raw_part
+        while "[" in part and "]" in part:
+            before, rest = part.split("[", 1)
+            index, after = rest.split("]", 1)
+            if before:
+                parts.append(before)
+            if index:
+                parts.append(index)
+            part = after
+        if part:
+            parts.append(part)
+    return parts
+
+
+def _is_int(value: str) -> bool:
+    return value.isdigit() or (value.startswith("-") and value[1:].isdigit())
 
 
 def _optional_string(value: object) -> str | None:
@@ -221,17 +258,92 @@ def _optional_string(value: object) -> str | None:
     return text or None
 
 
+def _required_paths(item: dict[str, object], singular_key: str, plural_key: str) -> list[str]:
+    paths = _optional_paths(item, singular_key, plural_key)
+    if not paths:
+        raise KeyError(singular_key)
+    return paths
+
+
+def _optional_paths(item: dict[str, object], singular_key: str, plural_key: str) -> list[str]:
+    paths: list[str] = []
+    singular = _optional_string(item.get(singular_key))
+    if singular:
+        paths.append(singular)
+    plural = item.get(plural_key)
+    if isinstance(plural, list):
+        paths.extend(text for value in plural if (text := _optional_string(value)))
+    return _dedupe(paths)
+
+
+def _candidate_paths(primary: str | None, fallback: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(_dedupe([path for path in [primary, *fallback] if path]))
+
+
+def _first_value_at_path(value: object, paths: tuple[str, ...]) -> object:
+    for path in paths:
+        result = _get_path(value, path)
+        if _optional_string(result):
+            return result
+    return None
+
+
+def _first_string_at_path(value: object, paths: tuple[str, ...]) -> str | None:
+    return _optional_string(_first_value_at_path(value, paths))
+
+
+def _first_status_at_path(
+    value: object,
+    paths: tuple[str, ...],
+    status_map: dict[str, str] | None,
+) -> str | None:
+    for path in paths:
+        status = _mapped_status(_get_path(value, path), status_map, path)
+        if status:
+            return status
+    return None
+
+
+def _dedupe(values: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if value in seen:
+            continue
+        result.append(value)
+        seen.add(value)
+    return result
+
+
 def _string_map(value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {str(key): str(item) for key, item in value.items()}
 
 
-def _mapped_status(value: object, status_map: dict[str, str] | None) -> str | None:
+def _mapped_status(value: object, status_map: dict[str, str] | None, path: str | None = None) -> str | None:
     status = _optional_string(value)
     if not status:
         return None
-    return (status_map or {}).get(status, status)
+    mapped = (status_map or {}).get(status)
+    if mapped:
+        return mapped
+    if _looks_like_unmapped_identifier(status, path):
+        return None
+    return status
+
+
+def _looks_like_unmapped_identifier(status: str, path: str | None) -> bool:
+    lowered_path = (path or "").lower()
+    if lowered_path.endswith("_id") or lowered_path.endswith(".id") or lowered_path == "id":
+        return True
+    if re.fullmatch(r"\d+", status):
+        return True
+    if re.fullmatch(r"[0-9a-fA-F]{16,}", status):
+        return True
+    if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", status):
+        return True
+    return False
 
 
 def _tencent_raw_status(process: dict[str, object]) -> str:

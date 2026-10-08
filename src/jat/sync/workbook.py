@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
@@ -15,6 +16,12 @@ from jat.progress.rule_based import fetch_rule_based_applications
 from jat.capture import applications_from_capture, capture_path, load_capture
 from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules
 from jat.core.models import ExcelColumns, RawApplication, SessionConfig
+
+
+ROW_UUID_COLUMN = "__row_uuid"
+CAPTURE_UUID_COLUMN = "__capture_uuid"
+COMPANY_KEY_COLUMN = "__company_key"
+CAPTURE_HOST_COLUMN = "__capture_host"
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,11 @@ def sync_workbook(
     raw_col = _require_column(header, columns.raw_status)
     synced_col = _require_column(header, columns.last_synced_at)
     sync_status_col = _require_column(header, columns.sync_status)
+    row_uuid_col = _require_column(header, ROW_UUID_COLUMN)
+    capture_uuid_col = _require_column(header, CAPTURE_UUID_COLUMN)
+    company_key_col = _require_column(header, COMPANY_KEY_COLUMN)
+    capture_host_col = _require_column(header, CAPTURE_HOST_COLUMN)
+    _repair_row_uuids(sheet, row_uuid_col)
 
     now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
     messages: list[str] = []
@@ -86,12 +98,38 @@ def sync_workbook(
         company_name = _cell_text(sheet, row, company_col)
         if not company_name:
             continue
+        bound_capture_uuid = _cell_text(sheet, row, capture_uuid_col)
+        bound_company = _cell_text(sheet, row, company_key_col)
+        bound_host = _cell_text(sheet, row, capture_host_col)
 
         resolved_company = (
-            registry.resolve(company_name)
+            bound_company
             or catalog.resolve_company_key(company_name)
             or sessions_by_label.get(normalize_company_key(company_name))
+            or registry.resolve(company_name)
         )
+        capture_file = (
+            _capture_file_for_uuid(captures_dir or Path("config") / "captures", bound_capture_uuid)
+            if bound_capture_uuid
+            else None
+        )
+        if resolved_company is None and capture_file is not None:
+            resolved_company = _capture_key(load_capture(capture_file), capture_file)
+            _write(sheet, row, company_key_col, resolved_company)
+            _write_capture_host(sheet, row, capture_host_col, capture_file)
+        if resolved_company is None:
+            capture_match = _capture_file_for_unresolved_label(
+                captures_dir or Path("config") / "captures",
+                company_name=company_name,
+                capture_host=bound_host,
+                resolved_by_label=resolved_by_label,
+            )
+            if capture_match is not None:
+                resolved_company, capture_file = capture_match
+                _write_capture_uuid(sheet, row, capture_uuid_col, capture_file)
+                _write(sheet, row, company_key_col, resolved_company)
+                _write_capture_host(sheet, row, capture_host_col, capture_file)
+
         if resolved_company is None:
             try:
                 resolved_company = resolved_by_label.get(company_name) or validate_company_key(company_name)
@@ -100,17 +138,22 @@ def sync_workbook(
                 continue
 
         if resolved_company not in applications_cache and resolved_company not in adapter_errors:
-            session = sessions.get(resolved_company)
-            capture_file = _capture_file_for_company(
-                captures_dir or Path("config") / "captures",
-                resolved_company=resolved_company,
-                company_name=company_name,
-                catalog=catalog,
-                resolved_by_label=resolved_by_label,
-            )
+            session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
+            if capture_file is None:
+                capture_file = _capture_file_for_company(
+                    captures_dir or Path("config") / "captures",
+                    resolved_company=resolved_company,
+                    company_name=company_name,
+                    capture_host=bound_host,
+                    catalog=catalog,
+                    resolved_by_label=resolved_by_label,
+                )
             if capture_file is not None:
                 resolved_company = resolved_by_label.get(company_name, resolved_company)
-                session = sessions.get(resolved_company)
+                _write_capture_uuid(sheet, row, capture_uuid_col, capture_file)
+                _write(sheet, row, company_key_col, resolved_company)
+                _write_capture_host(sheet, row, capture_host_col, capture_file)
+                session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
 
             if session is not None and session.mode == "manual_query":
                 _load_manual_capture(
@@ -123,13 +166,19 @@ def sync_workbook(
                     adapter_errors=adapter_errors,
                 )
             else:
-                if session is None and capture_file is not None and capture_file.exists():
+                if (
+                    resolved_company not in applications_cache
+                    and capture_file is not None
+                    and capture_file.exists()
+                    and (session is None or session.applications is None)
+                ):
                     _try_load_capture_fallback(
                         resolved_company=resolved_company,
                         capture_file=capture_file,
                         capture_rules=capture_rules,
                         applications_cache=applications_cache,
                         capture_backed_companies=capture_backed_companies,
+                        adapter_errors=adapter_errors,
                     )
 
                 has_registered_adapter = registry.resolve(resolved_company) is not None
@@ -145,8 +194,23 @@ def sync_workbook(
                         applications_cache=applications_cache,
                         adapter_errors=adapter_errors,
                     )
+                    if (
+                        resolved_company in adapter_errors
+                        and capture_file is not None
+                        and capture_file.exists()
+                    ):
+                        _try_load_capture_fallback(
+                            resolved_company=resolved_company,
+                            capture_file=capture_file,
+                            capture_rules=capture_rules,
+                            applications_cache=applications_cache,
+                            capture_backed_companies=capture_backed_companies,
+                            adapter_errors=adapter_errors,
+                        )
+                        if resolved_company in applications_cache:
+                            del adapter_errors[resolved_company]
 
-                if resolved_company not in applications_cache:
+                if resolved_company not in applications_cache and resolved_company not in adapter_errors:
                     _load_from_adapter(
                         company_name=company_name,
                         resolved_company=resolved_company,
@@ -162,12 +226,14 @@ def sync_workbook(
                 and not applications_cache[resolved_company]
             ):
                 adapter_errors[resolved_company] = SyncIssue(
-                    code="CAPTURE_NO_APPLICATIONS",
-                    message="抓包未找到投递记录",
+                    code="CAPTURE_NO_PROGRESS",
+                    message="未找到进度",
                 )
 
         if resolved_company in adapter_errors:
             issue = adapter_errors[resolved_company]
+            if issue.code == "CAPTURE_NO_PROGRESS":
+                _write(sheet, row, raw_col, "")
             _write(sheet, row, sync_status_col, issue.message)
             messages.append(issue.message)
             continue
@@ -243,6 +309,7 @@ def _capture_file_for_company(
     *,
     resolved_company: str,
     company_name: str,
+    capture_host: str | None,
     catalog: object,
     resolved_by_label: dict[str, str],
 ) -> Path | None:
@@ -263,7 +330,45 @@ def _capture_file_for_company(
             return path
         if _capture_matches_company_domain(capture, catalog, resolved_company):
             return path
+        if capture_host and _capture_matches_host(capture, capture_host):
+            key = _capture_key(capture, path)
+            resolved_by_label[company_name] = key
+            return path
     return direct if direct.exists() else None
+
+
+def _capture_file_for_unresolved_label(
+    captures_dir: Path,
+    *,
+    company_name: str,
+    capture_host: str | None,
+    resolved_by_label: dict[str, str],
+) -> tuple[str, Path] | None:
+    cached = resolved_by_label.get(company_name)
+    if cached:
+        path = capture_path(captures_dir, cached)
+        if path.exists():
+            return cached, path
+
+    if not captures_dir.exists():
+        return None
+
+    for path in captures_dir.glob("*-latest.json"):
+        try:
+            capture = load_capture(path)
+        except Exception:
+            continue
+        label = str(capture.get("companyLabel") or capture.get("company_label") or "").strip()
+        company = str(capture.get("company") or "").strip()
+        if company_name in {label, company}:
+            key = _capture_key(capture, path)
+            resolved_by_label[company_name] = key
+            return key, path
+        if capture_host and _capture_matches_host(capture, capture_host):
+            key = _capture_key(capture, path)
+            resolved_by_label[company_name] = key
+            return key, path
+    return None
 
 
 def _capture_matches_company_domain(capture: dict[str, object], catalog: object, resolved_company: str) -> bool:
@@ -286,6 +391,43 @@ def _capture_matches_company_domain(capture: dict[str, object], catalog: object,
     return False
 
 
+def _capture_key(capture: dict[str, object], path: Path) -> str:
+    company = str(capture.get("company") or "").strip()
+    return company or path.stem.removesuffix("-latest")
+
+
+def _capture_file_for_uuid(captures_dir: Path, capture_uuid: str | None) -> Path | None:
+    expected = str(capture_uuid or "").strip()
+    if not expected or not captures_dir.exists():
+        return None
+    for path in captures_dir.glob("*-latest.json"):
+        try:
+            capture = load_capture(path)
+        except Exception:
+            continue
+        value = capture.get("capture_uuid") or capture.get("captureUuid")
+        if str(value or "").strip() == expected:
+            return path
+    return None
+
+
+def _capture_matches_host(capture: dict[str, object], capture_host: str) -> bool:
+    expected = capture_host.lower().strip()
+    if not expected:
+        return False
+
+    urls = [str(capture.get("pageUrl") or "")]
+    requests = capture.get("requests")
+    if isinstance(requests, list):
+        urls.extend(str(request.get("url") or "") for request in requests if isinstance(request, dict))
+
+    for url in urls:
+        host = (urlparse(url).hostname or "").lower().strip()
+        if host and _domain_matches(host, expected):
+            return True
+    return False
+
+
 def _domain_matches(host: str, pattern: str) -> bool:
     normalized_host = host.lower().strip()
     normalized_pattern = pattern.lower().strip()
@@ -302,6 +444,7 @@ def _try_load_capture_fallback(
     capture_rules: list[CaptureRule],
     applications_cache: dict[str, list[RawApplication]],
     capture_backed_companies: set[str],
+    adapter_errors: dict[str, SyncIssue],
 ) -> None:
     try:
         applications = _applications_from_capture_payload(
@@ -313,9 +456,15 @@ def _try_load_capture_fallback(
     except Exception:
         return
 
+    capture_backed_companies.add(resolved_company)
     if applications:
         applications_cache[resolved_company] = applications
-        capture_backed_companies.add(resolved_company)
+        return
+
+    adapter_errors[resolved_company] = SyncIssue(
+        code="CAPTURE_NO_PROGRESS",
+        message="未找到进度",
+    )
 
 
 def _applications_from_capture_payload(
@@ -339,6 +488,36 @@ def _sessions_by_label(sessions: dict[str, SessionConfig]) -> dict[str, str]:
         if session.company_label:
             labels[normalize_company_key(session.company_label)] = key
     return labels
+
+
+def _session_for_company(
+    company: str,
+    *,
+    sessions: dict[str, SessionConfig],
+    catalog: object,
+) -> SessionConfig | None:
+    direct = sessions.get(company)
+    if direct is not None:
+        return direct
+
+    company_rule = getattr(catalog, "companies_by_key", {}).get(company)
+    if company_rule is None:
+        return None
+    domains = tuple(getattr(company_rule, "domains", ()))
+    if not domains:
+        return None
+
+    for session in sessions.values():
+        hosts = []
+        parsed = urlparse(str(session.base_url or ""))
+        if parsed.hostname:
+            hosts.append(parsed.hostname)
+        label = str(session.company_label or "")
+        if label and "." in label:
+            hosts.append(label)
+        if any(_domain_matches(host, domain) for host in hosts for domain in domains):
+            return session
+    return None
 
 
 def _load_from_session_endpoint(
@@ -438,6 +617,10 @@ def _ensure_columns(sheet: Worksheet, header: dict[str, int], columns: ExcelColu
         columns.raw_status,
         columns.last_synced_at,
         columns.sync_status,
+        ROW_UUID_COLUMN,
+        CAPTURE_UUID_COLUMN,
+        COMPANY_KEY_COLUMN,
+        CAPTURE_HOST_COLUMN,
     ]
     next_col = sheet.max_column + 1
     for name in required:
@@ -445,6 +628,7 @@ def _ensure_columns(sheet: Worksheet, header: dict[str, int], columns: ExcelColu
             sheet.cell(row=1, column=next_col).value = name
             header[name] = next_col
             next_col += 1
+    _hide_internal_columns(sheet, header)
 
 
 def _require_column(header: dict[str, int], name: str) -> int:
@@ -488,6 +672,55 @@ def _cell_text(sheet: Worksheet, row: int, col: int | None) -> str | None:
 
 def _write(sheet: Worksheet, row: int, col: int, value: str) -> None:
     sheet.cell(row=row, column=col).value = value
+
+
+def _write_capture_host(sheet: Worksheet, row: int, col: int, capture_file: Path) -> None:
+    try:
+        capture = load_capture(capture_file)
+    except Exception:
+        return
+    host = _capture_host(capture)
+    if host:
+        _write(sheet, row, col, host)
+
+
+def _write_capture_uuid(sheet: Worksheet, row: int, col: int, capture_file: Path) -> None:
+    try:
+        capture = load_capture(capture_file)
+    except Exception:
+        return
+    value = capture.get("capture_uuid") or capture.get("captureUuid")
+    if isinstance(value, str) and value.strip():
+        _write(sheet, row, col, value.strip())
+
+
+def _capture_host(capture: dict[str, object]) -> str:
+    urls = [str(capture.get("pageUrl") or "")]
+    requests = capture.get("requests")
+    if isinstance(requests, list):
+        urls.extend(str(request.get("url") or "") for request in requests if isinstance(request, dict))
+    for url in urls:
+        host = urlparse(url).hostname
+        if host:
+            return host
+    return ""
+
+
+def _repair_row_uuids(sheet: Worksheet, row_uuid_col: int) -> None:
+    seen: set[str] = set()
+    for row in range(2, sheet.max_row + 1):
+        existing = _cell_text(sheet, row, row_uuid_col)
+        if not existing or existing in seen:
+            existing = str(uuid4())
+            _write(sheet, row, row_uuid_col, existing)
+        seen.add(existing)
+
+
+def _hide_internal_columns(sheet: Worksheet, header: dict[str, int]) -> None:
+    for name in [ROW_UUID_COLUMN, CAPTURE_UUID_COLUMN, COMPANY_KEY_COLUMN, CAPTURE_HOST_COLUMN]:
+        col = header.get(name)
+        if col is not None:
+            sheet.column_dimensions[sheet.cell(row=1, column=col).column_letter].hidden = True
 
 
 def _unique(values: list[str]) -> list[str]:

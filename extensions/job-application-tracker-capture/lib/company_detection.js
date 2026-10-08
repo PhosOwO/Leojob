@@ -112,7 +112,7 @@
     return host === normalized || host.endsWith(`.${normalized}`);
   }
 
-  window.JobApplicationTrackerCompanyDetection = {
+  globalThis.JobApplicationTrackerCompanyDetection = {
     companyFromManualLabel,
     detectCompany,
     detectProvider,

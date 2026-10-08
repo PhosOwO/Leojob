@@ -12,6 +12,7 @@ from jat.core.models import RawApplication
 APPLICATION_LIST_NAMES = {
     "applications",
     "applyList",
+    "delivery_list",
     "recordList",
     "records",
     "list",
@@ -23,17 +24,23 @@ JOB_TITLE_NAMES = [
     "applyPositionVo.positionName",
     "secondPosition.positionName",
     "positionName",
+    "job_post_info.title",
     "jobName",
+    "title",
 ]
 STATUS_NAMES = [
     "stage",
     "status",
+    "current_stage.stage_id",
     "interviewStatus",
     "applyStatusValue",
     "applyStageCode",
     "progress",
 ]
-ID_NAMES = ["id", "applyId", "applyCode", "applicationId", "recordId"]
+ID_NAMES = ["application_id", "applicationId", "applyId", "applyCode", "recordId", "id"]
+GENERIC_STATUS_MAP = {
+    "0": "已投递",
+}
 
 
 @dataclass(frozen=True)
@@ -154,7 +161,7 @@ def applications_from_capture(
         if not isinstance(item, dict):
             continue
 
-        raw_status = _optional_string(_get_path(item, candidate.status_path)) or "UNKNOWN"
+        raw_status = _generic_raw_status(_get_path(item, candidate.status_path)) or "UNKNOWN"
         applications.append(
             RawApplication(
                 company=company,
@@ -401,6 +408,13 @@ def _optional_string(value: object) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _generic_raw_status(value: object) -> str | None:
+    status = _optional_string(value)
+    if not status:
+        return None
+    return GENERIC_STATUS_MAP.get(status, status)
 
 
 def _tencent_raw_status(process: dict[str, object]) -> str:

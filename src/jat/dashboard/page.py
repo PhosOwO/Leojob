@@ -234,32 +234,63 @@ def html_page() -> str:
       gap: 8px;
       min-height: 34px;
     }
-    .opportunity-pagination[hidden] {
+    .table-pagination {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 46px;
+      padding: 12px 18px;
+      border-top: 1px solid #edf1f5;
+      background: #fbfcfd;
+    }
+    .opportunity-pagination[hidden],
+    .table-pagination[hidden] {
       display: none;
     }
-    .opportunity-pagination button {
-      width: 34px;
-      min-width: 34px;
-      height: 34px;
+    .opportunity-pagination button,
+    .table-pagination button {
+      width: 32px;
+      min-width: 32px;
+      height: 32px;
+      min-height: 32px;
       margin: 0;
       padding: 0;
       border: 1px solid #d5e0e8;
-      border-radius: 8px;
+      border-radius: 6px;
       background: #fff;
-      color: #155e75;
+      color: #40535f;
       box-shadow: none;
-      font-size: 18px;
+      font-size: 17px;
       line-height: 1;
     }
-    .opportunity-pagination button:disabled {
-      color: #91a0aa;
+    .opportunity-pagination button:hover:not(:disabled),
+    .table-pagination button:hover:not(:disabled) {
+      border-color: #9cc7d4;
+      background: #f3fafc;
+      color: #155e75;
+    }
+    .opportunity-pagination button:disabled,
+    .table-pagination button:disabled {
+      background: #f6f8fa;
+      color: #b0bcc5;
       cursor: not-allowed;
     }
-    .opportunity-page-status {
-      min-width: 76px;
+    .opportunity-page-status,
+    .table-page-status {
+      min-width: 64px;
       color: var(--muted-text);
       font-size: 13px;
       text-align: center;
+    }
+    .table-page-size {
+      color: var(--muted-text);
+      font-size: 13px;
+    }
+    .table-page-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
     .resume-body {
       display: grid;
@@ -944,7 +975,6 @@ def html_page() -> str:
         <div>
           <h2 id="progressTitle">投递进度</h2>
         </div>
-        <span id="tableCount" class="table-count">0 行</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -952,6 +982,14 @@ def html_page() -> str:
           <tbody id="tableBody"></tbody>
         </table>
       </div>
+      <nav id="tablePagination" class="table-pagination" aria-label="投递进度分页" hidden>
+        <span class="table-page-size">每页 10 条</span>
+        <div class="table-page-controls">
+          <button id="tablePrevPage" type="button" title="上一页" aria-label="上一页">‹</button>
+          <span id="tablePageStatus" class="table-page-status">第 1 / 1 页</span>
+          <button id="tableNextPage" type="button" title="下一页" aria-label="下一页">›</button>
+        </div>
+      </nav>
     </section>
     <section id="opportunitiesPanel" class="dashboard-panel tab-panel" aria-labelledby="opportunitiesTab" role="tabpanel" hidden>
         <div class="panel-header">
@@ -1016,6 +1054,7 @@ def html_page() -> str:
       "jobExcelResumeAdvice.v3",
     ];
     const OPPORTUNITY_PAGE_SIZE = 10;
+    const TABLE_PAGE_SIZE = 10;
     const statusEl = document.querySelector("#status");
     const statusPill = document.querySelector("#statusPill");
     const button = document.querySelector("#syncButton");
@@ -1038,6 +1077,10 @@ def html_page() -> str:
     const tableCount = document.querySelector("#tableCount");
     const tableHead = document.querySelector("#tableHead");
     const tableBody = document.querySelector("#tableBody");
+    const tablePagination = document.querySelector("#tablePagination");
+    const tablePrevPage = document.querySelector("#tablePrevPage");
+    const tableNextPage = document.querySelector("#tableNextPage");
+    const tablePageStatus = document.querySelector("#tablePageStatus");
     const refreshCategoriesButton = document.querySelector("#refreshCategoriesButton");
     const resumeCategoryCount = document.querySelector("#resumeCategoryCount");
     const categoryList = document.querySelector("#categoryList");
@@ -1061,6 +1104,7 @@ def html_page() -> str:
     let batchTypes = [];
     let activeBatch = "全部批次";
     let opportunityPage = 1;
+    let tablePage = 1;
     let currentTable = { headers: [], rows: [] };
     let expandedKey = "";
     let statusTimer = 0;
@@ -1092,6 +1136,7 @@ def html_page() -> str:
       if (!tableResult.ok) throw new Error(tableResult.error || "读取失败");
       jdMatches = tableResult.jd_matches.matches || [];
       currentTable = tableResult.table;
+      tablePage = 1;
       renderTable(currentTable);
       setStatus("表格已读取", "已读取", "is-success");
     }
@@ -1721,6 +1766,7 @@ def html_page() -> str:
         if (!result.ok) throw new Error(result.error || "同步失败");
         jdMatches = result.jd_matches.matches || [];
         currentTable = result.table;
+        tablePage = 1;
         renderTable(currentTable);
         renderOpportunities();
         const summary = result.summary;
@@ -1892,7 +1938,12 @@ def html_page() -> str:
     function renderTable(table) {
       tableHead.replaceChildren();
       tableBody.replaceChildren();
-      tableCount.textContent = `${table.rows.length} 行`;
+      table = visibleTable(table);
+      const totalPages = Math.max(1, Math.ceil(table.rows.length / TABLE_PAGE_SIZE));
+      tablePage = Math.min(Math.max(1, tablePage), totalPages);
+      const start = (tablePage - 1) * TABLE_PAGE_SIZE;
+      const visibleRows = table.rows.slice(start, start + TABLE_PAGE_SIZE);
+      renderTablePagination(table.rows.length, totalPages);
 
       const headerRow = document.createElement("tr");
       for (const header of table.headers) {
@@ -1913,8 +1964,9 @@ def html_page() -> str:
         return;
       }
 
-      table.rows.forEach((values, index) => {
-        const rowKey = rowIdentity(table.headers, values, index);
+      visibleRows.forEach((values, pageIndex) => {
+        const originalIndex = start + pageIndex;
+        const rowKey = rowIdentity(table.headers, values, originalIndex);
         const match = findMatch(table.headers, values);
         const row = document.createElement("tr");
         if (expandedKey === rowKey) row.classList.add("is-selected");
@@ -1922,7 +1974,7 @@ def html_page() -> str:
         values.forEach((value, valueIndex) => {
           const td = document.createElement("td");
           if (table.headers[valueIndex] === "公司") {
-            td.appendChild(renderCompanyCell(value, index));
+            td.appendChild(renderCompanyCell(value, originalIndex));
           } else if (table.headers[valueIndex] === "岗位") {
             td.appendChild(renderJobCell(value, table, rowKey, match));
           } else {
@@ -1936,6 +1988,14 @@ def html_page() -> str:
           tableBody.appendChild(renderJdRow(table.headers.length, match));
         }
       });
+    }
+
+    function renderTablePagination(total, totalPages) {
+      const hasPages = total > TABLE_PAGE_SIZE;
+      tablePagination.hidden = !hasPages;
+      tablePageStatus.textContent = `第 ${Math.min(tablePage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)} 页`;
+      tablePrevPage.disabled = tablePage <= 1;
+      tableNextPage.disabled = tablePage >= totalPages;
     }
 
     function renderCompanyCell(value, rowIndex) {
@@ -2106,6 +2166,19 @@ def html_page() -> str:
       return index >= 0 ? values[index] || "" : "";
     }
 
+    function visibleTable(table) {
+      const headers = table.headers || [];
+      const visibleIndexes = headers
+        .map((header, index) => ({ header: String(header || "").trim(), index }))
+        .filter(item => !item.header.startsWith("__"))
+        .map(item => item.index);
+      return {
+        ...table,
+        headers: visibleIndexes.map(index => String(headers[index] || "").trim()),
+        rows: (table.rows || []).map(values => visibleIndexes.map(index => values[index] || "")),
+      };
+    }
+
     function isCapturedOpportunity(item) {
       const company = normalize(item.company);
       if (!company || !currentTable.headers.length) return false;
@@ -2147,6 +2220,14 @@ def html_page() -> str:
     opportunityNextPage.addEventListener("click", () => {
       opportunityPage += 1;
       renderOpportunities();
+    });
+    tablePrevPage.addEventListener("click", () => {
+      tablePage = Math.max(1, tablePage - 1);
+      renderTable(currentTable);
+    });
+    tableNextPage.addEventListener("click", () => {
+      tablePage += 1;
+      renderTable(currentTable);
     });
     refreshCategoriesButton.addEventListener("click", refreshCategories);
     uploadResumeButton.addEventListener("click", () => {

@@ -65,7 +65,11 @@ def test_sync_initializes_missing_workbook_with_headers(tmp_path: Path) -> None:
     workbook = load_workbook(workbook_path)
     sheet = workbook.active
     headers = [cell.value for cell in sheet[1]]
-    assert headers == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+    assert headers[:5] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+    assert "__row_uuid" in headers
+    assert "__capture_uuid" in headers
+    assert "__company_key" in headers
+    assert "__capture_host" in headers
 
 
 def test_sync_dry_run_does_not_create_missing_workbook(tmp_path: Path) -> None:
@@ -133,7 +137,11 @@ def test_sync_removes_legacy_current_status_column(tmp_path: Path) -> None:
     updated_sheet = updated.active
     headers = [cell.value for cell in updated_sheet[1]]
 
-    assert headers == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+    assert headers[:5] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+    assert "__row_uuid" in headers
+    assert "__capture_uuid" in headers
+    assert "__company_key" in headers
+    assert "__capture_host" in headers
 
 
 def test_sync_marks_not_implemented_after_session_is_configured(tmp_path: Path) -> None:
@@ -157,6 +165,7 @@ def test_sync_marks_not_implemented_after_session_is_configured(tmp_path: Path) 
             )
         },
         columns=ExcelColumns(),
+        captures_dir=tmp_path / "captures",
     )
 
     assert summary.rows_seen == 1
@@ -1201,6 +1210,447 @@ def test_sync_unknown_company_resolves_session_by_company_label(
     sync_status_col = headers.index("同步状态") + 1
 
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "主动内推投递"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_rule_based_endpoint_uses_fallback_paths(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["mixedjobs", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "data": {
+                        "applyRecords": [
+                            {
+                                "deliverTime": "2026-09-06 00:07:27",
+                                "volunteerRecord": {
+                                    "volunteerId": "v-001",
+                                    "volunteerItemSchedule": [{"jobName": "AI应用开发工程师"}],
+                                    "applyProcess": [
+                                        {},
+                                        {},
+                                        {"stepInfo": [{"title": "简历被筛选中"}]},
+                                    ],
+                                },
+                                "generalRecord": None,
+                            },
+                            {
+                                "deliverTime": "2026-03-10 15:44:14",
+                                "volunteerRecord": None,
+                                "generalRecord": {
+                                    "applyJobId": "g-001",
+                                    "jobName": "基础技术-AI Coding项目实习生",
+                                    "applyStatus": "简历筛选中",
+                                },
+                            },
+                        ]
+                    }
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "mixedjobs": SessionConfig(
+                company="mixedjobs",
+                enabled=True,
+                base_url="https://jobs.example.test",
+                headers={"cookie": "session=example"},
+                applications=ApplicationEndpointConfig(
+                    method="POST",
+                    url="/api/apply/records",
+                    items_path="data.applyRecords",
+                    job_title_paths=(
+                        "volunteerRecord.volunteerItemSchedule[0].jobName",
+                        "generalRecord.jobName",
+                    ),
+                    status_paths=(
+                        "volunteerRecord.applyProcess[2].stepInfo[0].title",
+                        "generalRecord.applyStatus",
+                    ),
+                    id_paths=("volunteerRecord.volunteerId", "generalRecord.applyJobId"),
+                    applied_at_paths=("deliverTime", "generalRecord.deliverTime"),
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI应用开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历被筛选中"
+
+
+def test_sync_binds_arbitrary_label_to_capture_key_and_reports_missing_progress(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位", "官网进度", "上次同步", "同步状态", "__row_uuid", "__capture_uuid", "__company_key", "__capture_host"])
+    sheet.append(
+        [
+            "小米",
+            "AI Agent开发工程师-Java方向",
+            "7178028100281057388",
+            "2026-10-07 15:44:19",
+            "",
+            "row-xiaomi",
+            "capture-xiaomi",
+            "",
+            "",
+        ]
+    )
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    captures_dir.mkdir()
+    (captures_dir / "xiaomi-jobs-f-mioffice-cn-latest.json").write_text(
+        json.dumps(
+            {
+                "company": "xiaomi-jobs-f-mioffice-cn",
+                "capture_uuid": "capture-xiaomi",
+                "companyLabel": "xiaomi.jobs.f.mioffice.cn",
+                "pageUrl": "https://xiaomi.jobs.f.mioffice.cn/campus/position/application",
+                "requests": [
+                    {
+                        "url": "https://xiaomi.jobs.f.mioffice.cn/api/v1/search/user/applications",
+                        "method": "POST",
+                        "responseJson": {
+                            "code": 0,
+                            "data": {
+                                "delivery_list": [
+                                    {
+                                        "application_id": "7685793332098943278",
+                                        "current_stage": {"stage_id": 0},
+                                        "job_post_info": {
+                                            "title": "AI Agent开发工程师-Java方向",
+                                            "job_process_id": "7178028100281057388",
+                                        },
+                                    }
+                                ]
+                            },
+                        },
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={},
+        columns=ExcelColumns(),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 0
+    assert summary.messages == ["未找到进度"]
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+    row_uuid_col = headers.index("__row_uuid") + 1
+    capture_uuid_col = headers.index("__capture_uuid") + 1
+    company_key_col = headers.index("__company_key") + 1
+    capture_host_col = headers.index("__capture_host") + 1
+
+    assert updated_sheet.cell(row=2, column=raw_status_col).value is None
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "未找到进度"
+    assert updated_sheet.cell(row=2, column=row_uuid_col).value == "row-xiaomi"
+    assert updated_sheet.cell(row=2, column=capture_uuid_col).value == "capture-xiaomi"
+    assert updated_sheet.cell(row=2, column=company_key_col).value == "xiaomi-jobs-f-mioffice-cn"
+    assert updated_sheet.cell(row=2, column=capture_host_col).value == "xiaomi.jobs.f.mioffice.cn"
+    assert updated_sheet.column_dimensions[updated_sheet.cell(row=1, column=row_uuid_col).column_letter].hidden is True
+
+
+def test_sync_company_label_falls_back_to_capture_when_session_has_no_applications(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["得物", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "dewu",
+            "companyLabel": "得物",
+            "pageUrl": "https://poizon.jobs.feishu.cn/referral/campus/position/application",
+            "requests": [
+                {
+                    "url": "https://poizon.jobs.feishu.cn/api/v1/search/user/applications",
+                    "method": "POST",
+                    "responseStatus": 200,
+                    "responseContentType": "application/json",
+                    "responseJson": {
+                        "data": {
+                            "delivery_list": [
+                                {
+                                    "application_id": "dewu-001",
+                                    "biz_create_time": 1788879566591,
+                                    "current_stage": {"stage_id": 0},
+                                    "job_post_info": {"title": "【27届校招】AI研发工程师（研发效能）"},
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        },
+    )
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "dewu": SessionConfig(
+                company="dewu",
+                enabled=True,
+                base_url="https://poizon.jobs.feishu.cn",
+                headers={"cookie": "session=example"},
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+    assert summary.messages == []
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "【27届校招】AI研发工程师（研发效能）"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "已投递"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_company_label_uses_session_matched_by_catalog_domain(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["美团", "占位"])
+    workbook.save(workbook_path)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "data": {
+                        "applyRecords": [
+                            {
+                                "deliverTime": "2026-09-06 00:07:27",
+                                "volunteerRecord": {
+                                    "volunteerId": "v-001",
+                                    "volunteerItemSchedule": [{"jobName": "AI应用开发工程师"}],
+                                    "applyProcess": [
+                                        {},
+                                        {},
+                                        {"stepInfo": [{"title": "简历被筛选中"}], "stepName": "筛选中"},
+                                    ],
+                                },
+                                "generalRecord": None,
+                            }
+                        ]
+                    }
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "zhaopin-meituan-com": SessionConfig(
+                company="zhaopin-meituan-com",
+                company_label="zhaopin.meituan.com",
+                enabled=True,
+                base_url="https://zhaopin.meituan.com",
+                headers={"cookie": "session=example"},
+                mode="auto",
+                applications=ApplicationEndpointConfig(
+                    method="POST",
+                    url="/api/official/apply/record/get",
+                    items_path="data.applyRecords",
+                    job_title_paths=(
+                        "volunteerRecord.volunteerItemSchedule.0.jobName",
+                        "generalRecord.jobName",
+                    ),
+                    status_paths=(
+                        "generalRecord.applyStatus",
+                        "volunteerRecord.applyProcess.2.stepInfo.0.title",
+                    ),
+                    id_paths=("volunteerRecord.volunteerId", "generalRecord.applyJobId"),
+                    applied_at_paths=("deliverTime", "generalRecord.deliverTime"),
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+    )
+
+    assert summary.rows_updated == 1
+    assert summary.messages == []
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI应用开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历被筛选中"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_sync_session_endpoint_failure_falls_back_to_latest_capture(tmp_path: Path, monkeypatch) -> None:
+    workbook_path = tmp_path / "applications.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位"])
+    sheet.append(["美团", "占位"])
+    workbook.save(workbook_path)
+
+    captures_dir = tmp_path / "captures"
+    import_capture_payload(
+        captures_dir=captures_dir,
+        payload={
+            "company": "zhaopin-meituan-com",
+            "companyLabel": "zhaopin.meituan.com",
+            "pageUrl": "https://zhaopin.meituan.com/web/personal-center/delivery-record",
+            "requests": [
+                {
+                    "url": "https://zhaopin.meituan.com/api/official/apply/record/get",
+                    "method": "POST",
+                    "responseStatus": 200,
+                    "responseContentType": "application/json",
+                    "responseJson": {
+                        "data": {
+                            "applyRecords": [
+                                {
+                                    "deliverTime": "2026-09-06 00:07:27",
+                                    "volunteerRecord": {
+                                        "volunteerId": "v-001",
+                                        "volunteerItemSchedule": [{"jobName": "AI应用开发工程师"}],
+                                        "applyProcess": [
+                                            {},
+                                            {},
+                                            {"stepInfo": [{"title": "简历被筛选中"}], "stepName": "筛选中"},
+                                        ],
+                                    },
+                                    "generalRecord": None,
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        },
+    )
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps({"data": {}, "message": "not the expected list"}, ensure_ascii=False).encode("utf-8")
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: FakeResponse())
+
+    summary = sync_workbook(
+        workbook_path,
+        sheet_name=None,
+        registry=build_default_registry(),
+        sessions={
+            "zhaopin-meituan-com": SessionConfig(
+                company="zhaopin-meituan-com",
+                company_label="zhaopin.meituan.com",
+                enabled=True,
+                base_url="https://zhaopin.meituan.com",
+                headers={"cookie": "session=example"},
+                mode="auto",
+                applications=ApplicationEndpointConfig(
+                    method="POST",
+                    url="/api/official/apply/record/get",
+                    items_path="data.applyRecords",
+                    job_title_paths=(
+                        "volunteerRecord.volunteerItemSchedule.0.jobName",
+                        "generalRecord.jobName",
+                    ),
+                    status_paths=(
+                        "generalRecord.applyStatus",
+                        "volunteerRecord.applyProcess.2.stepInfo.0.title",
+                    ),
+                    id_paths=("volunteerRecord.volunteerId", "generalRecord.applyJobId"),
+                    applied_at_paths=("deliverTime", "generalRecord.deliverTime"),
+                ),
+            )
+        },
+        columns=ExcelColumns(job_title="岗位"),
+        captures_dir=captures_dir,
+    )
+
+    assert summary.rows_updated == 1
+    assert summary.messages == []
+
+    updated = load_workbook(workbook_path)
+    updated_sheet = updated.active
+    headers = [cell.value for cell in updated_sheet[1]]
+    job_col = headers.index("岗位") + 1
+    raw_status_col = headers.index("官网进度") + 1
+    sync_status_col = headers.index("同步状态") + 1
+
+    assert updated_sheet.cell(row=2, column=job_col).value == "AI应用开发工程师"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "筛选中"
     assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 

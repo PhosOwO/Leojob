@@ -86,6 +86,11 @@ def _clean_config_dict(values: dict[object, object]) -> dict[str, object]:
             if nested:
                 cleaned[key_text] = nested
             continue
+        if isinstance(value, list | tuple):
+            items = [str(item).strip() for item in value if str(item).strip() and str(item).strip().upper() != "TODO"]
+            if items:
+                cleaned[key_text] = items
+            continue
 
         value_text = str(value).strip()
         if not value_text or value_text.upper() == "TODO":
@@ -150,4 +155,6 @@ def _toml_value(value: object) -> str:
         return "true" if value else "false"
     if isinstance(value, int | float):
         return str(value)
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(json.dumps(str(item), ensure_ascii=False) for item in value) + "]"
     return json.dumps(str(value), ensure_ascii=False)

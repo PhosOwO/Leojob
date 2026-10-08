@@ -54,6 +54,10 @@ def _parse_applications(raw: object) -> ApplicationEndpointConfig | None:
         status_path=_optional_config_value(raw.get("status_path")),
         id_path=_optional_config_value(raw.get("id_path")),
         applied_at_path=_optional_config_value(raw.get("applied_at_path")),
+        job_title_paths=_path_tuple(raw.get("job_title_paths")),
+        status_paths=_path_tuple(raw.get("status_paths")),
+        id_paths=_path_tuple(raw.get("id_paths")),
+        applied_at_paths=_path_tuple(raw.get("applied_at_paths")),
         status_map=_string_map(raw.get("status_map")),
         source_url=_optional_config_value(raw.get("source_url")),
         payload=dict(payload),
@@ -73,6 +77,12 @@ def _string_map(value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {str(key): str(item) for key, item in value.items()}
+
+
+def _path_tuple(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(text for item in value if (text := _optional_config_value(item)))
 
 
 

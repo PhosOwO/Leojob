@@ -32,6 +32,7 @@ KEY_TITLE_WORDS = ["job", "position", "title", "岗位", "职位"]
 KEY_STATUS_WORDS = ["status", "stage", "process", "interview", "状态", "进度", "流程"]
 KEY_ID_WORDS = ["id", "code", "apply"]
 KEY_TIME_WORDS = ["time", "date", "at"]
+LIST_HINT_WORDS = ["application", "apply", "delivery", "deliver", "record"]
 
 
 @dataclass(frozen=True)
@@ -60,10 +61,10 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
         url = str(request.get("url") or "")
         method = str(request.get("method") or "GET").upper()
         for array_path, items in _iter_arrays(response_json):
-            sample = next((item for item in items if isinstance(item, dict)), None)
-            if sample is None:
+            samples = [item for item in items[:5] if isinstance(item, dict)]
+            if not samples:
                 continue
-            score, evidence = _score_request_array(url=url, array_path=array_path, sample=sample)
+            score, evidence = _score_request_array(url=url, array_path=array_path, samples=samples)
             if score <= 0:
                 continue
             candidates.append(
@@ -90,7 +91,7 @@ def candidates_for_llm(candidates: list[CandidateEvidence]) -> list[dict[str, ob
             "url_path": item.url_path,
             "score": item.score,
             "array_path": item.array_path,
-            "evidence": item.evidence[:12],
+            "evidence": item.evidence[:24],
         }
         for item in candidates
     ]
@@ -111,43 +112,51 @@ def _iter_arrays(value: object, path: str = "") -> list[tuple[str, list[object]]
     return found
 
 
-def _score_request_array(*, url: str, array_path: str, sample: dict[str, object]) -> tuple[int, list[str]]:
+def _score_request_array(*, url: str, array_path: str, samples: list[dict[str, object]]) -> tuple[int, list[str]]:
     score = 0
-    evidence: list[str] = [f"array path: {array_path}"]
+    evidence: list[tuple[int, str]] = [(1000, f"array path: {array_path}")]
     lower_url = url.lower()
+    lower_array_path = array_path.lower()
     if any(word in lower_url for word in URL_NEGATIVE_WORDS):
         score -= 50
     if any(word in lower_url for word in URL_POSITIVE_WORDS):
         score += 15
-        evidence.append(f"url looks relevant: {_url_path(url)}")
+        evidence.append((900, f"url looks relevant: {_url_path(url)}"))
+    if any(word in lower_array_path for word in LIST_HINT_WORDS):
+        score += 12
+        evidence.append((850, f"array path looks relevant: {array_path}"))
 
-    for path, value in _iter_leaf_values(sample):
-        path_lower = path.lower()
-        text = str(value).strip()
-        if not text:
-            continue
-        if any(word in path_lower for word in KEY_TITLE_WORDS) and _looks_like_title(text):
-            score += 30
-            evidence.append(f"title-like path: {array_path}[].{path} = {_preview(text)}")
-        elif _looks_like_title(text):
-            score += 12
-            evidence.append(f"title-like value: {array_path}[].{path} = {_preview(text)}")
+    for sample in samples:
+        for path, value in _iter_leaf_values(sample):
+            path_lower = path.lower()
+            text = str(value).strip()
+            if not text:
+                continue
+            if any(word in path_lower for word in KEY_TITLE_WORDS) and _looks_like_title(text):
+                score += 30
+                evidence.append((800, f"title-like path: {array_path}[].{path} = {_preview(text)}"))
+            elif _looks_like_title(text):
+                score += 12
+                evidence.append((700, f"title-like value: {array_path}[].{path} = {_preview(text)}"))
 
-        if any(word in path_lower for word in KEY_STATUS_WORDS) and _looks_like_status(text):
-            score += 30
-            evidence.append(f"status-like path: {array_path}[].{path} = {_preview(text)}")
-        elif _looks_like_status(text):
-            score += 10
-            evidence.append(f"status-like value: {array_path}[].{path} = {_preview(text)}")
+            if any(word in path_lower for word in KEY_STATUS_WORDS) and _looks_like_status(text):
+                score += 30
+                evidence.append((790, f"status-like path: {array_path}[].{path} = {_preview(text)}"))
+            elif any(word in path_lower for word in KEY_STATUS_WORDS) and _looks_like_status_code(text):
+                score += 18
+                evidence.append((780, f"status-code path: {array_path}[].{path} = {_preview(text)}"))
+            elif _looks_like_status(text):
+                score += 10
+                evidence.append((690, f"status-like value: {array_path}[].{path} = {_preview(text)}"))
 
-        if any(word in path_lower for word in KEY_ID_WORDS) and len(text) >= 6:
-            score += 8
-            evidence.append(f"id-like path: {array_path}[].{path}")
-        if any(word in path_lower for word in KEY_TIME_WORDS) and _looks_like_time(text):
-            score += 10
-            evidence.append(f"time-like path: {array_path}[].{path} = {_preview(text)}")
+            if any(word in path_lower for word in KEY_TIME_WORDS) and _looks_like_time(text):
+                score += 10
+                evidence.append((600, f"time-like path: {array_path}[].{path} = {_preview(text)}"))
+            if any(word in path_lower for word in KEY_ID_WORDS) and len(text) >= 6:
+                score += 8
+                evidence.append((500, f"id-like path: {array_path}[].{path}"))
 
-    return score, _dedupe(evidence)
+    return score, _dedupe_ranked(evidence)
 
 
 def _iter_leaf_values(value: Any, path: str = "") -> list[tuple[str, object]]:
@@ -173,6 +182,10 @@ def _looks_like_status(text: str) -> bool:
     return 1 <= len(text) <= 40 and any(word.lower() in text.lower() for word in STATUS_WORDS)
 
 
+def _looks_like_status_code(text: str) -> bool:
+    return text.isdigit() and len(text) <= 8
+
+
 def _looks_like_time(text: str) -> bool:
     return any(char.isdigit() for char in text) and ("-" in text or "/" in text or ":" in text)
 
@@ -191,6 +204,18 @@ def _dedupe(values: list[str]) -> list[str]:
     result: list[str] = []
     seen: set[str] = set()
     for value in values:
+        if value in seen:
+            continue
+        result.append(value)
+        seen.add(value)
+    return result
+
+
+def _dedupe_ranked(values: list[tuple[int, str]]) -> list[str]:
+    ranked = sorted(enumerate(values), key=lambda item: (-item[1][0], item[0]))
+    result: list[str] = []
+    seen: set[str] = set()
+    for _, (_, value) in ranked:
         if value in seen:
             continue
         result.append(value)

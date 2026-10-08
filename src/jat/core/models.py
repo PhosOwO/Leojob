@@ -12,6 +12,10 @@ class ApplicationEndpointConfig:
     status_path: str | None = None
     id_path: str | None = None
     applied_at_path: str | None = None
+    job_title_paths: tuple[str, ...] = ()
+    status_paths: tuple[str, ...] = ()
+    id_paths: tuple[str, ...] = ()
+    applied_at_paths: tuple[str, ...] = ()
     status_map: dict[str, str] = field(default_factory=dict)
     source_url: str | None = None
     payload: dict[str, object] = field(default_factory=dict)

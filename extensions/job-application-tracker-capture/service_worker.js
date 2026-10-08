@@ -1,5 +1,8 @@
+importScripts("lib/company_detection.js");
+
 const MAX_REQUESTS_PER_TAB = 80;
 const recentRequestsByTab = new Map();
+let catalogCache = null;
 
 const USEFUL_HEADER_NAMES = new Set([
   "accept",
@@ -77,6 +80,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "clearCapture") {
     clearCapture(message.tabId).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (message?.type === "importCapture") {
+    importCapture(message).then(result => sendResponse(result));
     return true;
   }
 
@@ -166,6 +174,144 @@ async function setCaptureRequests(tabId, requests) {
   });
 }
 
+async function importCapture(message) {
+  const tabId = message.tabId;
+  const pageUrl = message.pageUrl || "";
+  const helperUrl = String(message.helperUrl || "").replace(/\/$/, "");
+  const token = String(message.token || "");
+  if (typeof tabId !== "number" || !pageUrl || !helperUrl || !token) {
+    return { ok: false, message: "保存失败，请确认本地助手已启动后重试", isWarning: true };
+  }
+
+  await setImportState(tabId, {
+    state: "processing",
+    message: "处理中",
+    isWarning: false,
+    startedAt: new Date().toISOString()
+  });
+  await chrome.storage.session.remove(recordingKey(tabId));
+
+  try {
+    const capture = await buildCapture(tabId, pageUrl);
+    const response = await fetch(`${helperUrl}/import-capture`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-job-application-tracker-token": token
+      },
+      body: JSON.stringify(capture)
+    });
+    const result = await readJsonResponse(response);
+    const ok = response.ok && result.ok;
+    const messageText = ok
+      ? (result.summary?.message || "保存成功")
+      : "保存失败，请确认本地助手已启动后重试";
+    const isWarning = ok ? isWarningStatus(result.summary?.status) : true;
+    if (ok) {
+      await clearCapture(tabId);
+    }
+    const state = {
+      state: ok ? "success" : "error",
+      message: messageText,
+      isWarning,
+      finishedAt: new Date().toISOString()
+    };
+    await setImportState(tabId, state);
+    return { ok, ...state };
+  } catch {
+    const state = {
+      state: "error",
+      message: "保存失败，请确认本地助手已启动后重试",
+      isWarning: true,
+      finishedAt: new Date().toISOString()
+    };
+    await setImportState(tabId, state);
+    return { ok: false, ...state };
+  }
+}
+
+async function buildCapture(tabId, pageUrl) {
+  const tabUrl = new URL(pageUrl);
+  const catalog = await loadCatalog();
+  const companyInfo = detectCompany(tabUrl, catalog) || companyFromHost(tabUrl);
+  const cookies = await chrome.cookies.getAll({ domain: tabUrl.hostname });
+  const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
+  const requests = await getCaptureRequests(tabId);
+
+  return {
+    company: companyInfo.company,
+    companyLabel: companyInfo.label,
+    provider: companyInfo.provider || null,
+    mode: companyInfo.mode || "capture",
+    pageUrl,
+    capturedAt: new Date().toISOString(),
+    requests: requests.map(request => ({
+      url: request.url,
+      method: request.method,
+      type: request.type || request.source || "",
+      requestHeaders: {
+        ...(request.headers || {}),
+        cookie: request.headers?.cookie || cookieHeader
+      },
+      requestBody: request.requestBody || null,
+      responseStatus: request.responseStatus || null,
+      responseContentType: request.responseContentType || "",
+      responseJson: request.responseJson || null,
+      responseText: request.responseText || null,
+      capturedAt: request.capturedAt || null
+    }))
+  };
+}
+
+async function loadCatalog() {
+  if (catalogCache) {
+    return catalogCache;
+  }
+  try {
+    const response = await fetch(chrome.runtime.getURL("data/catalog.generated.json"));
+    catalogCache = await response.json();
+  } catch {
+    catalogCache = { companies: [], providers: [] };
+  }
+  return catalogCache;
+}
+
+async function readJsonResponse(response) {
+  try {
+    return await response.json();
+  } catch {
+    return {};
+  }
+}
+
+function detectCompany(url, catalog) {
+  return globalThis.JobApplicationTrackerCompanyDetection.detectCompany(url, catalog, {});
+}
+
+function companyFromHost(url) {
+  const host = url.hostname.toLowerCase();
+  const company = host
+    .replace(/^www\./, "")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "company";
+  return {
+    company,
+    label: host,
+    provider: null,
+    mode: "capture"
+  };
+}
+
+function isWarningStatus(status) {
+  return ["missing_response_body", "no_applications", "llm_failed", "rule_failed", "error"].includes(String(status || ""));
+}
+
+async function setImportState(tabId, state) {
+  await chrome.storage.session.set({
+    [importKey(tabId)]: state
+  });
+}
+
 async function upsertCapturedRequest(tabId, entry) {
   const requests = await getCaptureRequests(tabId);
   const key = requestKey(entry);
@@ -184,6 +330,10 @@ function recordingKey(tabId) {
 
 function requestsKey(tabId) {
   return `requests:${tabId}`;
+}
+
+function importKey(tabId) {
+  return `import:${tabId}`;
 }
 
 function requestKey(entry) {

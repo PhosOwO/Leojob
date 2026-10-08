@@ -18,6 +18,7 @@ from jat.core.models import ExcelColumns
 from jat.resume.job_digest import read_job_digests
 
 DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+INTERNAL_HEADERS = {"__row_uuid", "__capture_uuid", "__company_key", "__capture_host"}
 
 
 def run_sync(
@@ -45,10 +46,12 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
     workbook = load_workbook(excel_path, data_only=True)
     sheet = workbook[sheet_name] if sheet_name else workbook.active
 
-    headers = [_cell_value(cell.value) for cell in sheet[1]]
+    all_headers = [_cell_value(cell.value).strip() for cell in sheet[1]]
+    visible_indexes = [index for index, header in enumerate(all_headers) if not _is_internal_header(header)]
+    headers = [all_headers[index] for index in visible_indexes]
     rows: list[list[str]] = []
     for row in sheet.iter_rows(min_row=2, values_only=True):
-        values = [_cell_value(value) for value in row[: len(headers)]]
+        values = [_cell_value(row[index] if index < len(row) else "") for index in visible_indexes]
         if any(values):
             _normalize_status_values(headers, values)
             rows.append(values)
@@ -201,6 +204,10 @@ def _cell_value(value: object) -> str:
     if value is None:
         return ""
     return str(value)
+
+
+def _is_internal_header(header: str) -> bool:
+    return header in INTERNAL_HEADERS or header.startswith("__")
 
 
 def _normalize_status_values(headers: list[str], values: list[str]) -> None:

@@ -81,6 +81,34 @@ def test_dashboard_read_table_maps_dewu_numeric_status(tmp_path: Path) -> None:
     assert table["rows"][0][2] == "已投递"
 
 
+def test_dashboard_read_table_hides_internal_binding_columns(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位", "官网进度", "__row_uuid", "__capture_uuid", "__company_key", "__capture_host"])
+    sheet.append(["小米", "AI Agent", "未找到进度", "row-1", "capture-1", "xiaomi-jobs-f-mioffice-cn", "xiaomi.jobs.f.mioffice.cn"])
+    workbook.save(workbook_path)
+
+    table = read_table(workbook_path, sheet_name=None)
+
+    assert table["headers"] == ["公司", "岗位", "官网进度"]
+    assert table["rows"] == [["小米", "AI Agent", "未找到进度"]]
+
+
+def test_dashboard_read_table_hides_future_internal_columns(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "progress.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["公司", "岗位", "__capture_uuid", "__future_internal"])
+    sheet.append(["小米", "AI Agent", "capture-1", "debug"])
+    workbook.save(workbook_path)
+
+    table = read_table(workbook_path, sheet_name=None)
+
+    assert table["headers"] == ["公司", "岗位"]
+    assert table["rows"] == [["小米", "AI Agent"]]
+
+
 def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Path) -> None:
     path = tmp_path / "opportunities.xlsx"
     workbook = Workbook()
@@ -111,6 +139,18 @@ def test_dashboard_opportunity_summary_does_not_stay_loading_when_unconfigured()
     assert "function renderOpportunityError(message)" in page
     assert "loadOpportunities()" in page
     assert "显示 ${start + 1}" not in page
+
+
+def test_dashboard_progress_table_is_paginated() -> None:
+    page = html_page()
+
+    assert "const TABLE_PAGE_SIZE = 10;" in page
+    assert 'id="tablePagination"' in page
+    assert "每页 10 条" in page
+    assert "const visibleRows = table.rows.slice(start, start + TABLE_PAGE_SIZE);" in page
+    assert "const originalIndex = start + pageIndex;" in page
+    assert "renderCompanyCell(value, originalIndex)" in page
+    assert 'tablePageStatus.textContent = `第 ${Math.min(tablePage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)} 页`;' in page
 
 
 def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -> None:
@@ -147,7 +187,12 @@ def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -
 
         workbook = load_workbook(workbook_path)
         sheet = workbook.active
-        assert [cell.value for cell in sheet[1]] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+        headers = [cell.value for cell in sheet[1]]
+        assert headers[:5] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+        assert "__row_uuid" in headers
+        assert "__capture_uuid" in headers
+        assert "__company_key" in headers
+        assert "__capture_host" in headers
     finally:
         server.shutdown()
         server.server_close()

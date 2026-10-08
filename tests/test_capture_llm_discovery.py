@@ -76,6 +76,39 @@ PDD_CAPTURE = {
     ],
 }
 
+XIAOMI_CAPTURE = {
+    "company": "xiaomi-jobs-f-mioffice-cn",
+    "companyLabel": "xiaomi.jobs.f.mioffice.cn",
+    "mode": "capture",
+    "pageUrl": "https://xiaomi.jobs.f.mioffice.cn/campus/position/application",
+    "requests": [
+        {
+            "url": "https://xiaomi.jobs.f.mioffice.cn/api/v1/search/user/applications",
+            "method": "POST",
+            "responseStatus": 200,
+            "responseContentType": "application/json",
+            "responseJson": {
+                "code": 0,
+                "data": {
+                    "delivery_list": [
+                        {
+                            "application_id": "7685793332098943278",
+                            "biz_create_time": 1789488324457,
+                            "current_stage": {"stage_id": 0},
+                            "job_post_info": {
+                                "title": "AI Agent开发工程师-Java方向",
+                                "job_process_id": "7178028100281057388",
+                            },
+                        }
+                    ]
+                },
+                "error": None,
+                "message": "",
+            },
+        }
+    ],
+}
+
 DJI_CAPTURE = {
     "company": "dji",
     "provider": "moka",
@@ -207,6 +240,55 @@ DEWU_CAPTURE = {
                     ]
                 },
                 "message": "ok",
+            },
+        }
+    ],
+}
+
+MIXED_CAPTURE = {
+    "company": "mixedjobs",
+    "companyLabel": "Mixed Jobs",
+    "mode": "capture",
+    "pageUrl": "https://jobs.example.test/me",
+    "requests": [
+        {
+            "url": "https://jobs.example.test/api/apply/records",
+            "method": "POST",
+            "requestBody": {"page": 1},
+            "responseStatus": 200,
+            "responseContentType": "application/json",
+            "responseJson": {
+                "data": {
+                    "applyRecords": [
+                        {
+                            "recordType": 2,
+                            "deliverTime": "2026-09-06 00:07:27",
+                            "volunteerRecord": {
+                                "volunteerId": "v-001",
+                                "applyProcess": [
+                                    {"stepName": "网申成功", "stepInfo": []},
+                                    {"stepName": "笔试", "stepInfo": [{"title": ""}]},
+                                    {"stepName": "筛选中", "stepInfo": [{"title": "简历被筛选中"}]},
+                                ],
+                                "volunteerItemSchedule": [
+                                    {"jobName": "AI应用开发工程师", "deliverTime": "2026-09-06 00:07:27"}
+                                ],
+                            },
+                            "generalRecord": None,
+                        },
+                        {
+                            "recordType": 1,
+                            "deliverTime": "2026-03-10 15:44:14",
+                            "volunteerRecord": None,
+                            "generalRecord": {
+                                "applyJobId": "g-001",
+                                "jobName": "基础技术-AI Coding项目实习生",
+                                "applyStatus": "简历筛选中",
+                                "deliverTime": "2026-03-10 15:44:14",
+                            },
+                        },
+                    ]
+                }
             },
         }
     ],
@@ -345,6 +427,72 @@ def test_ingest_uses_llm_rule_proposal_and_saves_builtin_rule(tmp_path: Path) ->
     assert rows[1][0:3] == ("Acme Jobs", "后端开发工程师", "笔试中")
 
 
+def test_ingest_llm_rule_supports_fallback_paths_for_mixed_records(tmp_path: Path) -> None:
+    def fake_llm(company: str, candidates: list[dict[str, object]]) -> dict[str, object]:
+        assert company == "mixedjobs"
+        assert candidates[0]["url_path"] == "/api/apply/records"
+        evidence = "\n".join(str(item) for item in candidates[0]["evidence"])
+        assert "volunteerRecord.volunteerItemSchedule.0.jobName" in evidence
+        assert "generalRecord.jobName" in evidence
+        return {
+            "selected_request_index": candidates[0]["request_index"],
+            "confidence": 0.94,
+            "rule": {
+                "items_path": "data.applyRecords",
+                "job_title_paths": [
+                    "volunteerRecord.volunteerItemSchedule[0].jobName",
+                    "generalRecord.jobName",
+                ],
+                "status_paths": [
+                    "volunteerRecord.applyProcess[2].stepInfo[0].title",
+                    "generalRecord.applyStatus",
+                ],
+                "id_paths": [
+                    "volunteerRecord.volunteerId",
+                    "generalRecord.applyJobId",
+                ],
+                "applied_at_paths": [
+                    "deliverTime",
+                    "generalRecord.deliverTime",
+                ],
+            },
+            "reason": "mixed record types share one application list",
+        }
+
+    builtin_rules_path = tmp_path / "rules.builtin.json"
+    workbook_path = tmp_path / "progress.xlsx"
+    _, summary = ingest_capture_payload(
+        payload=MIXED_CAPTURE,
+        captures_dir=tmp_path / "captures",
+        sessions_path=tmp_path / "sessions.toml",
+        workbook_path=workbook_path,
+        columns=ExcelColumns(),
+        builtin_rules_path=builtin_rules_path,
+        llm=fake_llm,
+    )
+
+    assert summary.status == "synced"
+    assert summary.applications_found == 2
+
+    rules = load_builtin_rules(builtin_rules_path)
+    assert rules[0].job_title_paths == (
+        "volunteerRecord.volunteerItemSchedule[0].jobName",
+        "generalRecord.jobName",
+    )
+    applications, _ = applications_from_rules(MIXED_CAPTURE, company="mixedjobs", rules=rules)
+    assert [(item.job_title, item.raw_status) for item in applications] == [
+        ("AI应用开发工程师", "简历被筛选中"),
+        ("基础技术-AI Coding项目实习生", "简历筛选中"),
+    ]
+
+    session = load_session_configs(tmp_path / "sessions.toml")["mixedjobs"]
+    assert session.applications is not None
+    assert session.applications.job_title_paths == (
+        "volunteerRecord.volunteerItemSchedule[0].jobName",
+        "generalRecord.jobName",
+    )
+
+
 def test_ingest_reuses_builtin_rule_without_calling_llm(tmp_path: Path) -> None:
     builtin_rules_path = tmp_path / "rules.builtin.json"
     builtin_rules_path.write_text(
@@ -408,6 +556,31 @@ def test_ingest_uses_retry_message_when_no_application_can_be_parsed(tmp_path: P
     assert summary.message == "解析失败，请重试"
 
 
+def test_ingest_syncs_delivery_list_shape_without_llm(tmp_path: Path) -> None:
+    def should_not_call_llm(company: str, candidates: list[dict[str, object]]) -> dict[str, object]:
+        raise AssertionError("LLM should not be called when generic parsing works")
+
+    _, summary = ingest_capture_payload(
+        payload=XIAOMI_CAPTURE,
+        captures_dir=tmp_path / "captures",
+        sessions_path=tmp_path / "sessions.toml",
+        workbook_path=tmp_path / "progress.xlsx",
+        columns=ExcelColumns(),
+        llm=should_not_call_llm,
+    )
+
+    assert summary.status == "synced"
+    assert summary.message == "解析成功"
+    assert summary.applications_found == 1
+    assert summary.excel_rows_updated == 1
+
+    workbook = load_workbook(tmp_path / "progress.xlsx")
+    sheet = workbook.active
+    assert sheet.cell(row=2, column=1).value == "xiaomi.jobs.f.mioffice.cn"
+    assert sheet.cell(row=2, column=2).value == "AI Agent开发工程师-Java方向"
+    assert sheet.cell(row=2, column=3).value == "已投递"
+
+
 def test_ingest_uses_config_message_when_llm_rule_discovery_fails(tmp_path: Path) -> None:
     def failing_llm(company: str, candidates: list[dict[str, object]]) -> dict[str, object]:
         raise ResumeLlmError("missing config")
@@ -424,6 +597,7 @@ def test_ingest_uses_config_message_when_llm_rule_discovery_fails(tmp_path: Path
 
     assert summary.status == "llm_failed"
     assert summary.message == "解析失败，请检查配置"
+    assert not (tmp_path / "sessions.toml").exists()
 
 
 def test_ingest_keeps_only_latest_application_per_company(tmp_path: Path) -> None:

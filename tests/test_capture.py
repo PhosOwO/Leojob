@@ -159,6 +159,41 @@ PDD_CAPTURE = {
     ],
 }
 
+XIAOMI_CAPTURE = {
+    "company": "xiaomi-jobs-f-mioffice-cn",
+    "companyLabel": "xiaomi.jobs.f.mioffice.cn",
+    "mode": "capture",
+    "pageUrl": "https://xiaomi.jobs.f.mioffice.cn/campus/position/application",
+    "capturedAt": "2026-10-07T12:48:59Z",
+    "requests": [
+        {
+            "url": "https://xiaomi.jobs.f.mioffice.cn/api/v1/search/user/applications",
+            "method": "POST",
+            "requestHeaders": {"cookie": "session=example"},
+            "responseStatus": 200,
+            "responseContentType": "application/json",
+            "responseJson": {
+                "code": 0,
+                "data": {
+                    "delivery_list": [
+                        {
+                            "application_id": "7685793332098943278",
+                            "biz_create_time": 1789488324457,
+                            "current_stage": {"stage_id": 0},
+                            "job_post_info": {
+                                "title": "AI Agent开发工程师-Java方向",
+                                "job_process_id": "7178028100281057388",
+                            },
+                        }
+                    ]
+                },
+                "error": None,
+                "message": "",
+            },
+        }
+    ],
+}
+
 
 def test_import_capture_payload_writes_latest_file(tmp_path: Path) -> None:
     path = import_capture_payload(payload=DJI_CAPTURE, captures_dir=tmp_path / "captures")
@@ -166,7 +201,17 @@ def test_import_capture_payload_writes_latest_file(tmp_path: Path) -> None:
     assert path == tmp_path / "captures" / "dji-latest.json"
     loaded = load_capture(path)
     assert loaded["company"] == "dji"
+    assert loaded["capture_uuid"]
     assert len(loaded["requests"]) == 1
+
+
+def test_import_capture_payload_preserves_existing_capture_uuid(tmp_path: Path) -> None:
+    path = import_capture_payload(
+        payload={**DJI_CAPTURE, "capture_uuid": "capture-dji"},
+        captures_dir=tmp_path / "captures",
+    )
+
+    assert load_capture(path)["capture_uuid"] == "capture-dji"
 
 
 def test_import_capture_payload_accepts_catalog_unknown_company(tmp_path: Path) -> None:
@@ -216,6 +261,25 @@ def test_applications_from_capture_extracts_raw_applications() -> None:
     assert applications[0].job_title == "AI全栈开发工程师（深圳）"
     assert applications[0].raw_status == "笔试"
     assert applications[0].source_id == "848985370"
+
+
+def test_applications_from_capture_extracts_delivery_list_shape() -> None:
+    candidates = inspect_capture(XIAOMI_CAPTURE)
+
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate.relative_url == "/api/v1/search/user/applications"
+    assert candidate.items_path == "data.delivery_list"
+    assert candidate.job_title_path == "job_post_info.title"
+    assert candidate.status_path == "current_stage.stage_id"
+    assert candidate.id_path == "application_id"
+
+    applications = applications_from_capture(XIAOMI_CAPTURE, company="xiaomi-jobs-f-mioffice-cn")
+
+    assert len(applications) == 1
+    assert applications[0].job_title == "AI Agent开发工程师-Java方向"
+    assert applications[0].raw_status == "已投递"
+    assert applications[0].source_id == "7685793332098943278"
 
 
 def test_capture_path_uses_company_latest_name(tmp_path: Path) -> None:

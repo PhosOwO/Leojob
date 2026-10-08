@@ -9,6 +9,19 @@
       "status_path": "stage",
       "id_path": "id",
       "applied_at_path": "applied_at",
+      "job_title_paths": [
+        "jobTitle"
+      ],
+      "status_paths": [
+        "stage"
+      ],
+      "id_paths": [
+        "id"
+      ],
+      "applied_at_paths": [
+        "applied_at"
+      ],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     },
@@ -21,6 +34,17 @@
       "status_path": "currentStatus.status",
       "id_path": "resumeId",
       "applied_at_path": null,
+      "job_title_paths": [
+        "positionInfo.applyPositionTxt"
+      ],
+      "status_paths": [
+        "currentStatus.status"
+      ],
+      "id_paths": [
+        "resumeId"
+      ],
+      "applied_at_paths": [],
+      "status_map": {},
       "kind": "tencent_apply_process",
       "source": "builtin"
     },
@@ -33,6 +57,17 @@
       "status_path": "applyStageCode",
       "id_path": "applyCode",
       "applied_at_path": null,
+      "job_title_paths": [
+        "applyPositionName"
+      ],
+      "status_paths": [
+        "applyStageCode"
+      ],
+      "id_paths": [
+        "applyCode"
+      ],
+      "applied_at_paths": [],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     },
@@ -45,6 +80,17 @@
       "status_path": "applyStatusValue",
       "id_path": "id",
       "applied_at_path": null,
+      "job_title_paths": [
+        "applyPosition"
+      ],
+      "status_paths": [
+        "applyStatusValue"
+      ],
+      "id_paths": [
+        "id"
+      ],
+      "applied_at_paths": [],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     },
@@ -57,6 +103,19 @@
       "status_path": "interviewStatus",
       "id_path": "applyId",
       "applied_at_path": "applyTime",
+      "job_title_paths": [
+        "applyPositionVo.positionName"
+      ],
+      "status_paths": [
+        "interviewStatus"
+      ],
+      "id_paths": [
+        "applyId"
+      ],
+      "applied_at_paths": [
+        "applyTime"
+      ],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     },
@@ -69,6 +128,19 @@
       "status_path": "interviewStatus",
       "id_path": "applyId",
       "applied_at_path": "applyTime",
+      "job_title_paths": [
+        "applyPositionVo.positionName"
+      ],
+      "status_paths": [
+        "interviewStatus"
+      ],
+      "id_paths": [
+        "applyId"
+      ],
+      "applied_at_paths": [
+        "applyTime"
+      ],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     },
@@ -81,6 +153,19 @@
       "status_path": "recordOriginName",
       "id_path": "deliverRecordId",
       "applied_at_path": "ctime",
+      "job_title_paths": [
+        "positionName"
+      ],
+      "status_paths": [
+        "recordOriginName"
+      ],
+      "id_paths": [
+        "deliverRecordId"
+      ],
+      "applied_at_paths": [
+        "ctime"
+      ],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     },
@@ -93,9 +178,53 @@
       "status_path": "current_stage.stage_id",
       "id_path": "application_id",
       "applied_at_path": "biz_create_time",
+      "job_title_paths": [
+        "job_post_info.title"
+      ],
+      "status_paths": [
+        "current_stage.stage_id"
+      ],
+      "id_paths": [
+        "application_id"
+      ],
+      "applied_at_paths": [
+        "biz_create_time"
+      ],
       "status_map": {
         "0": "已投递"
       },
+      "kind": "list",
+      "source": "builtin"
+    },
+    {
+      "company": "meituan",
+      "method": "POST",
+      "url_contains": "/api/official/apply/record/get",
+      "items_path": "data.applyRecords",
+      "job_title_path": "volunteerRecord.volunteerItemSchedule.0.jobName",
+      "status_path": "generalRecord.applyStatus",
+      "id_path": "volunteerRecord.volunteerId",
+      "applied_at_path": "deliverTime",
+      "job_title_paths": [
+        "volunteerRecord.volunteerItemSchedule.0.jobName",
+        "generalRecord.jobName"
+      ],
+      "status_paths": [
+        "generalRecord.applyStatus",
+        "volunteerRecord.applyProcess.2.stepName",
+        "volunteerRecord.applyProcess.1.stepName",
+        "volunteerRecord.applyProcess.2.stepInfo.0.title"
+      ],
+      "id_paths": [
+        "volunteerRecord.volunteerId",
+        "volunteerRecord.volunteerItemSchedule.0.jobId"
+      ],
+      "applied_at_paths": [
+        "deliverTime",
+        "volunteerRecord.volunteerItemSchedule.0.deliverTime",
+        "generalRecord.deliverTime"
+      ],
+      "status_map": {},
       "kind": "list",
       "source": "builtin"
     }

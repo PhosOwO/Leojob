@@ -1,24 +1,18 @@
 let currentTab = null;
 let captureState = { recording: false, requests: [] };
-let catalog = { companies: [], providers: [] };
+let isProcessing = false;
+let isPageUnavailable = false;
 
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("primary").addEventListener("click", onPrimaryClick);
   document.getElementById("helper-url").addEventListener("input", saveSettings);
   document.getElementById("helper-token").addEventListener("input", saveSettings);
-  await loadCatalog();
-  await loadSettings();
-  await refresh();
+  render();
+  await Promise.all([
+    loadSettings(),
+    refresh()
+  ]);
 });
-
-async function loadCatalog() {
-  try {
-    const response = await fetch(chrome.runtime.getURL("data/catalog.generated.json"));
-    catalog = await response.json();
-  } catch {
-    catalog = { companies: [], providers: [] };
-  }
-}
 
 async function loadSettings() {
   const settings = await chrome.storage.local.get(["helperUrl", "helperToken"]);
@@ -41,25 +35,29 @@ async function refresh() {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   currentTab = tabs[0];
   if (!currentTab?.url) {
+    currentTab = null;
+    isPageUnavailable = true;
     document.getElementById("host").textContent = "无法读取当前页面";
-    document.getElementById("page-state").textContent = "不可用";
-    setStatus("请切到招聘官网页面后重试。", true);
+    setStatus("请切到其他页面后重试。", true);
+    render();
     return;
   }
 
+  isPageUnavailable = false;
   const tabUrl = new URL(currentTab.url);
   document.getElementById("host").textContent = tabUrl.host;
   document.getElementById("page-state").textContent = "就绪";
 
-  const response = await chrome.runtime.sendMessage({
-    type: "getCaptureState",
-    tabId: currentTab.id
-  });
-  captureState = response || { recording: false, requests: [] };
+  captureState = await readStoredCaptureState(currentTab.id);
+  await applyImportState(await readStoredImportState(currentTab.id));
   render();
 }
 
 async function onPrimaryClick() {
+  if (isProcessing) {
+    return;
+  }
+
   if (!currentTab?.id) {
     return;
   }
@@ -70,16 +68,19 @@ async function onPrimaryClick() {
       return;
     }
 
-    await chrome.runtime.sendMessage({ type: "startCapture", tabId: currentTab.id });
     captureState = { recording: true, requests: [] };
     setStatus("捕获中，请进入投递进度页");
     render();
+    try {
+      await chrome.runtime.sendMessage({ type: "startCapture", tabId: currentTab.id });
+    } catch {
+      captureState = { recording: false, requests: [] };
+      setStatus("启动失败，请重试", true);
+      render();
+    }
     return;
   }
 
-  const stopped = await chrome.runtime.sendMessage({ type: "stopCapture", tabId: currentTab.id });
-  captureState = { recording: false, requests: stopped?.requests || [] };
-  render();
   await saveCapture();
 }
 
@@ -87,118 +88,115 @@ async function saveCapture() {
   const helperUrl = document.getElementById("helper-url").value.trim().replace(/\/$/, "");
   const token = document.getElementById("helper-token").value.trim();
   if (!helperUrl || !token) {
-    setStatus("请先填写 helper 地址和 token。", true);
+    setStatus("请先填写 helper 地址和 token", true);
     return;
   }
-  await saveSettings();
+  saveSettings().catch(() => { });
+
+  isProcessing = true;
+  setStatus("处理中");
+  render();
 
   try {
-    const capture = await buildCapture();
-    const response = await fetch(`${helperUrl}/import-capture`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-job-application-tracker-token": token
-      },
-      body: JSON.stringify(capture)
+    const result = await chrome.runtime.sendMessage({
+      type: "importCapture",
+      tabId: currentTab.id,
+      pageUrl: currentTab.url,
+      helperUrl,
+      token
     });
-
-    const result = await readJsonResponse(response);
-    const message = response.ok && result.ok
-      ? (result.summary?.message || "保存成功")
-      : "保存失败，请确认本地助手已启动后重试";
-    const isWarning = response.ok && result.ok
-      ? isWarningStatus(result.summary?.status)
-      : true;
-
-    await resetCaptureState();
-    setStatus(message, isWarning);
+    await applyImportResult(result);
   } catch {
-    setStatus("保存失败，请确认本地助手已启动后重试", true);
+    isProcessing = false;
+    setStatus("保存失败，请确认 helper 启动后重试", true);
     render();
   }
 }
 
-async function readJsonResponse(response) {
-  try {
-    return await response.json();
-  } catch {
-    return {};
-  }
+async function readStoredCaptureState(tabId) {
+  const values = await chrome.storage.session.get([
+    recordingKey(tabId),
+    requestsKey(tabId)
+  ]);
+  return {
+    recording: values[recordingKey(tabId)] === true,
+    requests: values[requestsKey(tabId)] || []
+  };
 }
 
-async function resetCaptureState() {
-  captureState = { recording: false, requests: [] };
+async function readStoredImportState(tabId) {
+  const values = await chrome.storage.session.get(importKey(tabId));
+  return values[importKey(tabId)] || null;
+}
+
+async function clearImportState(tabId) {
+  await chrome.storage.session.remove(importKey(tabId));
+}
+
+async function applyImportState(state) {
+  if (!state) {
+    isProcessing = false;
+    return;
+  }
+  if (state.state === "processing") {
+    isProcessing = true;
+    setStatus("处理中");
+    return;
+  }
+  await applyImportResult(state);
+}
+
+async function applyImportResult(result) {
+  isProcessing = false;
+  if (result?.state === "success" || result?.ok === true) {
+    captureState = { recording: false, requests: [] };
+  } else {
+    captureState = await readStoredCaptureState(currentTab.id);
+  }
+  setStatus(result?.message || "保存失败，请确认 helper启动后重试", result?.isWarning ?? true);
   if (currentTab?.id) {
-    try {
-      await chrome.runtime.sendMessage({ type: "clearCapture", tabId: currentTab.id });
-    } catch {
-      // The popup state is already reset; the background may have been reloaded.
-    }
+    await clearImportState(currentTab.id);
   }
   render();
 }
 
-async function buildCapture() {
-  const tabUrl = new URL(currentTab.url);
-  const companyInfo = detectCompany(tabUrl) || companyFromHost(tabUrl);
-  const cookies = await chrome.cookies.getAll({ domain: tabUrl.hostname });
-  const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
-
-  return {
-    company: companyInfo.company,
-    companyLabel: companyInfo.label,
-    provider: companyInfo.provider || null,
-    mode: companyInfo.mode || "capture",
-    pageUrl: currentTab.url,
-    capturedAt: new Date().toISOString(),
-    requests: (captureState.requests || []).map(request => ({
-      url: request.url,
-      method: request.method,
-      type: request.type || request.source || "",
-      requestHeaders: {
-        ...(request.headers || {}),
-        cookie: request.headers?.cookie || cookieHeader
-      },
-      requestBody: request.requestBody || null,
-      responseStatus: request.responseStatus || null,
-      responseContentType: request.responseContentType || "",
-      responseJson: request.responseJson || null,
-      responseText: request.responseText || null,
-      capturedAt: request.capturedAt || null
-    }))
-  };
-}
-
 function render() {
   const count = (captureState.requests || []).length;
+  const pageState = document.getElementById("page-state");
+  const primary = document.getElementById("primary");
   document.getElementById("request-count").textContent = String(count);
-  document.getElementById("page-state").textContent = captureState.recording ? "捕获中" : "就绪";
-  document.getElementById("primary").textContent = captureState.recording
+
+  if (isProcessing) {
+    pageState.textContent = "处理中";
+    primary.textContent = "处理中";
+    primary.disabled = true;
+    return;
+  }
+
+  if (!currentTab?.id) {
+    pageState.textContent = isPageUnavailable ? "不可用" : "读取中";
+    primary.textContent = isPageUnavailable ? "不可用" : "读取中";
+    primary.disabled = true;
+    return;
+  }
+
+  primary.disabled = false;
+  pageState.textContent = captureState.recording ? "捕获中" : "就绪";
+  primary.textContent = captureState.recording
     ? "停止并保存"
     : count > 0 ? "重新保存" : "开始捕获";
 }
 
-function detectCompany(url) {
-  return window.JobApplicationTrackerCompanyDetection.detectCompany(url, catalog, {});
+function recordingKey(tabId) {
+  return `recording:${tabId}`;
 }
 
-function companyFromHost(url) {
-  const host = url.hostname.toLowerCase();
-  const company = host
-    .replace(/^www\./, "")
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "company";
-  return {
-    company,
-    label: host,
-    provider: null,
-    mode: "capture"
-  };
+function requestsKey(tabId) {
+  return `requests:${tabId}`;
 }
 
-function isWarningStatus(status) {
-  return ["missing_response_body", "no_applications", "llm_failed", "rule_failed", "error"].includes(String(status || ""));
+function importKey(tabId) {
+  return `import:${tabId}`;
 }
 
 function setStatus(text, isError = false) {

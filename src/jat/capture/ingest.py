@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from openpyxl import Workbook, load_workbook
 
@@ -28,6 +29,11 @@ SUMMARY_MESSAGES = {
     "network_error": "保存失败，请确认本地助手已启动后重试",
     "capture_saved_only": "保存成功",
 }
+
+ROW_UUID_COLUMN = "__row_uuid"
+CAPTURE_UUID_COLUMN = "__capture_uuid"
+COMPANY_KEY_COLUMN = "__company_key"
+CAPTURE_HOST_COLUMN = "__capture_host"
 
 
 @dataclass(frozen=True)
@@ -58,10 +64,6 @@ def ingest_capture_payload(
 ) -> tuple[Path, CaptureIngestSummary]:
     payload = normalize_capture_payload(payload)
     capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
-
-    session_payload = session_payload_from_capture(payload)
-    if session_payload is not None:
-        import_session_payload_to_sessions(payload=session_payload, sessions_path=sessions_path)
 
     company = str(payload.get("company") or "").strip().lower()
     provider = str(payload.get("provider") or "").strip() or None
@@ -97,6 +99,8 @@ def ingest_capture_payload(
         sheet_name=sheet_name,
         applications=applications_to_sync,
         company_label=_company_label(payload),
+        capture_uuid=_capture_uuid(payload),
+        capture_host=_capture_host(payload),
         columns=columns or ExcelColumns(),
     )
     return capture_path, CaptureIngestSummary(
@@ -126,7 +130,7 @@ def _extract_applications(
 
     applications = applications_from_capture(payload, company=company, provider=provider)
     if applications:
-        return applications, "", None
+        return applications, "", session_payload_from_capture(payload)
 
     candidates = discover_candidates(payload)
     if not candidates:
@@ -177,6 +181,14 @@ def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule) ->
         applications["id_path"] = rule.id_path
     if rule.applied_at_path:
         applications["applied_at_path"] = rule.applied_at_path
+    if rule.job_title_paths:
+        applications["job_title_paths"] = list(rule.job_title_paths)
+    if rule.status_paths:
+        applications["status_paths"] = list(rule.status_paths)
+    if rule.id_paths:
+        applications["id_paths"] = list(rule.id_paths)
+    if rule.applied_at_paths:
+        applications["applied_at_paths"] = list(rule.applied_at_paths)
     if rule.status_map:
         applications["status_map"] = rule.status_map
 
@@ -236,6 +248,8 @@ def upsert_applications_to_workbook(
     sheet_name: str | None,
     applications: list[RawApplication],
     company_label: str,
+    capture_uuid: str,
+    capture_host: str,
     columns: ExcelColumns,
 ) -> int:
     workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
@@ -249,24 +263,43 @@ def upsert_applications_to_workbook(
     raw_col = _require_column(header, columns.raw_status)
     synced_col = _require_column(header, columns.last_synced_at)
     sync_status_col = _require_column(header, columns.sync_status)
+    row_uuid_col = _require_column(header, ROW_UUID_COLUMN)
+    capture_uuid_col = _require_column(header, CAPTURE_UUID_COLUMN)
+    company_key_col = _require_column(header, COMPANY_KEY_COLUMN)
+    capture_host_col = _require_column(header, CAPTURE_HOST_COLUMN)
 
     now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
     updated = 0
     for application in applications:
         title = application.job_title or ""
-        row = _find_company_row_to_keep(sheet, company_col, job_col, company_label, application.company, title)
+        row = _find_company_row_to_keep(
+            sheet,
+            company_col,
+            job_col,
+            company_key_col,
+            company_label,
+            application.company,
+            title,
+        )
         if row is None:
             row = sheet.max_row + 1
             sheet.cell(row=row, column=company_col).value = company_label or application.company
 
+        _ensure_row_uuid(sheet, row, row_uuid_col)
         if title:
             sheet.cell(row=row, column=job_col).value = title
         sheet.cell(row=row, column=raw_col).value = application.raw_status
         sheet.cell(row=row, column=synced_col).value = now
         sheet.cell(row=row, column=sync_status_col).value = "已同步"
+        if capture_uuid:
+            sheet.cell(row=row, column=capture_uuid_col).value = capture_uuid
+        sheet.cell(row=row, column=company_key_col).value = application.company
+        if capture_host:
+            sheet.cell(row=row, column=capture_host_col).value = capture_host
         updated += 1
 
     workbook_path.parent.mkdir(parents=True, exist_ok=True)
+    _hide_internal_columns(sheet, _read_header(sheet))
     workbook.save(workbook_path)
     return updated
 
@@ -347,6 +380,23 @@ def _company_label(payload: dict[str, object]) -> str:
     return str(payload.get("company") or "").strip()
 
 
+def _capture_uuid(payload: dict[str, object]) -> str:
+    value = payload.get("capture_uuid") or payload.get("captureUuid")
+    return str(value or "").strip()
+
+
+def _capture_host(payload: dict[str, object]) -> str:
+    urls = [str(payload.get("pageUrl") or "")]
+    requests = payload.get("requests")
+    if isinstance(requests, list):
+        urls.extend(str(request.get("url") or "") for request in requests if isinstance(request, dict))
+    for url in urls:
+        host = urlparse(url).hostname
+        if host:
+            return host
+    return ""
+
+
 def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, columns: ExcelColumns) -> Workbook:
     if workbook_path.exists():
         return load_workbook(workbook_path)
@@ -360,11 +410,20 @@ def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, column
 
 def _ensure_columns(sheet: object, header: dict[str, int], columns: ExcelColumns) -> None:
     next_col = sheet.max_column + 1
-    for name in [columns.raw_status, columns.last_synced_at, columns.sync_status]:
+    for name in [
+        columns.raw_status,
+        columns.last_synced_at,
+        columns.sync_status,
+        ROW_UUID_COLUMN,
+        CAPTURE_UUID_COLUMN,
+        COMPANY_KEY_COLUMN,
+        CAPTURE_HOST_COLUMN,
+    ]:
         if name not in header:
             sheet.cell(row=1, column=next_col).value = name
             header[name] = next_col
             next_col += 1
+    _hide_internal_columns(sheet, header)
 
 
 def _read_header(sheet: object) -> dict[str, int]:
@@ -386,11 +445,12 @@ def _find_company_row_to_keep(
     sheet: object,
     company_col: int,
     job_col: int,
+    company_key_col: int,
     company_label: str,
     company_key: str,
     title: str,
 ) -> int | None:
-    rows = _find_company_rows(sheet, company_col, company_label, company_key)
+    rows = _find_company_rows(sheet, company_col, company_key_col, company_label, company_key)
     if not rows:
         return None
 
@@ -405,14 +465,27 @@ def _find_company_row_to_keep(
     return target
 
 
-def _find_company_rows(sheet: object, company_col: int, company_label: str, company_key: str) -> list[int]:
+def _find_company_rows(sheet: object, company_col: int, company_key_col: int, company_label: str, company_key: str) -> list[int]:
     company_names = {name for name in [company_label, company_key] if name}
     rows: list[int] = []
     for row in range(2, sheet.max_row + 1):
         company = _cell_text(sheet, row, company_col)
-        if company in company_names:
+        bound_key = _cell_text(sheet, row, company_key_col)
+        if bound_key == company_key or company in company_names:
             rows.append(row)
     return rows
+
+
+def _ensure_row_uuid(sheet: object, row: int, row_uuid_col: int) -> None:
+    if not _cell_text(sheet, row, row_uuid_col):
+        sheet.cell(row=row, column=row_uuid_col).value = str(uuid4())
+
+
+def _hide_internal_columns(sheet: object, header: dict[str, int]) -> None:
+    for name in [ROW_UUID_COLUMN, CAPTURE_UUID_COLUMN, COMPANY_KEY_COLUMN, CAPTURE_HOST_COLUMN]:
+        col = header.get(name)
+        if col is not None:
+            sheet.column_dimensions[sheet.cell(row=1, column=col).column_letter].hidden = True
 
 
 def _cell_text(sheet: object, row: int, col: int) -> str:

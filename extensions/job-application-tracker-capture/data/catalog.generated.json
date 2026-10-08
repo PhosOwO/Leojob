@@ -166,6 +166,25 @@
       "jd": {
         "collector": null
       }
+    },
+    {
+      "key": "meituan",
+      "label": "美团",
+      "aliases": [
+        "美团",
+        "Meituan"
+      ],
+      "domains": [
+        "zhaopin.meituan.com"
+      ],
+      "provider": "custom",
+      "progress": {
+        "adapter": "capture",
+        "mode": "auto"
+      },
+      "jd": {
+        "collector": null
+      }
     }
   ],
   "providers": [
