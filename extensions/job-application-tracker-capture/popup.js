@@ -6,7 +6,6 @@ let isPageUnavailable = false;
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("primary").addEventListener("click", onPrimaryClick);
   document.getElementById("helper-url").addEventListener("input", saveSettings);
-  document.getElementById("helper-token").addEventListener("input", saveSettings);
   render();
   await Promise.all([
     loadSettings(),
@@ -15,19 +14,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 });
 
 async function loadSettings() {
-  const settings = await chrome.storage.local.get(["helperUrl", "helperToken"]);
+  const settings = await chrome.storage.local.get(["helperUrl"]);
+  await chrome.storage.local.remove("helperToken");
   if (settings.helperUrl) {
     document.getElementById("helper-url").value = settings.helperUrl;
-  }
-  if (settings.helperToken) {
-    document.getElementById("helper-token").value = settings.helperToken;
   }
 }
 
 async function saveSettings() {
   await chrome.storage.local.set({
-    helperUrl: document.getElementById("helper-url").value.trim(),
-    helperToken: document.getElementById("helper-token").value.trim()
+    helperUrl: document.getElementById("helper-url").value.trim()
   });
 }
 
@@ -86,9 +82,8 @@ async function onPrimaryClick() {
 
 async function saveCapture() {
   const helperUrl = document.getElementById("helper-url").value.trim().replace(/\/$/, "");
-  const token = document.getElementById("helper-token").value.trim();
-  if (!helperUrl || !token) {
-    setStatus("请先填写 helper 地址和 token", true);
+  if (!helperUrl) {
+    setStatus("请填写本地助手地址", true);
     return;
   }
   saveSettings().catch(() => { });
@@ -102,8 +97,7 @@ async function saveCapture() {
       type: "importCapture",
       tabId: currentTab.id,
       pageUrl: currentTab.url,
-      helperUrl,
-      token
+      helperUrl
     });
     await applyImportResult(result);
   } catch {

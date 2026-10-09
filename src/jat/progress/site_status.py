@@ -7,7 +7,7 @@ from pathlib import Path
 UI_STATUS = {
     "not_integrated": "未接入",
     "queryable": "可查询",
-    "reauth_required": "需重新登录",
+    "reauth_required": "查询失败",
     "query_failed": "查询失败",
 }
 

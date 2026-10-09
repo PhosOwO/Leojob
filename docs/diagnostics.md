@@ -72,7 +72,9 @@ with operation(feature="resume", name="analyze", directory=Path("logs")) as run:
 
 Dashboard 不存储或展示诊断详情，也没有 `/api/diagnostics` 读取接口；同步响应只包含批次 ID 和保存状态，不包含诊断事件。其他同步与导入调用方可读取 `diagnostics_id`、`diagnostics_saved` 状态，并按上述路径从本机查看日志。不得将诊断事件内容复制到 Dashboard 响应或展示中。
 
-Dashboard 的站点同步状态由 `assets/progress.site_status.json` 按公司 key 保存，与 Excel 中每条投递的官网进度分开。界面只显示四种归一化状态：没有已启用的查询配置时为「未接入」；查询成功时为「可查询」；只有 HTTP 401 或响应明确指出未登录、登录过期时为「需重新登录」；其他查询异常（包括网络错误和解析失败）为「查询失败」。底层错误码、脱敏证据和 `diagnostics_id` 留在本地诊断日志，不在 Dashboard 展开。
+Dashboard 的站点同步状态由 `assets/progress.site_status.json` 按公司 key 保存，与 Excel 中每条投递的官网进度分开。界面只显示「未接入」「可查询」「查询失败」：没有已启用的查询配置时为「未接入」；查询成功时为「可查询」；其他查询异常（包括认证头被拒绝、网络错误和解析失败）为「查询失败」。旧状态文件中的 `reauth_required` 也会显示为「查询失败」，避免把本地配置凭据问题呈现成浏览器会话提示。底层错误码、脱敏证据和 `diagnostics_id` 留在本地诊断日志，不在 Dashboard 展开。
+
+Dashboard 的「登录并更新」通过 Chrome 扩展在当前 Chrome 配置环境打开招聘站点。该标签页由扩展自动采集 Cookie 变化和页面请求/响应，并交由 helper 尝试解析和更新；需要用户登录并进入个人投递记录页。Cookie/认证配置写入本地 `sessions.toml`，但这是 Tracker 的查询配置，不是由 Tracker 管理的浏览器会话；当前没有跨浏览器重启的持久会话托管。扩展或 helper 不可用时，Dashboard 会说明未自动采集。站点状态与最近查询时间合并展示；「可查询」且当前查询配置可用的记录可用「查状态」按记录 UUID 单条查询，全局「同步已配置站点」仍查询所有已启用配置。配置凭据失效按「查询失败」展示，可重新登录官网并触发采集更新；这不代表 Tracker 已检测到浏览器会话过期。
 
 ## 当前边界
 

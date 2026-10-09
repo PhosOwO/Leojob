@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from openpyxl import load_workbook
 
@@ -32,6 +33,7 @@ def run_sync(
     sessions_path: Path,
     captures_dir: Path,
     columns: ExcelColumns,
+    record_uuid: str | None = None,
 ) -> SyncSummary:
     from dataclasses import replace
 
@@ -41,6 +43,7 @@ def run_sync(
         summary = sync_workbook(
             excel_path, sheet_name=sheet_name, registry=build_default_registry(),
             sessions=sessions, columns=columns, captures_dir=captures_dir, active_query=True,
+            record_uuid=record_uuid,
         )
         run.completed = summary.rows_updated
         if summary.site_statuses:
@@ -48,7 +51,11 @@ def run_sync(
     return replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
 
 
-def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
+def read_table(
+    excel_path: Path,
+    sheet_name: str | None,
+    sessions_path: Path | None = None,
+) -> dict[str, object]:
     if not excel_path.exists():
         return {"exists": False, "sheet": sheet_name or "", "headers": DEFAULT_HEADERS, "rows": []}
 
@@ -60,7 +67,18 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
     headers = [all_headers[index] for index in visible_indexes]
     headers = ["上次查询" if header == "上次同步" else header for header in headers]
     company_key_column = all_headers.index("__company_key") if "__company_key" in all_headers else None
+    capture_host_column = all_headers.index("__capture_host") if "__capture_host" in all_headers else None
+    row_uuid_column = all_headers.index("__row_uuid") if "__row_uuid" in all_headers else None
     rows: list[list[str]] = []
+    site_urls: list[str] = []
+    company_keys: list[str] = []
+    row_uuids: list[str] = []
+    query_enabled: list[bool] = []
+    try:
+        sessions = load_session_configs(sessions_path) if sessions_path else {}
+    except (OSError, ValueError):
+        sessions = {}
+    catalog = default_catalog()
     site_statuses = read_site_statuses(_site_status_path(excel_path))
     for row in sheet.iter_rows(min_row=2, values_only=True):
         values = [_cell_value(row[index] if index < len(row) else "") for index in visible_indexes]
@@ -69,13 +87,50 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
             company_key = _cell_value(row[company_key_column]).strip() if company_key_column is not None and company_key_column < len(row) else ""
             _apply_site_status(headers, values, site_statuses, company_key=company_key)
             rows.append(values)
+            capture_host = _cell_value(row[capture_host_column]).strip() if capture_host_column is not None and capture_host_column < len(row) else ""
+            company_label = values[headers.index("公司")] if "公司" in headers else ""
+            site_urls.append(_site_url(company_key, capture_host, company_label))
+            resolved_key = company_key or _resolve_company_key(company_label) or ""
+            company_keys.append(resolved_key)
+            row_uuids.append(_cell_value(row[row_uuid_column]).strip() if row_uuid_column is not None and row_uuid_column < len(row) else "")
+            query_enabled.append(_company_query_enabled(resolved_key, sessions, catalog))
 
     return {
         "exists": True,
         "sheet": sheet.title,
         "headers": headers,
         "rows": rows,
+        "site_urls": site_urls,
+        "company_keys": company_keys,
+        "row_uuids": row_uuids,
+        "query_enabled": query_enabled,
     }
+
+
+def _company_query_enabled(company_key: str, sessions: dict[str, object], catalog: object) -> bool:
+    if not company_key:
+        return False
+    session = sessions.get(company_key)
+    if session is None:
+        rule = getattr(catalog, "companies_by_key", {}).get(company_key)
+        domains = [domain.removeprefix("*.") for domain in getattr(rule, "domains", ())]
+        for candidate in sessions.values():
+            hosts = [urlparse(str(getattr(candidate, "base_url", "") or "")).hostname or ""]
+            label = str(getattr(candidate, "company_label", "") or "")
+            if "." in label:
+                hosts.append(label)
+            if any(
+                host == domain or host.endswith(f".{domain}")
+                for host in hosts if host
+                for domain in domains
+            ):
+                session = candidate
+                break
+    return bool(
+        session is not None
+        and getattr(session, "enabled", False)
+        and getattr(session, "applications", None) is not None
+    )
 
 
 def update_company_label(
@@ -109,6 +164,16 @@ def update_company_label(
             continue
         visible_index += 1
         if visible_index == row_index:
+            old_label = _cell_value(sheet.cell(row=row_number, column=company_col).value)
+            company_key_col = headers.index("__company_key") + 1 if "__company_key" in headers else None
+            resolved_company = _resolve_company_key(old_label)
+            if company_key_col is None and resolved_company:
+                company_key_col = len(headers) + 1
+                sheet.cell(row=1, column=company_key_col).value = "__company_key"
+            if company_key_col is not None:
+                if not _cell_value(sheet.cell(row=row_number, column=company_key_col).value).strip() and resolved_company:
+                    sheet.cell(row=row_number, column=company_key_col).value = resolved_company
+                sheet.column_dimensions[sheet.cell(row=1, column=company_key_col).column_letter].hidden = True
             sheet.cell(row=row_number, column=company_col).value = label
             workbook.save(excel_path)
             return
@@ -219,6 +284,18 @@ def _site_status_path(excel_path: Path) -> Path:
     return excel_path.with_suffix(".site_status.json")
 
 
+def _site_url(company_key: str, capture_host: str, company_label: str) -> str:
+    host = capture_host.strip().lower()
+    if not re.fullmatch(r"[a-z0-9.-]+", host) or ".." in host or host.startswith(".") or host.endswith("."):
+        host = ""
+    if not host:
+        catalog = default_catalog()
+        key = company_key or catalog.resolve_company_key(company_label)
+        rule = catalog.companies_by_key.get(key or "")
+        host = next((domain for domain in rule.domains if not domain.startswith("*.")), "") if rule else ""
+    return f"https://{host}/" if host else ""
+
+
 def _apply_site_status(
     headers: list[str],
     values: list[str],
@@ -236,7 +313,10 @@ def _apply_site_status(
         return
     company = company_key or _resolve_company_key(values[company_index])
     status = site_statuses.get(company or "")
-    values[status_index] = UI_STATUS[status["status"]] if status else UI_STATUS["not_integrated"]
+    status_key = status["status"] if status else "not_integrated"
+    if status_key == "reauth_required":
+        status_key = "query_failed"
+    values[status_index] = UI_STATUS[status_key]
     values[last_query_index] = status.get("queried_at", "") if status else ""
 
 

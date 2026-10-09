@@ -1,52 +1,52 @@
 {
   "tencent": {
     "status": "queryable",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "netease": {
     "status": "reauth_required",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "kuaishou": {
     "status": "queryable",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "jd": {
     "status": "not_integrated",
     "queried_at": "",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "dji": {
     "status": "query_failed",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "pddglobalhr": {
     "status": "reauth_required",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "bilibili": {
     "status": "not_integrated",
     "queried_at": "",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "meituan": {
     "status": "query_failed",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "dewu": {
     "status": "not_integrated",
     "queried_at": "",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   },
   "xiaomi-jobs-f-mioffice-cn": {
     "status": "query_failed",
-    "queried_at": "2026-10-09 15:00:34",
-    "diagnostics_id": "2f296947-35fc-4891-96d6-70ea962ae932"
+    "queried_at": "2026-10-09 16:40:53",
+    "diagnostics_id": "3bf85ac4-3e8f-4a89-8ca6-8a4108cfdf64"
   }
 }

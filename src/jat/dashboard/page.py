@@ -65,7 +65,7 @@ def html_page() -> str:
     }
     #syncButton {
       width: auto;
-      min-width: 108px;
+      min-width: 144px;
       margin: 0;
       font-size: 14px;
     }
@@ -754,17 +754,18 @@ def html_page() -> str:
     }
     table {
       width: 100%;
-      min-width: 720px;
+      min-width: 820px;
       border-collapse: collapse;
       table-layout: fixed;
       margin: 0;
     }
     th, td {
       border-bottom: 1px solid #edf1f5;
-      padding: 10px 12px;
+      padding: 8px 10px;
       text-align: left;
       vertical-align: middle;
       font-size: 14px;
+      line-height: 1.35;
       overflow-wrap: anywhere;
     }
     th {
@@ -813,17 +814,21 @@ def html_page() -> str:
       align-items: center;
       gap: 8px;
     }
+    .job-cell .job-title { flex: 1 1 auto; }
     .company-input {
       display: block;
       width: 100%;
       min-width: 0;
+      min-height: 0;
+      margin: 0;
       border: 1px solid transparent;
       border-radius: 6px;
       background: transparent;
       color: inherit;
-      padding: 5px 6px;
+      padding: 5px 1px;
       font: inherit;
       line-height: 1.4;
+      text-align: left;
     }
     .company-input:hover,
     .company-input:focus {
@@ -831,6 +836,38 @@ def html_page() -> str:
       background: #fff;
       outline: none;
     }
+    .row-actions { white-space: nowrap; }
+    .row-actions button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: auto;
+      min-height: 32px;
+      margin: 0;
+      padding: 0 10px;
+      border: 1px solid #d5e0e8;
+      border-radius: 6px;
+      background: #fff;
+      color: #155e75;
+      font-size: 13px;
+      line-height: 1.2;
+      box-shadow: none;
+    }
+    .row-actions button:disabled { opacity: 0.65; cursor: wait; }
+    .row-actions button:hover { background: #f3fafc; }
+    .site-state { display: grid; justify-items: start; gap: 4px; }
+    .site-state-label {
+      display: inline-flex;
+      border-radius: 999px;
+      padding: 3px 8px;
+      background: var(--soft-bg);
+      color: #40535f;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .site-state-label.is-queryable { background: var(--success-bg); color: var(--success-text); }
+    .site-state-label.is-failed { background: var(--warning-bg); color: var(--warning-text); }
+    .site-state-detail { color: var(--muted-text); font-size: 12px; }
     .job-title {
       min-width: 0;
       line-height: 1.45;
@@ -974,6 +1011,7 @@ def html_page() -> str:
       <div class="panel-header">
         <div>
           <h2 id="progressTitle">投递进度</h2>
+          <p>登录在 Chrome 中完成；打开官网后，浏览和跳转时会自动采集并尝试更新。</p>
         </div>
       </div>
       <div class="table-wrap">
@@ -1948,15 +1986,20 @@ def html_page() -> str:
       for (const header of table.headers) {
         const th = document.createElement("th");
         th.textContent = header;
+        th.style.width = `${columnWeight(header, table.headers)}%`;
         headerRow.appendChild(th);
       }
+      const actionsHeader = document.createElement("th");
+      actionsHeader.textContent = "操作";
+      actionsHeader.style.width = `${columnWeight("操作", table.headers)}%`;
+      headerRow.appendChild(actionsHeader);
       tableHead.appendChild(headerRow);
 
       if (!table.rows.length) {
         const row = document.createElement("tr");
         const cell = document.createElement("td");
         cell.className = "empty";
-        cell.colSpan = Math.max(table.headers.length, 1);
+        cell.colSpan = Math.max(table.headers.length + 1, 1);
         cell.textContent = "暂无投递行";
         row.appendChild(cell);
         tableBody.appendChild(row);
@@ -1976,17 +2019,187 @@ def html_page() -> str:
             td.appendChild(renderCompanyCell(value, originalIndex));
           } else if (table.headers[valueIndex] === "岗位") {
             td.appendChild(renderJobCell(value, table, rowKey, match));
+          } else if (table.headers[valueIndex] === "同步状态") {
+            td.appendChild(renderSiteState(value, table.lastQueries?.[originalIndex] || ""));
           } else {
             td.textContent = value;
           }
           row.appendChild(td);
         });
+        const actionsCell = document.createElement("td");
+        actionsCell.appendChild(renderRowActions(
+          table.site_urls?.[originalIndex] || "",
+          table.company_keys?.[originalIndex] || "",
+          valueByHeader(table.headers, values, "同步状态"),
+          table.query_enabled?.[originalIndex] === true,
+          table.row_uuids?.[originalIndex] || ""
+        ));
+        row.appendChild(actionsCell);
         tableBody.appendChild(row);
 
         if (expandedKey === rowKey) {
-          tableBody.appendChild(renderJdRow(table.headers.length, match));
+          tableBody.appendChild(renderJdRow(table.headers.length + 1, match));
         }
       });
+    }
+
+    function columnWeight(header, headers) {
+      const weights = {
+        "公司": 1.1,
+        "岗位": 1.7,
+        "城市": 0.9,
+        "投递阶段": 1.1,
+        "投递日期": 0.9,
+        "官网进度": 1.1,
+        "同步状态": 2,
+        "最近同步时间": 1.4,
+        "操作": 1.25,
+      };
+      const total = [...headers, "操作"]
+        .reduce((sum, name) => sum + (weights[name] || 1), 0);
+      return ((weights[header] || 1) / Math.max(total, 1)) * 100;
+    }
+
+    function renderRowActions(siteUrl, companyKey, syncState, queryEnabled, recordUuid) {
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      if (syncState === "可查询" && queryEnabled && recordUuid) {
+        const query = document.createElement("button");
+        query.type = "button";
+        query.textContent = "查状态";
+        query.title = "只查询并更新这条投递记录";
+        query.addEventListener("click", () => queryRecordStatus(recordUuid, query));
+        actions.appendChild(query);
+        return actions;
+      }
+      if (!siteUrl) return actions;
+      const login = document.createElement("button");
+      login.type = "button";
+      login.textContent = "登录并更新";
+      login.title = "在 Chrome 中打开官网；登录并浏览投递记录时自动采集并尝试更新";
+      login.addEventListener("click", () => startLoginCapture(siteUrl, companyKey, login));
+      actions.appendChild(login);
+      return actions;
+    }
+
+    async function queryRecordStatus(recordUuid, buttonEl) {
+      buttonEl.disabled = true;
+      buttonEl.textContent = "查询中…";
+      try {
+        const response = await fetch("/api/table/query", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ record_uuid: recordUuid }),
+        });
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "查询失败");
+        jdMatches = result.jd_matches.matches || [];
+        currentTable = result.table;
+        renderTable(currentTable);
+        renderOpportunities();
+        const updated = Number(result.summary?.rows_updated || 0);
+        const queriedIndex = result.table.row_uuids?.indexOf(recordUuid) ?? -1;
+        const statusIndex = result.table.headers?.indexOf("同步状态") ?? -1;
+        const queryState = queriedIndex >= 0 && statusIndex >= 0
+          ? result.table.rows?.[queriedIndex]?.[statusIndex]
+          : "";
+        if (queryState === "查询失败") {
+          setStatus("当前配置查询失败；可重新登录官网并通过「登录并更新」重新采集。", "查询失败", "is-error");
+          return;
+        }
+        setStatus(
+          updated ? `查询完成，已更新 ${updated} 条记录。` : "查询完成，没有发现可更新的投递记录。",
+          updated ? "已更新" : "查询完成",
+          "is-success"
+        );
+      } catch (error) {
+        buttonEl.disabled = false;
+        buttonEl.textContent = "查状态";
+        setStatus(error.message || "查询失败", "失败", "is-error");
+      }
+    }
+
+    function startLoginCapture(siteUrl, companyKey, buttonEl) {
+      let parsedUrl;
+      try { parsedUrl = new URL(siteUrl); } catch { return; }
+      if (parsedUrl.protocol !== "https:") {
+        setStatus("该记录没有可安全打开的招聘官网地址。", "无法打开", "is-error");
+        return;
+      }
+      if (document.documentElement.dataset.jatCaptureExtension !== "connected") {
+        window.open(parsedUrl.href, "_blank", "noopener,noreferrer");
+        setStatus("已打开官网；未检测到 Chrome 扩展，本次不会自动采集或更新。", "仅打开官网", "is-error");
+        return;
+      }
+
+      const requestId = crypto.randomUUID();
+      buttonEl.disabled = true;
+      buttonEl.textContent = "正在打开…";
+      const timeout = window.setTimeout(() => {
+        buttonEl.disabled = false;
+        buttonEl.textContent = "登录并更新";
+        setStatus("扩展没有响应。请确认已启用 Tracker Chrome 扩展后重试。", "未启动", "is-error");
+      }, 8000);
+      const onResult = event => {
+        if (event.source !== window || event.origin !== window.location.origin) return;
+        const result = event.data;
+        if (result?.source !== "job-application-tracker-capture-extension"
+          || result.type !== "jat:open-site-and-capture-result"
+          || result.requestId !== requestId) return;
+        window.clearTimeout(timeout);
+        window.removeEventListener("message", onResult);
+        buttonEl.disabled = false;
+        buttonEl.textContent = "登录并更新";
+        if (result.ok) {
+          setStatus("已在 Chrome 打开官网并开始自动采集；请登录后进入投递记录页。", "采集中", "is-success");
+        } else {
+          setStatus(`未能启动自动采集：${result.error || "请确认扩展和本地助手已启动"}`, "未启动", "is-error");
+        }
+      };
+      window.addEventListener("message", onResult);
+      window.postMessage({
+        source: "job-application-tracker-dashboard",
+        type: "jat:open-site-and-capture",
+        requestId,
+        siteUrl: parsedUrl.href,
+        company: companyKey,
+      }, window.location.origin);
+    }
+
+    window.addEventListener("message", event => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const result = event.data;
+      if (result?.source !== "job-application-tracker-capture-extension"
+        || result.type !== "jat:auto-capture-finished") return;
+      if (result.uploaded) {
+        loadProgressTable().then(() => setStatus(
+          result.message || "官网信息已采集并提交更新。",
+          result.ok ? "已更新" : "需查看详情",
+          result.ok ? "is-success" : "is-error"
+        )).catch(() => setStatus("信息已提交；读取投递表失败，请稍后刷新。", "已提交", "is-error"));
+      } else if (!result.ok) {
+        setStatus(result.message || "自动采集暂时无法提交，请确认本地助手是否运行。", "提交失败", "is-error");
+      } else {
+        setStatus(result.message || "已采集官网信息，正在尝试更新投递进度。", "采集中", "");
+      }
+    });
+
+    function renderSiteState(value, lastQuery) {
+      const wrap = document.createElement("div");
+      wrap.className = "site-state";
+      const label = document.createElement("span");
+      label.className = "site-state-label";
+      if (value === "可查询") label.classList.add("is-queryable");
+      if (value === "查询失败") label.classList.add("is-failed");
+      label.textContent = value || "未接入";
+      wrap.appendChild(label);
+      if (lastQuery) {
+        const detail = document.createElement("span");
+        detail.className = "site-state-detail";
+        detail.textContent = `最近查询 ${lastQuery}`;
+        wrap.appendChild(detail);
+      }
+      return wrap;
     }
 
     function renderTablePagination(total, totalPages) {
@@ -2002,7 +2215,7 @@ def html_page() -> str:
       input.className = "company-input";
       input.type = "text";
       input.value = value;
-      input.title = "编辑公司名称";
+      input.title = "点击修改公司显示名称";
       input.setAttribute("aria-label", "公司");
       input.addEventListener("keydown", event => {
         if (event.key === "Enter") {
@@ -2065,8 +2278,8 @@ def html_page() -> str:
         expandedKey = expandedKey === rowKey ? "" : rowKey;
         renderTable(table);
       });
-      wrap.appendChild(toggle);
       wrap.appendChild(title);
+      wrap.appendChild(toggle);
       return wrap;
     }
 
@@ -2167,14 +2380,17 @@ def html_page() -> str:
 
     function visibleTable(table) {
       const headers = table.headers || [];
+      const combinesSiteState = headers.includes("同步状态") && headers.includes("上次查询");
+      const lastQueryIndex = headers.indexOf("上次查询");
       const visibleIndexes = headers
         .map((header, index) => ({ header: String(header || "").trim(), index }))
-        .filter(item => !item.header.startsWith("__"))
+        .filter(item => !item.header.startsWith("__") && !(combinesSiteState && item.header === "上次查询"))
         .map(item => item.index);
       return {
         ...table,
         headers: visibleIndexes.map(index => String(headers[index] || "").trim()),
         rows: (table.rows || []).map(values => visibleIndexes.map(index => values[index] || "")),
+        lastQueries: combinesSiteState ? (table.rows || []).map(values => values[lastQueryIndex] || "") : [],
       };
     }
 

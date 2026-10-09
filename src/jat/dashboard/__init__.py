@@ -94,7 +94,7 @@ def _build_handler(
                     200,
                     {
                         "ok": True,
-                        "table": read_table(excel_path, sheet_name),
+                        "table": read_table(excel_path, sheet_name, sessions_path),
                         "jd_matches": read_jd_matches(jd_matches_path),
                     },
                 )
@@ -118,7 +118,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -155,7 +155,7 @@ def _build_handler(
                         200,
                         {
                             "ok": True,
-                            "table": read_table(excel_path, sheet_name),
+                            "table": read_table(excel_path, sheet_name, sessions_path),
                             "jd_matches": read_jd_matches(jd_matches_path),
                         },
                     )
@@ -163,6 +163,48 @@ def _build_handler(
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/table/query":
+                try:
+                    payload = self._read_json_body()
+                    record_uuid = str(payload.get("record_uuid") or "").strip()
+                    table = read_table(excel_path, sheet_name, sessions_path)
+                    try:
+                        row_index = table["row_uuids"].index(record_uuid)
+                    except (ValueError, AttributeError) as exc:
+                        raise ValueError("找不到这条投递记录，请刷新页面后重试。") from exc
+                    if not record_uuid or not table["query_enabled"][row_index]:
+                        raise ValueError("该公司没有可用的主动查询配置。")
+                    summary = run_sync(
+                        excel_path=excel_path,
+                        sheet_name=sheet_name,
+                        sessions_path=sessions_path,
+                        captures_dir=captures_dir,
+                        columns=columns,
+                        record_uuid=record_uuid,
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "summary": summary_to_payload(summary),
+                            "table": read_table(excel_path, sheet_name, sessions_path),
+                            "jd_matches": read_jd_matches(jd_matches_path),
+                        },
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(
+                        500,
+                        {
+                            "ok": False,
+                            "error": "查询失败",
+                            "diagnostics_id": getattr(exc, "diagnostics_id", ""),
+                            "diagnostics_saved": getattr(exc, "diagnostics_saved", False),
+                        },
+                    )
                 return
 
             if route == "/api/resume/category-advice":
@@ -205,7 +247,7 @@ def _build_handler(
                     {
                         "ok": True,
                         "summary": summary_to_payload(summary),
-                        "table": read_table(excel_path, sheet_name),
+                        "table": read_table(excel_path, sheet_name, sessions_path),
                         "jd_matches": read_jd_matches(jd_matches_path),
                     },
                 )

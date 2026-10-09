@@ -73,6 +73,7 @@ def sync_workbook(
     builtin_rules_path: Path | None = None,
     dry_run: bool = False,
     active_query: bool = False,
+    record_uuid: str | None = None,
 ) -> SyncSummary:
     with stage("workbook_read"):
         try:
@@ -110,6 +111,9 @@ def sync_workbook(
     sessions_by_label = _sessions_by_label(sessions)
 
     for row in range(2, sheet.max_row + 1):
+        current_record_uuid = _cell_text(sheet, row, row_uuid_col) or ""
+        if record_uuid and current_record_uuid != record_uuid:
+            continue
         company_name = _cell_text(sheet, row, company_col)
         if not company_name:
             continue
@@ -154,6 +158,11 @@ def sync_workbook(
                 if run:
                     run.failed += 1
                 continue
+
+        # Persist the canonical identity after resolving a row's current label.
+        # Future label edits must not change which company this record syncs against.
+        if not bound_company:
+            _write(sheet, row, company_key_col, resolved_company)
 
         if resolved_company not in applications_cache and resolved_company not in adapter_errors:
             session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
