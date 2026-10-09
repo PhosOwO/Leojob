@@ -35,12 +35,15 @@ with operation(feature="resume", name="analyze", directory=Path("logs")) as run:
 | capture | ENDPOINT_CONFLICT | 通用候选中同一申请 ID 的状态相互矛盾 |
 | capture | ITEMS_PATH_MISMATCH | 已知规则列表路径失效 |
 | capture | JOB_FIELD_MISSING | 岗位字段不可识别 |
+| capture | APPLICATION_ID_MISSING | 个人申请 ID 不可验证 |
 | capture | STATUS_FIELD_MISSING | 状态字段缺失 |
 | capture | STATUS_UNMAPPED | 状态无法解释，使用文字兜底 |
 | capture | COMPANY_UNCERTAIN | 显示名称仍为域名等待确认标识 |
 | capture | RECORDS_PARTIALLY_PARSED | 部分记录被跳过 |
 | capture | RULE_DISCOVERY_FAILED | 模型规则发现失败，记录配置/请求/输出等类别 |
 | capture | RULE_VALIDATION_FAILED | 新规则未通过本地验证 |
+| capture | SESSION_IMPORT_FAILED | 会话配置未写入本机 |
+| capture | SITE_STATUS_UPDATE_FAILED | 抓包台账已写入，但 Dashboard 站点状态文件未刷新 |
 | progress | SESSION_MISSING | 缺少可用登录凭据 |
 | progress | AUTH_REJECTED | 401 或明确未登录业务响应 |
 | progress | SESSION_EXPIRED | 业务响应明确说明登录过期 |

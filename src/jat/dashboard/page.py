@@ -2193,7 +2193,11 @@ def html_page() -> str:
         buttonEl.disabled = false;
         buttonEl.textContent = "登录并更新";
         if (result.ok) {
-          setStatus("已在 Chrome 打开官网并开始自动采集；请登录后进入投递记录页。", "采集中", "is-success");
+          if (result.captureReady === false) {
+            setStatus("官网已打开，但扩展捕获脚本未启动；可先登录，随后用插件手动捕获。", "仅打开官网", "is-error");
+          } else {
+            setStatus("已在 Chrome 打开官网并开始自动采集；请登录后进入投递记录页。", "采集中", "is-success");
+          }
         } else {
           setStatus(`未能启动自动采集：${result.error || "请确认扩展和本地助手已启动"}`, "未启动", "is-error");
         }

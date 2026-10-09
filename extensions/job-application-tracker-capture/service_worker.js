@@ -1,10 +1,11 @@
 importScripts("lib/company_detection.js");
 
 const MAX_REQUESTS_PER_TAB = 80;
-const AUTO_CAPTURE_IDLE_MS = 2500;
+const AUTO_CAPTURE_IDLE_MS = 5000;
 const AUTO_CAPTURE_RETRY_MS = 10000;
 const DEFAULT_HELPER_URL = "http://127.0.0.1:8765";
 const recentRequestsByTab = new Map();
+const captureRevisionByTab = new Map();
 const autoCaptureTimers = new Map();
 const autoSessionTimers = new Map();
 const autoCaptureImports = new Set();
@@ -91,17 +92,6 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
   ["requestHeaders", "extraHeaders"]
 );
 
-chrome.webRequest.onCompleted.addListener(
-  details => {
-    if (details.type === "xmlhttprequest" && details.tabId >= 0) {
-      isAutoCapture(details.tabId).then(automatic => {
-        if (automatic) scheduleAutoCaptureImport(details.tabId);
-      }).catch(() => {});
-    }
-  },
-  { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest"] }
-);
-
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "openSiteAndCapture") {
     openSiteAndCapture(message, sender).then(sendResponse).catch(error => {
@@ -155,6 +145,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   const timer = autoCaptureTimers.get(tabId);
   if (timer) clearTimeout(timer);
   autoCaptureTimers.delete(tabId);
+  captureRevisionByTab.delete(tabId);
   const sessionTimer = autoSessionTimers.get(tabId);
   if (sessionTimer) clearTimeout(sessionTimer);
   autoSessionTimers.delete(tabId);
@@ -195,17 +186,20 @@ async function openSiteAndCapture(message, sender) {
   const siteUrl = new URL(String(message.siteUrl || ""));
   const companyKey = String(message.company || "").trim().toLowerCase();
   const catalog = await loadCatalog();
-  const companyInfo = detectCompany(siteUrl, catalog) || companyFromHost(siteUrl);
-  if (siteUrl.protocol !== "https:" || !companyKey || companyInfo.company !== companyKey) {
+  const detectedCompany = detectCompany(siteUrl, catalog);
+  const catalogCompany = (catalog.companies || []).find(company => company.key === companyKey);
+  if (siteUrl.protocol !== "https:" || !companyKey || (detectedCompany?.company && detectedCompany.company !== companyKey)) {
     throw new Error("招聘网站信息无法确认");
   }
-
-  const settings = await chrome.storage.local.get("helperUrl");
-  try {
-    await requestHelperToken(settings.helperUrl || DEFAULT_HELPER_URL);
-  } catch {
-    throw new Error("本地助手未启动或无法连接");
-  }
+  // Shared ATS domains identify a provider but not the employer. The local
+  // Dashboard row is the binding authority for this tab's capture company.
+  const detectedProvider = detectedCompany?.provider || null;
+  const companyInfo = {
+    company: companyKey,
+    label: catalogCompany?.label || detectedCompany?.label || companyFromHost(siteUrl).label,
+    provider: detectedProvider || (catalogCompany?.provider === "custom" ? null : catalogCompany?.provider) || null,
+    mode: catalogCompany?.progress?.mode || detectedCompany?.mode || "capture"
+  };
 
   const tab = await chrome.tabs.create({ url: "about:blank", active: true });
   const tabId = tab.id;
@@ -223,17 +217,27 @@ async function openSiteAndCapture(message, sender) {
     [requestsKey(tabId)]: []
   });
   recentRequestsByTab.set(tabId, []);
+  captureRevisionByTab.set(tabId, 0);
   const scriptId = autoCaptureScriptId(tabId);
-  await chrome.scripting.registerContentScripts([{
-    id: scriptId,
-    matches: [`${siteUrl.protocol}//${siteUrl.host}/*`],
-    js: ["content_script.js"],
-    runAt: "document_start",
-    allFrames: true,
-    persistAcrossSessions: false
-  }]);
+  let captureReady = true;
+  try {
+    await chrome.scripting.unregisterContentScripts({ ids: [scriptId] });
+  } catch {}
+  try {
+    await chrome.scripting.registerContentScripts([{
+      id: scriptId,
+      matches: [`${siteUrl.protocol}//${siteUrl.host}/*`],
+      js: ["content_script.js"],
+      runAt: "document_start",
+      allFrames: true,
+      persistAcrossSessions: false
+    }]);
+  } catch {
+    captureReady = false;
+    await queueDiagnostic(tabId, "LISTENER_FAILED", siteUrl.href);
+  }
   await chrome.tabs.update(tabId, { url: siteUrl.href });
-  return { ok: true, tabId };
+  return { ok: true, tabId, captureReady };
 }
 
 async function refreshAutoSession(tabId) {
@@ -247,8 +251,7 @@ async function refreshAutoSession(tabId) {
   const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
   if (!cookieHeader) return;
 
-  const settings = await chrome.storage.local.get("helperUrl");
-  const helperUrl = settings.helperUrl || DEFAULT_HELPER_URL;
+  const helperUrl = DEFAULT_HELPER_URL;
   const token = await requestHelperToken(helperUrl);
   const response = await fetch(`${helperUrl}/import-session`, {
     method: "POST",
@@ -272,6 +275,7 @@ async function startCapture(tabId) {
     [requestsKey(tabId)]: []
   });
   recentRequestsByTab.set(tabId, []);
+  captureRevisionByTab.set(tabId, 0);
   try {
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
@@ -291,6 +295,7 @@ async function stopCapture(tabId) {
 async function clearCapture(tabId) {
   await chrome.storage.session.remove([recordingKey(tabId), requestsKey(tabId)]);
   recentRequestsByTab.delete(tabId);
+  captureRevisionByTab.delete(tabId);
 }
 
 async function getCaptureState(tabId) {
@@ -326,11 +331,21 @@ async function handlePageCapturedRequest(tabId, payload) {
 }
 
 function isRelevantAutoCaptureResponse(payload) {
-  if (Number(payload?.responseStatus) >= 400) return true;
-  if (payload?.responseJson == null && !payload?.responseText) return false;
+  const status = Number(payload?.responseStatus || 0);
+  if (status && (status < 200 || status >= 300)) return false;
+  const text = String(payload?.responseText || "").trimStart();
+  const contentType = String(payload?.responseContentType || "");
+  if (payload?.responseJson == null && !/json/i.test(contentType) && !/^[\[{]/.test(text)) return false;
   let path = "";
   try { path = new URL(payload.url || "").pathname.toLowerCase(); } catch {}
-  return /apply|application|deliver|candidate|my.?apply|resume/.test(path);
+  return isPersonalApplicationUrl(path);
+}
+
+function isPersonalApplicationUrl(value) {
+  let path = String(value || "").toLowerCase();
+  try { path = new URL(path).pathname.toLowerCase(); } catch {}
+  if (/recommend|position\/list|job\/list|hotjob|login|captcha|search\/(?:position|job|recommend)/.test(path)) return false;
+  return /my.?apply|(?:apply|application|deliver|delivery).*(?:record|list|query|find|process)|(?:record|list|query|find|process).*(?:apply|application|deliver)/.test(path);
 }
 
 function scheduleAutoCaptureImport(tabId, delay = AUTO_CAPTURE_IDLE_MS) {
@@ -345,24 +360,26 @@ function scheduleAutoCaptureImport(tabId, delay = AUTO_CAPTURE_IDLE_MS) {
 
 async function autoImportCapture(tabId) {
   if (autoCaptureImports.has(tabId) || !(await isAutoCapture(tabId))) return;
-  const requests = await getCaptureRequests(tabId);
-  if (!requests.length) return;
-
   autoCaptureImports.add(tabId);
   try {
+    await waitForCaptureQuiet(tabId, { quietMs: 900, minimumMs: 300, maximumMs: 2500 });
+    const requests = await getCaptureRequests(tabId);
+    if (!requests.length) return;
+    const attempted = new Set(requests.map(captureRequestIdentity));
     const tab = await chrome.tabs.get(tabId);
-    const settings = await chrome.storage.local.get("helperUrl");
     const result = await importCapture({
       tabId,
       pageUrl: tab.url || "",
-      helperUrl: settings.helperUrl || DEFAULT_HELPER_URL,
       automatic: true
     });
-    await notifyDashboard(tabId, result);
+    const dashboardResult = result.uploaded && !result.ok
+      ? { ...result, message: "暂未解析出完整投递结果，已保留捕获请求；请进入个人投递记录页，收到新响应后会自动重试。" }
+      : result;
+    await notifyDashboard(tabId, dashboardResult);
     if (await isAutoCapture(tabId)) {
       const remaining = await getCaptureRequests(tabId);
-      if (remaining.length) {
-        scheduleAutoCaptureImport(tabId, result.uploaded ? AUTO_CAPTURE_IDLE_MS : AUTO_CAPTURE_RETRY_MS);
+      if (remaining.some(request => !attempted.has(captureRequestIdentity(request)))) {
+        scheduleAutoCaptureImport(tabId);
       }
     }
   } catch {
@@ -381,17 +398,22 @@ async function autoImportCapture(tabId) {
 
 async function notifyDashboard(tabId, result) {
   const values = await chrome.storage.session.get(autoDashboardKey(tabId));
-  const dashboardTabId = values[autoDashboardKey(tabId)];
-  if (typeof dashboardTabId !== "number") return;
-  try {
-    await chrome.tabs.sendMessage(dashboardTabId, {
-      type: "autoCaptureFinished",
-      uploaded: result.uploaded === true,
-      ok: result.ok === true,
-      message: result.message || "正在尝试更新投递进度"
-    });
-  } catch {
-    // The dashboard may have been closed while the recruitment tab remained open.
+  const associatedTabId = values[autoDashboardKey(tabId)];
+  const dashboards = typeof associatedTabId === "number"
+    ? [{ id: associatedTabId }]
+    : await chrome.tabs.query({ url: ["http://127.0.0.1/*", "http://localhost/*"] });
+  for (const dashboard of dashboards) {
+    if (typeof dashboard.id !== "number") continue;
+    try {
+      await chrome.tabs.sendMessage(dashboard.id, {
+        type: "autoCaptureFinished",
+        uploaded: result.uploaded === true,
+        ok: result.ok === true,
+        message: result.message || "正在尝试更新投递进度"
+      });
+    } catch {
+      // A dashboard tab may close or reload while the capture is running.
+    }
   }
 }
 
@@ -420,9 +442,9 @@ async function setCaptureRequests(tabId, requests) {
 async function importCapture(message) {
   const tabId = message.tabId;
   const pageUrl = message.pageUrl || "";
-  const helperUrl = String(message.helperUrl || "").replace(/\/$/, "");
+  const helperUrl = DEFAULT_HELPER_URL;
   if (typeof tabId !== "number" || !pageUrl || !helperUrl) {
-    return { ok: false, message: "保存失败，请确认本地助手已启动后重试", isWarning: true };
+    return { ok: false, message: "捕获/导入链路不可用，请启动本地助手并重新捕获", isWarning: true };
   }
 
   await setImportState(tabId, {
@@ -432,7 +454,10 @@ async function importCapture(message) {
     automatic: message.automatic === true,
     startedAt: new Date().toISOString()
   });
-  if (!message.automatic) await chrome.storage.session.remove(recordingKey(tabId));
+  if (!message.automatic) {
+    await waitForCaptureQuiet(tabId, { quietMs: 1000, minimumMs: 1000, maximumMs: 8000 });
+    await chrome.storage.session.remove(recordingKey(tabId));
+  }
 
   try {
     const capture = await buildCapture(tabId, pageUrl);
@@ -457,9 +482,9 @@ async function importCapture(message) {
     const ok = accepted && !isWarningStatus(result.summary?.status);
     const messageText = accepted
       ? (result.summary?.message || "保存成功")
-      : response.status === 401 ? "请重新连接本地助手" : "保存失败，请查看同步详情";
+      : response.status === 401 ? "请重新连接本地助手" : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行";
     const isWarning = !ok || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
-    if (ok || (accepted && message.automatic)) {
+    if (ok) {
       if (message.automatic) {
         await removeCapturedRequests(tabId, capture.requests || []);
       } else {
@@ -476,11 +501,13 @@ async function importCapture(message) {
       finishedAt: new Date().toISOString()
     };
     await setImportState(tabId, state);
+    if (!message.automatic) await notifyDashboard(tabId, state);
     return { ok, ...state };
   } catch {
+    await queueDiagnostic(tabId, "HELPER_UNREACHABLE", pageUrl);
     const state = {
       state: "error",
-      message: "保存失败，请确认本地助手已启动后重试",
+      message: "捕获/导入链路不可用，请启动本地助手并重新捕获",
       isWarning: true,
       uploaded: false,
       automatic: message.automatic === true,
@@ -586,7 +613,7 @@ function companyFromHost(url) {
 }
 
 function isWarningStatus(status) {
-  return ["missing_response_body", "no_applications", "llm_failed", "rule_failed", "error"].includes(String(status || ""));
+  return ["missing_response_body", "no_applications", "llm_failed", "rule_failed", "session_import_failed", "excel_write_failed", "endpoint_conflict", "error"].includes(String(status || ""));
 }
 
 async function setImportState(tabId, state) {
@@ -605,6 +632,22 @@ async function upsertCapturedRequest(tabId, entry) {
     requests.unshift(entry);
   }
   await setCaptureRequests(tabId, requests);
+  captureRevisionByTab.set(tabId, (captureRevisionByTab.get(tabId) || 0) + 1);
+}
+
+async function waitForCaptureQuiet(tabId, { quietMs, minimumMs, maximumMs }) {
+  const startedAt = Date.now();
+  let lastChangeAt = startedAt;
+  let revision = captureRevisionByTab.get(tabId) || 0;
+  while (Date.now() - startedAt < maximumMs) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const nextRevision = captureRevisionByTab.get(tabId) || 0;
+    if (nextRevision !== revision) {
+      revision = nextRevision;
+      lastChangeAt = Date.now();
+    }
+    if (Date.now() - startedAt >= minimumMs && Date.now() - lastChangeAt >= quietMs) return;
+  }
 }
 
 function recordingKey(tabId) {

@@ -9,7 +9,8 @@ EVIDENCE_KEYS = {
     "url", "method", "http_status", "business_code", "exception_type", "line", "column",
     "items_path", "job_title_path", "status_path", "actual_type", "request_index",
     "requests_seen", "json_responses", "applications_found", "rows_updated", "skipped",
-    "candidate_count", "capture_uuid", "raw_status", "source", "failure_kind",
+    "candidate_count", "capture_uuid", "raw_status", "source", "failure_kind", "score",
+    "confidence", "status_mapped", "fallback", "parsed_count",
 }
 
 

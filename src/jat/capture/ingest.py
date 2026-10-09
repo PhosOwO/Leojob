@@ -19,6 +19,7 @@ from jat.resume.llm import ResumeLlmError
 from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_step, stage
 from jat.capture.diagnostics import ISSUES, display_status, inspect_responses, model_failure_kind
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
+from jat.progress.site_status import write_site_statuses
 
 
 SUMMARY_MESSAGES = {
@@ -32,6 +33,12 @@ SUMMARY_MESSAGES = {
     "network_error": "保存失败，请确认本地助手已启动后重试",
     "capture_saved_only": "保存成功",
     "empty": "官网暂无投递记录",
+    "session_import_failed": "解析成功，但会话配置导入失败，请查看诊断并重新登录捕获",
+    "excel_write_failed": "解析成功，但 Excel 写入失败，请关闭占用文件后重试",
+    "endpoint_conflict": "候选接口结果冲突，已保留台账，请核对诊断证据",
+    "response_not_json": "接口返回了非 JSON 内容，请先登录并重新查询投递记录",
+    "json_invalid": "接口 JSON 格式无效，请重新查询并检查捕获响应",
+    "items_path_mismatch": "规则列表路径已变化，请查看诊断中的规则和字段路径",
 }
 
 ROW_UUID_COLUMN = "__row_uuid"
@@ -87,6 +94,7 @@ def ingest_capture_payload(
     company = str(payload.get("company") or "").strip().lower()
     provider = str(payload.get("provider") or "").strip() or None
     requests_seen, json_responses = _capture_counts(payload)
+    session_imported = False
     with stage("application_parse", company=company):
         record_step("开始识别投递记录", evidence={"requests_seen": requests_seen, "json_responses": json_responses})
         applications, failure_status, query_session_payload = _extract_applications(
@@ -99,15 +107,21 @@ def ingest_capture_payload(
         )
     if query_session_payload is not None:
         with stage("session_save", company=company):
-            import_session_payload_to_sessions(payload=query_session_payload, sessions_path=sessions_path)
+            try:
+                import_session_payload_to_sessions(payload=query_session_payload, sessions_path=sessions_path)
+                session_imported = True
+                record_step("会话配置已导入本地文件")
+            except Exception as exc:
+                record_exception(exc, issue=ISSUES["SESSION_IMPORT_FAILED"])
+                failure_status = "session_import_failed"
 
     if not applications:
         if failure_status == "empty":
             status = "empty"
-        elif failure_status in {"llm_failed", "rule_failed"}:
+        elif failure_status in {"llm_failed", "rule_failed", "session_import_failed", "endpoint_conflict"}:
             status = failure_status
         else:
-            status = "missing_response_body" if _has_suspicious_request_without_body(payload) else (failure_status or "no_applications")
+            status = _diagnostic_failure_status() or ("missing_response_body" if _has_suspicious_request_without_body(payload) else (failure_status or "no_applications"))
         return capture_path, CaptureIngestSummary(
             status=status,
             message=summary_message(status),
@@ -121,26 +135,43 @@ def ingest_capture_payload(
     if run:
         # An unusable response from a different candidate does not fail a valid import.
         for event in run.events:
-            if event.severity == "error":
+            if event.severity == "error" and event.code != "capture.SESSION_IMPORT_FAILED":
                 event.resolved = True
     with stage("field_validation", company=company):
         if "." in _company_label(payload) and " " not in _company_label(payload):
             record_issue(ISSUES["COMPANY_UNCERTAIN"], action="保留公司绑定，允许修正显示名称")
     applications_to_sync = _latest_applications_by_company(applications)
     with stage("workbook_write", company=company):
-        updated = upsert_applications_to_workbook(
-            workbook_path=workbook_path,
-            sheet_name=sheet_name,
-            applications=applications_to_sync,
-            company_label=_company_label(payload),
-            capture_uuid=_capture_uuid(payload),
-            capture_host=_capture_host(payload),
-            columns=columns or ExcelColumns(),
-        )
+        try:
+            updated = upsert_applications_to_workbook(
+                workbook_path=workbook_path,
+                sheet_name=sheet_name,
+                applications=applications_to_sync,
+                company_label=_company_label(payload),
+                capture_uuid=_capture_uuid(payload),
+                capture_host=_capture_host(payload),
+                columns=columns or ExcelColumns(),
+            )
+        except Exception as exc:
+            record_exception(exc, issue=SYNC_ISSUES["WRITE_FAILED"])
+            return capture_path, CaptureIngestSummary(status="excel_write_failed", message=summary_message("excel_write_failed"),
+                requests_seen=requests_seen, json_responses=json_responses, applications_found=len(applications),
+                excel_rows_updated=0)
         record_step("台账写入完成", evidence={"applications_found": len(applications), "rows_updated": updated})
+    if session_imported:
+        try:
+            run = current_operation()
+            write_site_statuses(
+                workbook_path.with_suffix(".site_status.json"),
+                {company: {"status": "queryable", "queried_at": datetime.now().replace(microsecond=0).isoformat(sep=" ")}},
+                run.id if run else "",
+            )
+            record_step("抓包解析和会话导入成功，已刷新站点同步状态")
+        except Exception as exc:
+            record_exception(exc, issue=ISSUES["SITE_STATUS_UPDATE_FAILED"])
     return capture_path, CaptureIngestSummary(
-        status="synced",
-        message=summary_message("synced"),
+        status=failure_status if failure_status == "session_import_failed" else "synced",
+        message=summary_message(failure_status if failure_status == "session_import_failed" else "synced"),
         requests_seen=requests_seen,
         json_responses=json_responses,
         applications_found=len(applications),
@@ -159,10 +190,13 @@ def _extract_applications(
     llm: RuleProposalLlm | None,
 ) -> tuple[list[RawApplication], str, dict[str, object] | None]:
     rules = load_all_rules(builtin_path=builtin_rules_path)
+    record_step("开始尝试已验证 builtin 规则", evidence={"candidate_count": sum(rule.company == company for rule in rules)})
     applications, rule = applications_from_rules(payload, company=company, rules=rules)
     if applications and rule is not None:
-        record_step("已匹配解析规则", evidence={"items_path": rule.items_path, "job_title_path": rule.job_title_path, "status_path": rule.status_path})
+        record_step("builtin 规则命中", evidence={"items_path": rule.items_path, "job_title_path": rule.job_title_path,
+                    "status_path": rule.status_path, "applications_found": len(applications)})
         return applications, "", _session_payload_from_rule(payload, rule)
+    record_step("builtin 规则未能解析，尝试通用解析")
     known_empty = empty_rule(payload, company, rules)
     if known_empty is not None:
         run = current_operation()
@@ -173,16 +207,21 @@ def _extract_applications(
         record_step("已验证的个人投递接口返回空列表，保留历史数据")
         return [], "empty", _session_payload_from_rule(payload, known_empty)
 
-    applications = applications_from_capture(payload, company=company, provider=provider)
+    try:
+        applications = applications_from_capture(payload, company=company, provider=provider)
+    except DiagnosticError as exc:
+        record_exception(exc, issue=ISSUES["ENDPOINT_CONFLICT"])
+        return [], "endpoint_conflict", None
     if applications:
-        record_step("通用解析成功", evidence={"applications_found": len(applications)})
+        record_step("通用解析回退成功，前序规则失败已恢复", evidence={"applications_found": len(applications)})
         return applications, "", session_payload_from_capture(payload)
 
     candidates = discover_candidates(payload)
-    record_step("候选接口筛选完成", evidence={"candidate_count": len(candidates)})
+    record_step("候选接口筛选完成，进入规则发现回退", evidence={"candidate_count": len(candidates), "fallback": "rule_discovery"})
     for candidate in candidates:
         record_step("候选接口证据", evidence={"url": candidate.url, "method": candidate.method,
-                    "items_path": candidate.array_path, "request_index": candidate.request_index})
+                    "items_path": candidate.array_path, "request_index": candidate.request_index,
+                    "score": candidate.score, "confidence": "high" if candidate.score >= 90 else "medium" if candidate.score >= 60 else "low"})
     if not candidates:
         record_issue(ISSUES["APPLICATION_ENDPOINT_NOT_FOUND"])
         return [], "no_applications", None
@@ -206,11 +245,30 @@ def _extract_applications(
         return [], "rule_failed", None
 
     save_builtin_rule(proposed, builtin_rules_path)
+    record_step("规则发现回退成功，前序解析失败已恢复", evidence={"items_path": proposed.items_path,
+                "job_title_path": proposed.job_title_path, "status_path": proposed.status_path,
+                "applications_found": len(applications)})
     return applications, "", _session_payload_from_rule(payload, proposed)
 
 
 def summary_message(status: str) -> str:
     return SUMMARY_MESSAGES.get(status, "解析失败，请重试")
+
+
+def _diagnostic_failure_status() -> str:
+    run = current_operation()
+    if run is None:
+        return ""
+    codes = {event.code for event in run.events if event.severity == "error" and not event.resolved}
+    if "capture.JSON_INVALID" in codes:
+        return "json_invalid"
+    if "capture.RESPONSE_NOT_JSON" in codes:
+        return "response_not_json"
+    if "capture.ITEMS_PATH_MISMATCH" in codes:
+        return "items_path_mismatch"
+    if "capture.NO_REQUESTS" in codes:
+        return "no_applications"
+    return ""
 
 
 def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:
@@ -428,7 +486,9 @@ def _has_suspicious_request_without_body(payload: dict[str, object]) -> bool:
             continue
         url = str(request.get("url") or "").lower()
         path = urlparse(url).path.lower()
-        if any(word in path for word in ["apply", "application", "deliver", "resume", "interview", "position"]):
+        if any(word in path for word in ["apply", "application", "deliver", "resume", "interview", "record"]):
+            if any(word in path for word in ["recommend", "search", "position/list", "job/list"]):
+                continue
             return True
     return False
 

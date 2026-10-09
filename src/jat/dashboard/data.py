@@ -288,10 +288,16 @@ def _site_url(company_key: str, capture_host: str, company_label: str) -> str:
     host = capture_host.strip().lower()
     if not re.fullmatch(r"[a-z0-9.-]+", host) or ".." in host or host.startswith(".") or host.endswith("."):
         host = ""
+    catalog = default_catalog()
+    key = company_key or catalog.resolve_company_key(company_label)
+    rule = catalog.companies_by_key.get(key or "")
+    if host and rule:
+        host_company = catalog.company_for_host(host)
+        # Captured API traffic may use a shared ATS or service domain. Open the
+        # selected company's recruitment page in that case, not the API hostname.
+        if host_company is None or host_company.key != key:
+            host = ""
     if not host:
-        catalog = default_catalog()
-        key = company_key or catalog.resolve_company_key(company_label)
-        rule = catalog.companies_by_key.get(key or "")
         host = next((domain for domain in rule.domains if not domain.startswith("*.")), "") if rule else ""
     return f"https://{host}/" if host else ""
 

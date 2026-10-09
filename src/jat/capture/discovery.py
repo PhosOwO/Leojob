@@ -28,6 +28,7 @@ STATUS_WORDS = [
 ]
 URL_POSITIVE_WORDS = ["apply", "application", "deliver", "resume", "position", "interview", "process", "recruit"]
 URL_NEGATIVE_WORDS = ["apm", "log", "track", "analytics", "pmm", "beacon", "captcha"]
+URL_NON_PERSONAL_WORDS = ["recommend", "recommendation", "position/list", "job/list", "search/position", "search/job", "hotjob"]
 KEY_TITLE_WORDS = ["job", "position", "title", "岗位", "职位"]
 KEY_STATUS_WORDS = ["status", "stage", "process", "interview", "状态", "进度", "流程"]
 KEY_ID_WORDS = ["id", "code", "apply"]
@@ -60,9 +61,19 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
             continue
         url = str(request.get("url") or "")
         method = str(request.get("method") or "GET").upper()
+        lower_url = url.lower()
+        # Generic rule discovery is a fallback for personal application endpoints,
+        # not a classifier for arbitrary job/recommendation lists.
+        lower_path = urlparse(url).path.lower()
+        if any(word in lower_path for word in URL_NON_PERSONAL_WORDS):
+            continue
+        if not any(word in lower_url for word in ("apply", "application", "deliver", "my-apply", "myapply", "record")):
+            continue
         for array_path, items in _iter_arrays(response_json):
             samples = [item for item in items[:5] if isinstance(item, dict)]
             if not samples:
+                continue
+            if not _has_identity_and_fields(samples):
                 continue
             score, evidence = _score_request_array(url=url, array_path=array_path, samples=samples)
             if score <= 0:
@@ -80,6 +91,10 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
             )
 
     candidates.sort(key=lambda item: item.score, reverse=True)
+    if len(candidates) > 1 and candidates[0].score == candidates[1].score:
+        # Preserve the tie for the caller to inspect; equal evidence must not silently
+        # promote one endpoint into a permanent rule.
+        return candidates[:limit]
     return candidates[:limit]
 
 
@@ -90,6 +105,7 @@ def candidates_for_llm(candidates: list[CandidateEvidence]) -> list[dict[str, ob
             "method": item.method,
             "url_path": item.url_path,
             "score": item.score,
+            "confidence": "high" if item.score >= 90 else "medium" if item.score >= 60 else "low",
             "array_path": item.array_path,
             "evidence": item.evidence[:24],
         }
@@ -157,6 +173,20 @@ def _score_request_array(*, url: str, array_path: str, samples: list[dict[str, o
                 evidence.append((500, f"id-like path: {array_path}[].{path}"))
 
     return score, _dedupe_ranked(evidence)
+
+
+def _has_identity_and_fields(samples: list[dict[str, object]]) -> bool:
+    has_title = has_status = has_id = False
+    for sample in samples:
+        for path, value in _iter_leaf_values(sample):
+            key = path.rsplit(".", 1)[-1].lower()
+            text = str(value).strip()
+            if not text:
+                continue
+            has_title |= any(word in key for word in KEY_TITLE_WORDS) and _looks_like_title(text)
+            has_status |= any(word in key for word in KEY_STATUS_WORDS) and (_looks_like_status(text) or _looks_like_status_code(text))
+            has_id |= key in {"id", "application_id", "applicationid", "applyid", "applycode", "recordid", "deliverrecordid"} and len(text) >= 3
+    return has_title and has_status and has_id
 
 
 def _iter_leaf_values(value: Any, path: str = "") -> list[tuple[str, object]]:

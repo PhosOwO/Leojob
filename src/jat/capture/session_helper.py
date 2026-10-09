@@ -63,7 +63,7 @@ def _build_handler(
         server_version = "JobApplicationTrackerSessionHelper/0.1"
 
         def do_OPTIONS(self) -> None:
-            if not self._is_chrome_extension_request() or self.client_address[0] not in {"127.0.0.1", "::1"}:
+            if self.client_address[0] not in {"127.0.0.1", "::1"}:
                 self._send_empty(403)
                 return
             self._send_empty(204)
@@ -73,17 +73,16 @@ def _build_handler(
                 self._send_json(200, {"ok": True})
                 return
             if self.path == "/extension-token":
-                if not self._is_chrome_extension_request() or self.client_address[0] not in {"127.0.0.1", "::1"}:
-                    self._send_json(403, {"ok": False, "error": "extension origin required"})
+                if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                    self._send_json(403, {"ok": False, "error": "local requests only"})
                     return
                 self._send_json(200, {"ok": True, "token": token})
                 return
             self._send_json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
-            if not self._is_chrome_extension_request():
-                self._send_json(403, {"ok": False, "error": "extension origin required"})
-                return
+            # Requests are confined to loopback and state-changing endpoints still
+            # require the random token created for this helper process.
             if self.path not in {"/import-session", "/import-capture"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
@@ -187,7 +186,7 @@ def _build_handler(
 
         def _send_cors_headers(self) -> None:
             origin = self.headers.get("Origin", "")
-            if _is_chrome_extension_origin(origin):
+            if _is_browser_extension_origin(origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -196,13 +195,13 @@ def _build_handler(
                 "Content-Type, X-Job-Application-Tracker-Token",
             )
 
-        def _is_chrome_extension_request(self) -> bool:
-            return _is_chrome_extension_origin(self.headers.get("Origin", ""))
-
     return SessionHelperHandler
 
 
-def _is_chrome_extension_origin(origin: str) -> bool:
-    return re.fullmatch(r"chrome-extension://[a-p]{32}", origin) is not None
+def _is_browser_extension_origin(origin: str) -> bool:
+    # Origin is a browser CORS hint, not an identity check. Loopback plus the
+    # per-helper token protects writes; accepting extension schemes here avoids
+    # coupling the helper to Chromium's extension ID format.
+    return re.fullmatch(r"(?:chrome|moz)-extension://[^/]+", origin) is not None
 
 

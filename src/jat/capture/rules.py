@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from jat.core.models import RawApplication
-from jat.executor import record_issue
+from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
 
 
@@ -114,13 +114,28 @@ def applications_from_rules(
     company: str,
     rules: list[CaptureRule],
 ) -> tuple[list[RawApplication], CaptureRule | None]:
+    matches: list[tuple[list[RawApplication], CaptureRule]] = []
     for rule in rules:
         if rule.company != company:
             continue
         applications = applications_from_rule(capture, rule)
         if applications:
-            return applications, rule
-    return [], None
+            matches.append((applications, rule))
+    if not matches:
+        return [], None
+    if len(matches) > 1:
+        by_id: dict[str, str] = {}
+        for applications, rule in matches:
+            for application in applications:
+                if not application.source_id:
+                    continue
+                previous = by_id.get(application.source_id)
+                if previous is not None and previous != application.raw_status:
+                    raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {"candidate_count": len(matches),
+                                          "items_path": rule.items_path, "status_path": rule.status_path})
+                by_id[application.source_id] = application.raw_status
+    # Prefer the rule yielding the most identified records; ties retain configured order.
+    return max(matches, key=lambda match: sum(bool(item.source_id) for item in match[0]))
 
 
 def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> list[RawApplication]:
@@ -134,7 +149,8 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
     items = _get_path(request.get("responseJson"), rule.items_path)
     if not isinstance(items, list):
         record_issue(ISSUES["ITEMS_PATH_MISMATCH"], company=rule.company,
-                     evidence={"items_path": rule.items_path, "actual_type": type(items).__name__})
+                     evidence={"items_path": rule.items_path, "actual_type": type(items).__name__,
+                               "url": request.get("url"), "method": rule.method})
         return []
 
     applications: list[RawApplication] = []
@@ -145,10 +161,13 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
             continue
         title = _first_string_at_path(item, _candidate_paths(rule.job_title_path, rule.job_title_paths))
         status = _first_status_at_path(item, _candidate_paths(rule.status_path, rule.status_paths), rule.status_map)
-        if not title or not status:
+        identity = _first_string_at_path(item, _candidate_paths(rule.id_path, rule.id_paths))
+        if not title or not status or (rule.id_path and not identity):
             skipped += 1
-            record_issue(ISSUES["JOB_FIELD_MISSING" if not title else "STATUS_FIELD_MISSING"], company=rule.company,
-                         evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path})
+            issue = "JOB_FIELD_MISSING" if not title else "STATUS_FIELD_MISSING" if not status else "APPLICATION_ID_MISSING"
+            record_issue(ISSUES.get(issue, ISSUES["RECORDS_PARTIALLY_PARSED"]), company=rule.company,
+                         evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path,
+                                   "items_path": rule.items_path})
             continue
         extra = dict(item)
         applied_at = _first_string_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths))
@@ -159,14 +178,18 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
                 company=rule.company,
                 job_title=title,
                 raw_status=status,
-                source_id=_first_string_at_path(item, _candidate_paths(rule.id_path, rule.id_paths)),
+                source_id=identity,
                 source_url=str(capture.get("pageUrl") or request.get("url") or ""),
                 extra=extra,
             )
         )
     if skipped:
         record_issue(ISSUES["RECORDS_PARTIALLY_PARSED"], company=rule.company,
-                     evidence={"skipped": skipped, "applications_found": len(applications)})
+                     evidence={"skipped": skipped, "applications_found": len(applications),
+                               "items_path": rule.items_path, "job_title_path": rule.job_title_path,
+                               "status_path": rule.status_path})
+    record_step("规则记录解析完成", evidence={"items_path": rule.items_path, "applications_found": len(applications),
+                "skipped": skipped, "status_mapped": sum(1 for item in applications if item.raw_status != "UNKNOWN")})
     return applications
 
 
@@ -211,9 +234,18 @@ def empty_rule(capture: dict[str, object], company: str, rules: list[CaptureRule
         if request is None or int(request.get("responseStatus") or 200) >= 400:
             continue
         data = request.get("responseJson")
-        if isinstance(data, dict) and (data.get("success") is False or str(data.get("code")) in {"401", "403"}):
+        if _response_looks_failed(data):
+            continue
+        if not _response_confirms_success(data):
+            continue
+        # A known URL alone is not enough: the rule must match this response shape and
+        # the endpoint must have an application-list identity in its URL.
+        path = urlparse(str(request.get("url") or "")).path.lower()
+        if not any(token in path for token in ("apply", "application", "deliver", "record")):
             continue
         if _get_path(data, rule.items_path) == []:
+            record_step("builtin 规则确认个人投递接口返回空列表", evidence={"items_path": rule.items_path,
+                        "url": request.get("url"), "method": rule.method})
             return rule
     return None
 
@@ -228,8 +260,37 @@ def _find_request(capture: dict[str, object], rule: CaptureRule) -> dict[str, ob
         method = str(request.get("method") or "GET").upper()
         url = str(request.get("url") or "")
         if method == rule.method and rule.url_contains in url and request.get("responseJson") is not None:
+            try:
+                if int(request.get("responseStatus") or 200) >= 400:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            response = request.get("responseJson")
+            if _response_looks_failed(response):
+                continue
             return request
     return None
+
+
+def _response_looks_failed(response: object) -> bool:
+    if not isinstance(response, dict):
+        return False
+    if response.get("success") is False:
+        return True
+    code = _optional_string(response.get("code"))
+    if not code:
+        return False
+    normalized = code.upper()
+    return normalized in {"401", "403", "500", "ERROR", "FAIL", "FAILED", "UNAUTHORIZED", "FORBIDDEN"}
+
+
+def _response_confirms_success(response: object) -> bool:
+    if not isinstance(response, dict):
+        return True
+    if response.get("success") is True:
+        return True
+    code = _optional_string(response.get("code"))
+    return code is None or code.upper() in {"0", "1", "0000", "00000", "000000", "200", "10000", "OK", "SUCCESS"}
 
 
 def _same_rule(left: CaptureRule, right: CaptureRule) -> bool:

@@ -5,27 +5,10 @@ let isPageUnavailable = false;
 
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("primary").addEventListener("click", onPrimaryClick);
-  document.getElementById("helper-url").addEventListener("input", saveSettings);
   render();
-  await Promise.all([
-    loadSettings(),
-    refresh()
-  ]);
+  await chrome.storage.local.remove(["helperUrl", "helperToken"]);
+  await refresh();
 });
-
-async function loadSettings() {
-  const settings = await chrome.storage.local.get(["helperUrl"]);
-  await chrome.storage.local.remove("helperToken");
-  if (settings.helperUrl) {
-    document.getElementById("helper-url").value = settings.helperUrl;
-  }
-}
-
-async function saveSettings() {
-  await chrome.storage.local.set({
-    helperUrl: document.getElementById("helper-url").value.trim()
-  });
-}
 
 async function refresh() {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -81,13 +64,6 @@ async function onPrimaryClick() {
 }
 
 async function saveCapture() {
-  const helperUrl = document.getElementById("helper-url").value.trim().replace(/\/$/, "");
-  if (!helperUrl) {
-    setStatus("请填写本地助手地址", true);
-    return;
-  }
-  saveSettings().catch(() => { });
-
   isProcessing = true;
   setStatus("处理中");
   render();
@@ -96,13 +72,12 @@ async function saveCapture() {
     const result = await chrome.runtime.sendMessage({
       type: "importCapture",
       tabId: currentTab.id,
-      pageUrl: currentTab.url,
-      helperUrl
+      pageUrl: currentTab.url
     });
     await applyImportResult(result);
   } catch {
     isProcessing = false;
-    setStatus("保存失败，请确认 helper 启动后重试", true);
+    setStatus("捕获/导入链路不可用，请启动本地助手并重新捕获", true);
     render();
   }
 }
@@ -147,7 +122,7 @@ async function applyImportResult(result) {
   } else {
     captureState = await readStoredCaptureState(currentTab.id);
   }
-  setStatus(result?.message || "保存失败，请确认 helper启动后重试", result?.isWarning ?? true);
+  setStatus(result?.message || "捕获/导入链路不可用，请启动本地助手并重新捕获", result?.isWarning ?? true);
   if (currentTab?.id) {
     await clearImportState(currentTab.id);
   }

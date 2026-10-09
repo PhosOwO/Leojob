@@ -31,6 +31,7 @@
         type: RESULT_TYPE,
         requestId: request.requestId,
         ok: !error && response?.ok === true,
+        captureReady: response?.captureReady !== false,
         error: error?.message || response?.error || "",
       }, window.location.origin);
     });
