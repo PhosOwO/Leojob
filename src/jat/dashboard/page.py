@@ -237,10 +237,10 @@ def html_page() -> str:
     .table-pagination {
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-end;
       gap: 12px;
-      min-height: 46px;
-      padding: 12px 18px;
+      min-height: 44px;
+      padding: 6px 12px;
       border-top: 1px solid #edf1f5;
       background: #fbfcfd;
     }
@@ -248,8 +248,7 @@ def html_page() -> str:
     .table-pagination[hidden] {
       display: none;
     }
-    .opportunity-pagination button,
-    .table-pagination button {
+    .opportunity-pagination button {
       width: 32px;
       min-width: 32px;
       height: 32px;
@@ -264,33 +263,77 @@ def html_page() -> str:
       font-size: 17px;
       line-height: 1;
     }
+    .table-page-controls > button {
+      width: 26px;
+      min-width: 26px;
+      height: 26px;
+      min-height: 26px;
+      margin: 0;
+      padding: 0;
+      border: 1px solid #d5e0e8;
+      border-radius: 6px;
+      background: #fff;
+      color: #40535f;
+      box-shadow: none;
+      font-size: 17px;
+      line-height: 1;
+    }
     .opportunity-pagination button:hover:not(:disabled),
-    .table-pagination button:hover:not(:disabled) {
+    .table-page-controls > button:hover:not(:disabled),
+    .table-page-number:hover:not([aria-current="page"]) {
       border-color: #9cc7d4;
       background: #f3fafc;
       color: #155e75;
     }
     .opportunity-pagination button:disabled,
-    .table-pagination button:disabled {
+    .table-page-controls > button:disabled {
       background: #f6f8fa;
       color: #b0bcc5;
       cursor: not-allowed;
     }
-    .opportunity-page-status,
-    .table-page-status {
+    .opportunity-page-status {
       min-width: 64px;
       color: var(--muted-text);
       font-size: 13px;
-      text-align: center;
-    }
-    .table-page-size {
-      color: var(--muted-text);
-      font-size: 13px;
+      line-height: 1.4;
     }
     .table-page-controls {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+    }
+    .table-page-numbers {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .table-page-controls .table-page-number {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 28px;
+      width: 28px;
+      min-width: 28px;
+      height: 28px;
+      min-height: 28px;
+      margin: 0;
+      padding: 0;
+      border-radius: 7px;
+      color: #40535f;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+    }
+    .table-page-controls .table-page-number[aria-current="page"] {
+      border-color: #155e75;
+      background: #155e75;
+      color: #fff;
+      box-shadow: 0 2px 5px rgba(21, 94, 117, 0.16);
+    }
+    .table-page-ellipsis {
+      min-width: 20px;
+      color: #91a0aa;
+      text-align: center;
     }
     .resume-body {
       display: grid;
@@ -1021,11 +1064,10 @@ def html_page() -> str:
         </table>
       </div>
       <nav id="tablePagination" class="table-pagination" aria-label="投递进度分页" hidden>
-        <span class="table-page-size">每页 10 条</span>
         <div class="table-page-controls">
-          <button id="tablePrevPage" type="button" title="上一页" aria-label="上一页">‹</button>
-          <span id="tablePageStatus" class="table-page-status">第 1 / 1 页</span>
-          <button id="tableNextPage" type="button" title="下一页" aria-label="下一页">›</button>
+          <button id="tablePrevPage" type="button" aria-label="上一页">‹</button>
+          <div id="tablePageNumbers" class="table-page-numbers"></div>
+          <button id="tableNextPage" type="button" aria-label="下一页">›</button>
         </div>
       </nav>
     </section>
@@ -1118,7 +1160,7 @@ def html_page() -> str:
     const tablePagination = document.querySelector("#tablePagination");
     const tablePrevPage = document.querySelector("#tablePrevPage");
     const tableNextPage = document.querySelector("#tableNextPage");
-    const tablePageStatus = document.querySelector("#tablePageStatus");
+    const tablePageNumbers = document.querySelector("#tablePageNumbers");
     const refreshCategoriesButton = document.querySelector("#refreshCategoriesButton");
     const resumeCategoryCount = document.querySelector("#resumeCategoryCount");
     const categoryList = document.querySelector("#categoryList");
@@ -2203,11 +2245,42 @@ def html_page() -> str:
     }
 
     function renderTablePagination(total, totalPages) {
-      const hasPages = total > TABLE_PAGE_SIZE;
-      tablePagination.hidden = !hasPages;
-      tablePageStatus.textContent = `第 ${Math.min(tablePage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)} 页`;
+      const currentPage = Math.min(tablePage, Math.max(totalPages, 1));
+      tablePagination.hidden = total === 0;
+      tablePageNumbers.replaceChildren();
+      for (const item of tablePageItems(currentPage, totalPages)) {
+        if (item === "…") {
+          const ellipsis = document.createElement("span");
+          ellipsis.className = "table-page-ellipsis";
+          ellipsis.textContent = item;
+          ellipsis.setAttribute("aria-hidden", "true");
+          tablePageNumbers.appendChild(ellipsis);
+          continue;
+        }
+        const pageButton = document.createElement("button");
+        pageButton.className = "table-page-number";
+        pageButton.type = "button";
+        pageButton.textContent = String(item);
+        pageButton.dataset.page = String(item);
+        if (item === currentPage) pageButton.setAttribute("aria-current", "page");
+        pageButton.setAttribute("aria-label", `第 ${item} 页`);
+        tablePageNumbers.appendChild(pageButton);
+      }
       tablePrevPage.disabled = tablePage <= 1;
       tableNextPage.disabled = tablePage >= totalPages;
+    }
+
+    function tablePageItems(currentPage, totalPages) {
+      if (totalPages <= 7) return Array.from({ length: totalPages }, (_, index) => index + 1);
+      const pages = new Set([1, totalPages, currentPage, currentPage - 1, currentPage + 1]);
+      const result = [];
+      let previous = 0;
+      for (const page of [...pages].filter(page => page >= 1 && page <= totalPages).sort((a, b) => a - b)) {
+        if (previous && page - previous > 1) result.push("…");
+        result.push(page);
+        previous = page;
+      }
+      return result;
     }
 
     function renderCompanyCell(value, rowIndex) {
@@ -2442,6 +2515,12 @@ def html_page() -> str:
     });
     tableNextPage.addEventListener("click", () => {
       tablePage += 1;
+      renderTable(currentTable);
+    });
+    tablePageNumbers.addEventListener("click", event => {
+      const pageButton = event.target.closest("button[data-page]");
+      if (!pageButton) return;
+      tablePage = Number(pageButton.dataset.page);
       renderTable(currentTable);
     });
     refreshCategoriesButton.addEventListener("click", refreshCategories);
