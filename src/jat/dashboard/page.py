@@ -1770,7 +1770,7 @@ def html_page() -> str:
         renderTable(currentTable);
         renderOpportunities();
         const summary = result.summary;
-        setStatus(`已同步`, "已同步", "is-success");
+        setStatus("已同步", "已同步", "is-success");
       } catch (error) {
         setStatus(error.message, "失败", "is-error");
       } finally {

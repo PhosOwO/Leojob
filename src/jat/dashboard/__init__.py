@@ -210,13 +210,14 @@ def _build_handler(
                     },
                 )
             except Exception as exc:
+                # Reading a damaged/locked workbook again can mask the original failure.
                 self._send_json(
                     500,
                     {
                         "ok": False,
-                        "error": str(exc),
-                        "table": read_table(excel_path, sheet_name),
-                        "jd_matches": read_jd_matches(jd_matches_path),
+                        "error": "同步失败",
+                        "diagnostics_id": getattr(exc, "diagnostics_id", ""),
+                        "diagnostics_saved": getattr(exc, "diagnostics_saved", False),
                     },
                 )
 

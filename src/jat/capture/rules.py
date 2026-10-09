@@ -9,6 +9,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from jat.core.models import RawApplication
+from jat.executor import record_issue
+from jat.capture.diagnostics import ISSUES
 
 
 @dataclass(frozen=True)
@@ -131,15 +133,22 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
 
     items = _get_path(request.get("responseJson"), rule.items_path)
     if not isinstance(items, list):
+        record_issue(ISSUES["ITEMS_PATH_MISMATCH"], company=rule.company,
+                     evidence={"items_path": rule.items_path, "actual_type": type(items).__name__})
         return []
 
     applications: list[RawApplication] = []
+    skipped = 0
     for item in items:
         if not isinstance(item, dict):
+            skipped += 1
             continue
         title = _first_string_at_path(item, _candidate_paths(rule.job_title_path, rule.job_title_paths))
         status = _first_status_at_path(item, _candidate_paths(rule.status_path, rule.status_paths), rule.status_map)
         if not title or not status:
+            skipped += 1
+            record_issue(ISSUES["JOB_FIELD_MISSING" if not title else "STATUS_FIELD_MISSING"], company=rule.company,
+                         evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path})
             continue
         extra = dict(item)
         applied_at = _first_string_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths))
@@ -155,6 +164,9 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
                 extra=extra,
             )
         )
+    if skipped:
+        record_issue(ISSUES["RECORDS_PARTIALLY_PARSED"], company=rule.company,
+                     evidence={"skipped": skipped, "applications_found": len(applications)})
     return applications
 
 
@@ -188,6 +200,22 @@ def validate_rule(capture: dict[str, object], rule: CaptureRule) -> list[RawAppl
     if not applications:
         raise ValueError("rule did not extract applications")
     return applications
+
+
+def empty_rule(capture: dict[str, object], company: str, rules: list[CaptureRule]) -> CaptureRule | None:
+    """Only an already-known personal endpoint can establish a valid empty list."""
+    for rule in rules:
+        if rule.company != company or rule.kind != "list":
+            continue
+        request = _find_request(capture, rule)
+        if request is None or int(request.get("responseStatus") or 200) >= 400:
+            continue
+        data = request.get("responseJson")
+        if isinstance(data, dict) and (data.get("success") is False or str(data.get("code")) in {"401", "403"}):
+            continue
+        if _get_path(data, rule.items_path) == []:
+            return rule
+    return None
 
 
 def _find_request(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:

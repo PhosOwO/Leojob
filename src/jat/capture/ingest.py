@@ -12,10 +12,13 @@ from jat.capture import applications_from_capture
 from jat.capture.discovery import discover_candidates
 from jat.capture.importer import import_capture_payload, normalize_capture_payload, session_payload_from_capture
 from jat.capture.llm_discovery import RuleProposalLlm, propose_rule_with_llm
-from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules, save_builtin_rule, validate_rule
+from jat.capture.rules import CaptureRule, applications_from_rules, empty_rule, load_all_rules, save_builtin_rule, validate_rule
 from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.models import ExcelColumns, RawApplication
 from jat.resume.llm import ResumeLlmError
+from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_step, stage
+from jat.capture.diagnostics import ISSUES, display_status, inspect_responses, model_failure_kind
+from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 
 
 SUMMARY_MESSAGES = {
@@ -28,6 +31,7 @@ SUMMARY_MESSAGES = {
     "helper_error": "保存失败，请确认本地助手已启动后重试",
     "network_error": "保存失败，请确认本地助手已启动后重试",
     "capture_saved_only": "保存成功",
+    "empty": "官网暂无投递记录",
 }
 
 ROW_UUID_COLUMN = "__row_uuid"
@@ -45,11 +49,15 @@ class CaptureIngestSummary:
     applications_found: int
     excel_rows_updated: int
     workbook_path: str | None = None
+    diagnostics_id: str = ""
+    diagnostics_status: str = ""
+    diagnostics_saved: bool = True
 
     def to_payload(self) -> dict[str, object]:
         return asdict(self)
 
 
+@diagnosed("progress", "capture_import")
 def ingest_capture_payload(
     *,
     payload: dict[str, object],
@@ -62,25 +70,41 @@ def ingest_capture_payload(
     llm_config_path: Path | None = None,
     llm: RuleProposalLlm | None = None,
 ) -> tuple[Path, CaptureIngestSummary]:
-    payload = normalize_capture_payload(payload)
-    capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
+    with stage("capture_read"):
+        payload = normalize_capture_payload(payload)
+        plugin_events = payload.get("diagnostics")
+        for event in (plugin_events if isinstance(plugin_events, list) else [])[:20]:
+            if isinstance(event, dict):
+                code = str(event.get("code") or "").removeprefix("capture.")
+                if code in {"LISTENER_FAILED", "BUFFER_TRUNCATED", "HELPER_UNREACHABLE", "HELPER_AUTH_REJECTED"}:
+                    record_issue(ISSUES[code], company=str(event.get("company") or ""),
+                                 evidence={"source": "plugin"}, resolved=code.startswith("HELPER_"),
+                                 action="本次已重新连接" if code.startswith("HELPER_") else "查看捕获完整性")
+        inspect_responses(payload)
+        capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
+        record_step("捕获已保存", evidence={"capture_uuid": payload.get("capture_uuid")})
 
     company = str(payload.get("company") or "").strip().lower()
     provider = str(payload.get("provider") or "").strip() or None
     requests_seen, json_responses = _capture_counts(payload)
-    applications, failure_status, query_session_payload = _extract_applications(
-        payload,
-        company=company,
-        provider=provider,
-        builtin_rules_path=builtin_rules_path,
-        llm_config_path=llm_config_path,
-        llm=llm,
-    )
+    with stage("application_parse", company=company):
+        record_step("开始识别投递记录", evidence={"requests_seen": requests_seen, "json_responses": json_responses})
+        applications, failure_status, query_session_payload = _extract_applications(
+            payload,
+            company=company,
+            provider=provider,
+            builtin_rules_path=builtin_rules_path,
+            llm_config_path=llm_config_path,
+            llm=llm,
+        )
     if query_session_payload is not None:
-        import_session_payload_to_sessions(payload=query_session_payload, sessions_path=sessions_path)
+        with stage("session_save", company=company):
+            import_session_payload_to_sessions(payload=query_session_payload, sessions_path=sessions_path)
 
     if not applications:
-        if failure_status in {"llm_failed", "rule_failed"}:
+        if failure_status == "empty":
+            status = "empty"
+        elif failure_status in {"llm_failed", "rule_failed"}:
             status = failure_status
         else:
             status = "missing_response_body" if _has_suspicious_request_without_body(payload) else (failure_status or "no_applications")
@@ -93,16 +117,27 @@ def ingest_capture_payload(
             excel_rows_updated=0,
         )
 
+    run = current_operation()
+    if run:
+        # An unusable response from a different candidate does not fail a valid import.
+        for event in run.events:
+            if event.severity == "error":
+                event.resolved = True
+    with stage("field_validation", company=company):
+        if "." in _company_label(payload) and " " not in _company_label(payload):
+            record_issue(ISSUES["COMPANY_UNCERTAIN"], action="保留公司绑定，允许修正显示名称")
     applications_to_sync = _latest_applications_by_company(applications)
-    updated = upsert_applications_to_workbook(
-        workbook_path=workbook_path,
-        sheet_name=sheet_name,
-        applications=applications_to_sync,
-        company_label=_company_label(payload),
-        capture_uuid=_capture_uuid(payload),
-        capture_host=_capture_host(payload),
-        columns=columns or ExcelColumns(),
-    )
+    with stage("workbook_write", company=company):
+        updated = upsert_applications_to_workbook(
+            workbook_path=workbook_path,
+            sheet_name=sheet_name,
+            applications=applications_to_sync,
+            company_label=_company_label(payload),
+            capture_uuid=_capture_uuid(payload),
+            capture_host=_capture_host(payload),
+            columns=columns or ExcelColumns(),
+        )
+        record_step("台账写入完成", evidence={"applications_found": len(applications), "rows_updated": updated})
     return capture_path, CaptureIngestSummary(
         status="synced",
         message=summary_message("synced"),
@@ -126,14 +161,30 @@ def _extract_applications(
     rules = load_all_rules(builtin_path=builtin_rules_path)
     applications, rule = applications_from_rules(payload, company=company, rules=rules)
     if applications and rule is not None:
+        record_step("已匹配解析规则", evidence={"items_path": rule.items_path, "job_title_path": rule.job_title_path, "status_path": rule.status_path})
         return applications, "", _session_payload_from_rule(payload, rule)
+    known_empty = empty_rule(payload, company, rules)
+    if known_empty is not None:
+        run = current_operation()
+        if run:
+            for event in run.events:
+                if event.severity == "error":
+                    event.resolved = True
+        record_step("已验证的个人投递接口返回空列表，保留历史数据")
+        return [], "empty", _session_payload_from_rule(payload, known_empty)
 
     applications = applications_from_capture(payload, company=company, provider=provider)
     if applications:
+        record_step("通用解析成功", evidence={"applications_found": len(applications)})
         return applications, "", session_payload_from_capture(payload)
 
     candidates = discover_candidates(payload)
+    record_step("候选接口筛选完成", evidence={"candidate_count": len(candidates)})
+    for candidate in candidates:
+        record_step("候选接口证据", evidence={"url": candidate.url, "method": candidate.method,
+                    "items_path": candidate.array_path, "request_index": candidate.request_index})
     if not candidates:
+        record_issue(ISSUES["APPLICATION_ENDPOINT_NOT_FOUND"])
         return [], "no_applications", None
 
     try:
@@ -143,12 +194,15 @@ def _extract_applications(
             config_path=llm_config_path,
             llm=llm,
         )
-    except ResumeLlmError:
+    except ResumeLlmError as exc:
+        record_exception(exc, issue=ISSUES["RULE_DISCOVERY_FAILED"], evidence={"failure_kind": model_failure_kind(exc)})
         return [], "llm_failed", None
 
     try:
         applications = validate_rule(payload, proposed)
-    except ValueError:
+    except ValueError as exc:
+        record_exception(exc, issue=ISSUES["RULE_VALIDATION_FAILED"], evidence={"items_path": proposed.items_path,
+                         "job_title_path": proposed.job_title_path, "status_path": proposed.status_path})
         return [], "rule_failed", None
 
     save_builtin_rule(proposed, builtin_rules_path)
@@ -288,7 +342,9 @@ def upsert_applications_to_workbook(
         _ensure_row_uuid(sheet, row, row_uuid_col)
         if title:
             sheet.cell(row=row, column=job_col).value = title
-        sheet.cell(row=row, column=raw_col).value = application.raw_status
+        with stage("field_validation", company=application.company,
+                   record_uuid=str(sheet.cell(row=row, column=row_uuid_col).value)):
+            sheet.cell(row=row, column=raw_col).value = display_status(application.raw_status)
         sheet.cell(row=row, column=synced_col).value = now
         sheet.cell(row=row, column=sync_status_col).value = "已同步"
         if capture_uuid:
@@ -300,7 +356,11 @@ def upsert_applications_to_workbook(
 
     workbook_path.parent.mkdir(parents=True, exist_ok=True)
     _hide_internal_columns(sheet, _read_header(sheet))
-    workbook.save(workbook_path)
+    try:
+        workbook.save(workbook_path)
+    except OSError as exc:
+        issue = SYNC_ISSUES["FILE_ACCESS_DENIED" if isinstance(exc, PermissionError) else "WRITE_FAILED"]
+        raise DiagnosticError(issue, {"exception_type": type(exc).__name__}) from exc
     return updated
 
 

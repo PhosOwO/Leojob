@@ -16,6 +16,9 @@ from jat.sync import SyncSummary, sync_workbook
 from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
 from jat.resume.job_digest import read_job_digests
+from jat.executor import operation, stage
+from jat.executor.diagnostics.store import default_directory
+from jat.capture.diagnostics import display_status
 
 DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
 INTERNAL_HEADERS = {"__row_uuid", "__capture_uuid", "__company_key", "__capture_host"}
@@ -29,14 +32,17 @@ def run_sync(
     captures_dir: Path,
     columns: ExcelColumns,
 ) -> SyncSummary:
-    return sync_workbook(
-        excel_path,
-        sheet_name=sheet_name,
-        registry=build_default_registry(),
-        sessions=load_session_configs(sessions_path),
-        columns=columns,
-        captures_dir=captures_dir,
-    )
+    from dataclasses import replace
+
+    with operation(feature="progress", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
+        with stage("query_configuration"):
+            sessions = load_session_configs(sessions_path)
+        summary = sync_workbook(
+            excel_path, sheet_name=sheet_name, registry=build_default_registry(),
+            sessions=sessions, columns=columns, captures_dir=captures_dir, active_query=True,
+        )
+        run.completed = summary.rows_updated
+    return replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
 
 
 def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
@@ -197,6 +203,8 @@ def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
         "rows_updated": summary.rows_updated,
         "messages": summary.messages,
         "dry_run": summary.dry_run,
+        "diagnostics_id": summary.diagnostics_id,
+        "diagnostics_saved": summary.diagnostics_saved,
     }
 
 
@@ -220,13 +228,12 @@ def _normalize_status_values(headers: list[str], values: list[str]) -> None:
         return
 
     company = _resolve_company_key(values[company_index])
-    if not company:
-        return
-
     status_maps = _builtin_status_maps()
-    mapped = status_maps.get(company, {}).get(values[status_index])
+    mapped = status_maps.get(company or "", {}).get(values[status_index])
     if mapped:
         values[status_index] = mapped
+    if values[status_index]:
+        values[status_index] = display_status(values[status_index])
 
 
 def _resolve_company_key(value: str) -> str | None:

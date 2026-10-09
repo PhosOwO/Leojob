@@ -1,5 +1,8 @@
 config/sessions.toml
 config/llm.toml
+config/diagnostics/
+.log/
+logs/
 config/captures/*.json
 !config/captures/.gitkeep
 config/jd/*.json

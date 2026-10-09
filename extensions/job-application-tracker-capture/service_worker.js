@@ -3,6 +3,29 @@ importScripts("lib/company_detection.js");
 const MAX_REQUESTS_PER_TAB = 80;
 const recentRequestsByTab = new Map();
 let catalogCache = null;
+let diagnosticQueue = Promise.resolve();
+
+function queueDiagnostic(tabId, code, pageUrl = "") {
+  diagnosticQueue = diagnosticQueue.catch(() => {}).then(async () => {
+    const values = await chrome.storage.local.get("pendingDiagnostics");
+    const pending = values.pendingDiagnostics || [];
+    if (pending.some(event => event.tabId === tabId && event.code === `capture.${code}`)) return;
+    let company = "";
+    try { company = companyFromHost(new URL(pageUrl)).company; } catch {}
+    pending.push({ id: crypto.randomUUID(), tabId, code: `capture.${code}`, company });
+    await chrome.storage.local.set({ pendingDiagnostics: pending.slice(-20) });
+  });
+  return diagnosticQueue;
+}
+
+function acknowledgeDiagnostics(events) {
+  const sentIds = new Set(events.map(event => event.id));
+  diagnosticQueue = diagnosticQueue.catch(() => {}).then(async () => {
+    const values = await chrome.storage.local.get("pendingDiagnostics");
+    await chrome.storage.local.set({ pendingDiagnostics: (values.pendingDiagnostics || []).filter(event => !sentIds.has(event.id)) });
+  });
+  return diagnosticQueue;
+}
 
 const USEFUL_HEADER_NAMES = new Set([
   "accept",
@@ -116,7 +139,7 @@ async function startCapture(tabId) {
       files: ["content_script.js"]
     });
   } catch {
-    // Some browser pages cannot be scripted; webRequest capture can still help when available.
+    await queueDiagnostic(tabId, "LISTENER_FAILED");
   }
 }
 
@@ -169,6 +192,7 @@ async function getCaptureRequests(tabId) {
 }
 
 async function setCaptureRequests(tabId, requests) {
+  if (requests.length > MAX_REQUESTS_PER_TAB) await queueDiagnostic(tabId, "BUFFER_TRUNCATED");
   await chrome.storage.session.set({
     [requestsKey(tabId)]: requests.slice(0, MAX_REQUESTS_PER_TAB)
   });
@@ -193,23 +217,32 @@ async function importCapture(message) {
 
   try {
     const capture = await buildCapture(tabId, pageUrl);
-    const response = await fetch(`${helperUrl}/import-capture`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-job-application-tracker-token": token
-      },
-      body: JSON.stringify(capture)
-    });
+    let response;
+    try {
+      response = await fetch(`${helperUrl}/import-capture`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-job-application-tracker-token": token
+        },
+        body: JSON.stringify(capture)
+      });
+    } catch (error) {
+      await queueDiagnostic(tabId, "HELPER_UNREACHABLE", pageUrl);
+      throw error;
+    }
     const result = await readJsonResponse(response);
-    const ok = response.ok && result.ok;
-    const messageText = ok
+    if (response.status === 401) await queueDiagnostic(tabId, "HELPER_AUTH_REJECTED", pageUrl);
+    const accepted = response.ok && result.ok;
+    const ok = accepted && !isWarningStatus(result.summary?.status);
+    const messageText = accepted
       ? (result.summary?.message || "保存成功")
-      : "保存失败，请确认本地助手已启动后重试";
-    const isWarning = ok ? isWarningStatus(result.summary?.status) : true;
+      : response.status === 401 ? "请重新连接本地助手" : "保存失败，请查看同步详情";
+    const isWarning = !ok || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
     if (ok) {
       await clearCapture(tabId);
     }
+    if (accepted) await acknowledgeDiagnostics(capture.diagnostics || []);
     const state = {
       state: ok ? "success" : "error",
       message: messageText,
@@ -237,6 +270,8 @@ async function buildCapture(tabId, pageUrl) {
   const cookies = await chrome.cookies.getAll({ domain: tabUrl.hostname });
   const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
   const requests = await getCaptureRequests(tabId);
+  await diagnosticQueue;
+  const diagnostics = (await chrome.storage.local.get("pendingDiagnostics")).pendingDiagnostics || [];
 
   return {
     company: companyInfo.company,
@@ -245,6 +280,7 @@ async function buildCapture(tabId, pageUrl) {
     mode: companyInfo.mode || "capture",
     pageUrl,
     capturedAt: new Date().toISOString(),
+    diagnostics,
     requests: requests.map(request => ({
       url: request.url,
       method: request.method,

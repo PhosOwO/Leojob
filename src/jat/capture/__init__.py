@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 
 from jat.company import capture_filename
 from jat.core.models import RawApplication
+from jat.executor import DiagnosticError, record_issue, record_step
+from jat.capture.diagnostics import ISSUES
 
 
 APPLICATION_LIST_NAMES = {
@@ -100,6 +102,9 @@ def inspect_capture(capture: dict[str, object]) -> list[CaptureCandidate]:
         job_title_path = _first_present_path(sample, JOB_TITLE_NAMES)
         status_path = _first_present_path(sample, STATUS_NAMES)
         if job_title_path is None or status_path is None:
+            record_issue(ISSUES["JOB_FIELD_MISSING" if job_title_path is None else "STATUS_FIELD_MISSING"],
+                         evidence={"url": request.get("url"), "items_path": items_path},
+                         action="继续检查其他候选接口")
             continue
 
         id_path = _first_present_path(sample, ID_NAMES)
@@ -140,6 +145,27 @@ def applications_from_capture(
         return []
 
     candidate = candidates[0]
+    record_step("选择通用解析候选", evidence={"candidate_count": len(candidates), "url": candidate.url,
+                "items_path": candidate.items_path, "job_title_path": candidate.job_title_path, "status_path": candidate.status_path})
+    statuses: dict[str, tuple[str, str]] = {}
+    for other in candidates:
+        other_request = _find_request(capture, other)
+        if other.kind != "list" or other_request is None:
+            continue
+        other_items = _get_path(other_request.get("responseJson"), other.items_path)
+        if not isinstance(other_items, list):
+            continue
+        for item in other_items:
+            if not isinstance(item, dict):
+                continue
+            identity = _optional_string(_get_path(item, other.id_path)) if other.id_path else None
+            status = _optional_string(_get_path(item, other.status_path))
+            if identity and status:
+                previous = statuses.get(identity)
+                if previous and previous[0] != status and previous[1] != other.url:
+                    raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {"url": other.url, "status_path": other.status_path,
+                                          "candidate_count": len(candidates)})
+                statuses[identity] = (status, other.url)
     request = _find_request(capture, candidate)
     if request is None:
         return []

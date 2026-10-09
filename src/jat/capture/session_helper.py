@@ -10,6 +10,9 @@ from jat.capture.importer import import_capture_payload, session_payload_from_ca
 from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
 from jat.core.models import ExcelColumns
+from jat.executor import operation, record_exception, stage
+from jat.executor.diagnostics.store import default_directory
+from jat.capture.diagnostics import ISSUES
 
 
 def run_session_helper_from_args(args: argparse.Namespace) -> None:
@@ -116,16 +119,13 @@ def _build_handler(
                             },
                         )
                     else:
-                        capture_path = import_capture_payload(
-                            payload=payload,
-                            captures_dir=captures_dir,
-                        )
-                        session_payload = session_payload_from_capture(payload)
-                        if session_payload is not None:
-                            import_session_payload_to_sessions(
-                                payload=session_payload,
-                                sessions_path=sessions_path,
-                            )
+                        with operation(feature="progress", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
+                            with stage("capture_read"):
+                                capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
+                                session_payload = session_payload_from_capture(payload)
+                            if session_payload is not None:
+                                with stage("session_save"):
+                                    import_session_payload_to_sessions(payload=session_payload, sessions_path=sessions_path)
                         self._send_json(
                             200,
                             {
@@ -135,11 +135,25 @@ def _build_handler(
                                 "summary": {
                                     "status": "capture_saved_only",
                                     "message": "保存成功",
+                                    "diagnostics_id": run.id,
+                                    "diagnostics_status": run.status,
+                                    "diagnostics_saved": run.saved,
                                 },
                             },
                         )
-            except (SessionImportError, ValueError, json.JSONDecodeError) as exc:
-                self._send_json(400, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                batch_id = getattr(exc, "diagnostics_id", "")
+                if not batch_id:
+                    with operation(feature="progress", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
+                        with stage("capture_read"):
+                            record_exception(exc, issue=ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None)
+                            run.failed = 1
+                    batch_id = run.id
+                    exc.diagnostics_id = batch_id
+                    exc.diagnostics_saved = run.saved
+                status = 400 if isinstance(exc, (SessionImportError, ValueError)) else 500
+                self._send_json(status, {"ok": False, "error": "导入失败", "diagnostics_id": batch_id,
+                                         "diagnostics_saved": getattr(exc, "diagnostics_saved", False)})
                 return
 
         def log_message(self, format: str, *args: object) -> None:

@@ -1305,7 +1305,7 @@ def test_sync_rule_based_endpoint_uses_fallback_paths(tmp_path: Path, monkeypatc
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历被筛选中"
 
 
-def test_sync_binds_arbitrary_label_to_capture_key_and_reports_missing_progress(tmp_path: Path) -> None:
+def test_sync_binds_arbitrary_label_to_capture_key_and_uses_recognized_progress(tmp_path: Path) -> None:
     workbook_path = tmp_path / "progress.xlsx"
     workbook = Workbook()
     sheet = workbook.active
@@ -1370,8 +1370,8 @@ def test_sync_binds_arbitrary_label_to_capture_key_and_reports_missing_progress(
         captures_dir=captures_dir,
     )
 
-    assert summary.rows_updated == 0
-    assert summary.messages == ["未找到进度"]
+    assert summary.rows_updated == 1
+    assert summary.messages == []
 
     updated = load_workbook(workbook_path)
     updated_sheet = updated.active
@@ -1383,8 +1383,8 @@ def test_sync_binds_arbitrary_label_to_capture_key_and_reports_missing_progress(
     company_key_col = headers.index("__company_key") + 1
     capture_host_col = headers.index("__capture_host") + 1
 
-    assert updated_sheet.cell(row=2, column=raw_status_col).value is None
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "未找到进度"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "已投递"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
     assert updated_sheet.cell(row=2, column=row_uuid_col).value == "row-xiaomi"
     assert updated_sheet.cell(row=2, column=capture_uuid_col).value == "capture-xiaomi"
     assert updated_sheet.cell(row=2, column=company_key_col).value == "xiaomi-jobs-f-mioffice-cn"
