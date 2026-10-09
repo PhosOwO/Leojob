@@ -8,7 +8,7 @@ from jat.executor.diagnostics.models import DiagnosticEvent, timestamp
 from jat.executor.diagnostics.store import save_report
 
 
-MAX_EVENTS = 300
+MAX_EVENTS = 10000
 
 
 @dataclass

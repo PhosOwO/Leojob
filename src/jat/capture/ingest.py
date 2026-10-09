@@ -16,7 +16,7 @@ from jat.capture.rules import CaptureRule, applications_from_rules, empty_rule, 
 from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.models import ExcelColumns, RawApplication
 from jat.resume.llm import ResumeLlmError
-from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_step, stage
+from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_step, recover_issues, stage
 from jat.capture.diagnostics import ISSUES, display_status, inspect_responses, model_failure_kind
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.progress.site_status import write_site_statuses
@@ -24,21 +24,21 @@ from jat.progress.site_status import write_site_statuses
 
 SUMMARY_MESSAGES = {
     "synced": "解析成功",
-    "no_applications": "解析失败，请重试",
-    "missing_response_body": "解析失败，请重试",
-    "llm_failed": "解析失败，请检查配置",
-    "rule_failed": "解析失败，请检查配置",
-    "save_failed": "保存失败，请确认本地助手已启动后重试",
-    "helper_error": "保存失败，请确认本地助手已启动后重试",
-    "network_error": "保存失败，请确认本地助手已启动后重试",
+    "no_applications": "未识别到投递记录，请重新捕获",
+    "missing_response_body": "缺少响应数据，请重新捕获",
+    "llm_failed": "规则识别失败，请检查模型配置",
+    "rule_failed": "规则校验失败，请检查模型配置",
+    "save_failed": "保存失败，请启动本地助手后重试",
+    "helper_error": "保存失败，请启动本地助手后重试",
+    "network_error": "保存失败，请启动本地助手后重试",
     "capture_saved_only": "保存成功",
     "empty": "官网暂无投递记录",
-    "session_import_failed": "解析成功，但会话配置导入失败，请查看诊断并重新登录捕获",
-    "excel_write_failed": "解析成功，但 Excel 写入失败，请关闭占用文件后重试",
-    "endpoint_conflict": "候选接口结果冲突，已保留台账，请核对诊断证据",
-    "response_not_json": "接口返回了非 JSON 内容，请先登录并重新查询投递记录",
-    "json_invalid": "接口 JSON 格式无效，请重新查询并检查捕获响应",
-    "items_path_mismatch": "规则列表路径已变化，请查看诊断中的规则和字段路径",
+    "session_import_failed": "记录已解析，会话配置未保存；请重新登录后捕获",
+    "excel_write_failed": "记录已解析，Excel保存失败；请关闭文件后重试",
+    "endpoint_conflict": "接口结果冲突，记录未更新；请重新捕获",
+    "response_not_json": "响应格式不符，请重新捕获投递记录",
+    "json_invalid": "响应格式无效，请重新捕获",
+    "items_path_mismatch": "接口结构已变化，请重新捕获",
 }
 
 ROW_UUID_COLUMN = "__row_uuid"
@@ -64,7 +64,7 @@ class CaptureIngestSummary:
         return asdict(self)
 
 
-@diagnosed("progress", "capture_import")
+@diagnosed("capture", "capture_import")
 def ingest_capture_payload(
     *,
     payload: dict[str, object],
@@ -106,16 +106,20 @@ def ingest_capture_payload(
             llm=llm,
         )
     if query_session_payload is not None:
-        with stage("session_save", company=company):
-            try:
+        try:
+            with stage("session_save", company=company):
                 import_session_payload_to_sessions(payload=query_session_payload, sessions_path=sessions_path)
                 session_imported = True
                 record_step("会话配置已导入本地文件")
-            except Exception as exc:
-                record_exception(exc, issue=ISSUES["SESSION_IMPORT_FAILED"])
-                failure_status = "session_import_failed"
+        except Exception as exc:
+            record_exception(exc, issue=ISSUES["SESSION_IMPORT_FAILED"])
+            failure_status = "session_import_failed"
+    else:
+        record_stage("session_save", "skipped", company=company)
 
     if not applications:
+        record_stage("field_validation", "skipped", company=company)
+        record_stage("workbook_write", "skipped", company=company)
         if failure_status == "empty":
             status = "empty"
         elif failure_status in {"llm_failed", "rule_failed", "session_import_failed", "endpoint_conflict"}:
@@ -131,18 +135,14 @@ def ingest_capture_payload(
             excel_rows_updated=0,
         )
 
-    run = current_operation()
-    if run:
-        # An unusable response from a different candidate does not fail a valid import.
-        for event in run.events:
-            if event.severity == "error" and event.code != "capture.SESSION_IMPORT_FAILED":
-                event.resolved = True
+    recover_issues({"capture.ITEMS_PATH_MISMATCH", "capture.ENDPOINT_CONFLICT"},
+                   stage_name="builtin_rule_parse", evidence={"fallback": "valid_applications"}, company=company)
     with stage("field_validation", company=company):
         if "." in _company_label(payload) and " " not in _company_label(payload):
             record_issue(ISSUES["COMPANY_UNCERTAIN"], action="保留公司绑定，允许修正显示名称")
     applications_to_sync = _latest_applications_by_company(applications)
-    with stage("workbook_write", company=company):
-        try:
+    try:
+        with stage("workbook_write", company=company):
             updated = upsert_applications_to_workbook(
                 workbook_path=workbook_path,
                 sheet_name=sheet_name,
@@ -152,21 +152,22 @@ def ingest_capture_payload(
                 capture_host=_capture_host(payload),
                 columns=columns or ExcelColumns(),
             )
-        except Exception as exc:
-            record_exception(exc, issue=SYNC_ISSUES["WRITE_FAILED"])
-            return capture_path, CaptureIngestSummary(status="excel_write_failed", message=summary_message("excel_write_failed"),
-                requests_seen=requests_seen, json_responses=json_responses, applications_found=len(applications),
-                excel_rows_updated=0)
-        record_step("台账写入完成", evidence={"applications_found": len(applications), "rows_updated": updated})
+            record_step("Excel写入完成", evidence={"applications_found": len(applications), "rows_updated": updated})
+    except Exception as exc:
+        record_exception(exc, issue=SYNC_ISSUES["WRITE_FAILED"])
+        return capture_path, CaptureIngestSummary(status="excel_write_failed", message=summary_message("excel_write_failed"),
+            requests_seen=requests_seen, json_responses=json_responses, applications_found=len(applications),
+            excel_rows_updated=0)
     if session_imported:
         try:
-            run = current_operation()
-            write_site_statuses(
-                workbook_path.with_suffix(".site_status.json"),
-                {company: {"status": "queryable", "queried_at": datetime.now().replace(microsecond=0).isoformat(sep=" ")}},
-                run.id if run else "",
-            )
-            record_step("抓包解析和会话导入成功，已刷新站点同步状态")
+            with stage("site_status_write", company=company):
+                run = current_operation()
+                write_site_statuses(
+                    workbook_path.with_suffix(".site_status.json"),
+                    {company: {"status": "queryable", "queried_at": datetime.now().replace(microsecond=0).isoformat(sep=" ")}},
+                    run.id if run else "",
+                )
+                record_step("抓包解析和会话导入成功，已刷新站点同步状态")
         except Exception as exc:
             record_exception(exc, issue=ISSUES["SITE_STATUS_UPDATE_FAILED"])
     return capture_path, CaptureIngestSummary(
@@ -189,9 +190,18 @@ def _extract_applications(
     llm_config_path: Path | None,
     llm: RuleProposalLlm | None,
 ) -> tuple[list[RawApplication], str, dict[str, object] | None]:
-    rules = load_all_rules(builtin_path=builtin_rules_path)
+    try:
+        rules = load_all_rules(builtin_path=builtin_rules_path)
+    except Exception as exc:
+        record_exception(exc, issue=ISSUES["BUILTIN_RULES_INVALID"])
+        rules = []
     record_step("开始尝试已验证 builtin 规则", evidence={"candidate_count": sum(rule.company == company for rule in rules)})
-    applications, rule = applications_from_rules(payload, company=company, rules=rules)
+    try:
+        with stage("builtin_rule_parse", company=company):
+            applications, rule = applications_from_rules(payload, company=company, rules=rules)
+    except Exception as exc:
+        record_exception(exc, issue=ISSUES["ENDPOINT_CONFLICT"] if isinstance(exc, DiagnosticError) else None)
+        applications, rule = [], None
     if applications and rule is not None:
         record_step("builtin 规则命中", evidence={"items_path": rule.items_path, "job_title_path": rule.job_title_path,
                     "status_path": rule.status_path, "applications_found": len(applications)})
@@ -199,20 +209,28 @@ def _extract_applications(
     record_step("builtin 规则未能解析，尝试通用解析")
     known_empty = empty_rule(payload, company, rules)
     if known_empty is not None:
-        run = current_operation()
-        if run:
-            for event in run.events:
-                if event.severity == "error":
-                    event.resolved = True
+        recover_issues({"capture.ITEMS_PATH_MISMATCH", "capture.RECORDS_PARTIALLY_PARSED",
+                        "capture.JOB_FIELD_MISSING", "capture.STATUS_FIELD_MISSING",
+                        "capture.APPLICATION_ID_MISSING", "capture.ENDPOINT_CONFLICT"},
+                       stage_name="builtin_rule_parse", evidence={"fallback": "known_empty_result"}, company=company)
         record_step("已验证的个人投递接口返回空列表，保留历史数据")
         return [], "empty", _session_payload_from_rule(payload, known_empty)
 
     try:
-        applications = applications_from_capture(payload, company=company, provider=provider)
+        with stage("generic_parse", company=company):
+            applications = applications_from_capture(payload, company=company, provider=provider)
     except DiagnosticError as exc:
         record_exception(exc, issue=ISSUES["ENDPOINT_CONFLICT"])
         return [], "endpoint_conflict", None
+    except Exception as exc:
+        record_exception(exc)
+        applications = []
     if applications:
+        recover_issues({"capture.ITEMS_PATH_MISMATCH", "capture.RECORDS_PARTIALLY_PARSED",
+                        "capture.JOB_FIELD_MISSING", "capture.STATUS_FIELD_MISSING",
+                        "capture.APPLICATION_ID_MISSING", "capture.ENDPOINT_CONFLICT",
+                        "capture.BUILTIN_RULES_INVALID"},
+                       stage_name="builtin_rule_parse", evidence={"fallback": "generic_parse"}, company=company)
         record_step("通用解析回退成功，前序规则失败已恢复", evidence={"applications_found": len(applications)})
         return applications, "", session_payload_from_capture(payload)
 
@@ -244,7 +262,15 @@ def _extract_applications(
                          "job_title_path": proposed.job_title_path, "status_path": proposed.status_path})
         return [], "rule_failed", None
 
-    save_builtin_rule(proposed, builtin_rules_path)
+    try:
+        save_builtin_rule(proposed, builtin_rules_path)
+    except Exception as exc:
+        record_exception(exc, issue=ISSUES["RULE_SAVE_FAILED"],
+                         evidence={"items_path": proposed.items_path, "job_title_path": proposed.job_title_path,
+                                   "status_path": proposed.status_path})
+        return applications, "", _session_payload_from_rule(payload, proposed)
+    recover_issues({"capture.BUILTIN_RULES_INVALID", "executor.UNEXPECTED_ERROR"},
+                   stage_name="generic_parse", evidence={"fallback": "validated_discovered_rule"}, company=company)
     record_step("规则发现回退成功，前序解析失败已恢复", evidence={"items_path": proposed.items_path,
                 "job_title_path": proposed.job_title_path, "status_path": proposed.status_path,
                 "applications_found": len(applications)})
@@ -364,7 +390,10 @@ def upsert_applications_to_workbook(
     capture_host: str,
     columns: ExcelColumns,
 ) -> int:
-    workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
+    try:
+        workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
+    except Exception as exc:
+        raise DiagnosticError(SYNC_ISSUES["WORKBOOK_INVALID"], {"exception_type": type(exc).__name__}) from exc
     sheet = workbook[sheet_name] if sheet_name else workbook.active
     header = _read_header(sheet)
     _ensure_columns(sheet, header, columns)

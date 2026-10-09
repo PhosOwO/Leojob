@@ -18,9 +18,10 @@ from jat.sync import SyncSummary, sync_workbook
 from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
 from jat.resume.job_digest import read_job_digests
-from jat.executor import operation, stage
+from jat.executor import operation, record_exception, stage
 from jat.executor.diagnostics.store import default_directory
 from jat.capture.diagnostics import display_status
+from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 
 DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
 INTERNAL_HEADERS = {"__row_uuid", "__capture_uuid", "__company_key", "__capture_host"}
@@ -37,7 +38,7 @@ def run_sync(
 ) -> SyncSummary:
     from dataclasses import replace
 
-    with operation(feature="progress", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
+    with operation(feature="sync", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
         with stage("query_configuration"):
             sessions = load_session_configs(sessions_path)
         summary = sync_workbook(
@@ -47,7 +48,11 @@ def run_sync(
         )
         run.completed = summary.rows_updated
         if summary.site_statuses:
-            write_site_statuses(_site_status_path(excel_path), summary.site_statuses, run.id)
+            try:
+                with stage("site_status_write"):
+                    write_site_statuses(_site_status_path(excel_path), summary.site_statuses, run.id)
+            except Exception as exc:
+                record_exception(exc, issue=SYNC_ISSUES["SITE_STATUS_WRITE_FAILED"])
     return replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
 
 

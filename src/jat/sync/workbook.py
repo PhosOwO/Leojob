@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ from jat.progress.rule_based import fetch_rule_based_applications
 from jat.capture import applications_from_capture, capture_path, load_capture
 from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules
 from jat.core.models import ExcelColumns, RawApplication, SessionConfig
-from jat.executor import DiagnosticError, current_operation, diagnosed, record_issue, record_step, stage
+from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_stage, record_step, recover_issues, stage
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES, display_status
 from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, query_exception
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
@@ -61,7 +62,7 @@ class ApplicationMatch:
         return self.selected.raw_status
 
 
-@diagnosed("progress", "official_sync")
+@diagnosed("sync", "official_sync")
 def sync_workbook(
     workbook_path: Path,
     *,
@@ -105,10 +106,17 @@ def sync_workbook(
     capture_backed_companies: set[str] = set()
     adapter_errors: dict[str, SyncIssue] = {}
     site_statuses: dict[str, dict[str, str]] = {}
-    capture_rules = load_all_rules(builtin_path=builtin_rules_path)
+    try:
+        capture_rules = load_all_rules(builtin_path=builtin_rules_path)
+    except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["BUILTIN_RULES_INVALID"])
+        capture_rules = []
     catalog = default_catalog()
     resolved_by_label: dict[str, str] = {}
     sessions_by_label = _sessions_by_label(sessions)
+
+    if not active_query:
+        record_stage("official_query", "skipped")
 
     for row in range(2, sheet.max_row + 1):
         current_record_uuid = _cell_text(sheet, row, row_uuid_col) or ""
@@ -197,6 +205,7 @@ def sync_workbook(
                                 applications_cache=applications_cache, adapter_errors=adapter_errors,
                             )
                     else:
+                        record_stage("site_query", "skipped", company=resolved_company)
                         issue = PROGRESS_ISSUES["ENDPOINT_UNCONFIGURED"]
                         record_issue(issue, action="保留旧进度和旧更新时间")
                         adapter_errors[resolved_company] = SyncIssue(issue.code, issue.message)
@@ -325,6 +334,8 @@ def sync_workbook(
             except OSError as exc:
                 raise DiagnosticError(SYNC_ISSUES["FILE_ACCESS_DENIED" if isinstance(exc, PermissionError) else "WRITE_FAILED"]) from exc
             record_step("台账保存完成", evidence={"rows_updated": rows_updated})
+    else:
+        record_stage("workbook_write", "skipped")
 
     return SyncSummary(
         workbook_path=workbook_path,
@@ -355,17 +366,20 @@ def _load_manual_capture(
         return
 
     try:
-        applications_cache[resolved_company] = _applications_from_capture_payload(
-            capture=load_capture(capture_file),
-            company=resolved_company,
-            provider=provider,
-            capture_rules=capture_rules,
-        )
+        with stage("capture_parse", company=resolved_company):
+            applications_cache[resolved_company] = _applications_from_capture_payload(
+                capture=load_capture(capture_file),
+                company=resolved_company,
+                provider=provider,
+                capture_rules=capture_rules,
+            )
         capture_backed_companies.add(resolved_company)
     except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None,
+                         company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
             code="CAPTURE_FAILED",
-            message=f"抓包结果不可用：{exc}",
+            message="抓包结果不可用，请重新捕获投递记录",
         )
 
 
@@ -518,7 +532,9 @@ def _try_load_capture_fallback(
             provider=None,
             capture_rules=capture_rules,
         )
-    except Exception:
+    except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None,
+                         company=resolved_company)
         return
 
     capture_backed_companies.add(resolved_company)
@@ -539,10 +555,27 @@ def _applications_from_capture_payload(
     provider: str | None,
     capture_rules: list[CaptureRule],
 ) -> list[RawApplication]:
-    applications, _ = applications_from_rules(capture, company=company, rules=capture_rules)
+    try:
+        with stage("builtin_rule_parse", company=company):
+            applications, _ = applications_from_rules(capture, company=company, rules=capture_rules)
+    except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["ENDPOINT_CONFLICT"] if isinstance(exc, DiagnosticError) else None)
+        applications = []
     if applications:
         return applications
-    return applications_from_capture(capture, company=company, provider=provider)
+    try:
+        with stage("generic_parse", company=company):
+            applications = applications_from_capture(capture, company=company, provider=provider)
+    except DiagnosticError as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["ENDPOINT_CONFLICT"])
+        raise
+    if applications:
+        recover_issues({"capture.ITEMS_PATH_MISMATCH", "capture.RECORDS_PARTIALLY_PARSED",
+                        "capture.JOB_FIELD_MISSING", "capture.STATUS_FIELD_MISSING",
+                        "capture.APPLICATION_ID_MISSING", "capture.ENDPOINT_CONFLICT",
+                        "capture.BUILTIN_RULES_INVALID"},
+                       stage_name="builtin_rule_parse", evidence={"fallback": "generic_parse"}, company=company)
+    return applications
 
 
 def _sessions_by_label(sessions: dict[str, SessionConfig]) -> dict[str, str]:
@@ -593,12 +626,13 @@ def _load_from_session_endpoint(
     adapter_errors: dict[str, SyncIssue],
 ) -> None:
     try:
-        applications_cache[resolved_company] = fetch_rule_based_applications(session)
+        with stage("site_query", company=resolved_company):
+            applications_cache[resolved_company] = fetch_rule_based_applications(session)
     except AdapterSessionError as exc:
         query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
             code="progress.SESSION_MISSING",
-            message=str(exc),
+            message=PROGRESS_ISSUES["SESSION_MISSING"].message,
         )
     except Exception as exc:
         issue = query_exception(exc, company=resolved_company)
@@ -628,24 +662,25 @@ def _load_from_adapter(
         return
 
     try:
-        applications_cache[resolved_company] = adapter.fetch_applications()
+        with stage("site_query", company=resolved_company):
+            applications_cache[resolved_company] = adapter.fetch_applications()
     except AdapterSessionError as exc:
         query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
             code="progress.SESSION_MISSING",
-            message=str(exc),
+            message=PROGRESS_ISSUES["SESSION_MISSING"].message,
         )
     except AdapterNotImplementedError as exc:
         query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
             code="progress.ENDPOINT_UNCONFIGURED",
-            message=str(exc),
+            message=PROGRESS_ISSUES["ENDPOINT_UNCONFIGURED"].message,
         )
     except Exception as exc:
         issue = query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
             code=issue.code,
-            message=issue.message,
+            message=issue.message or "同步失败，请根据本地诊断建议处理后重试",
         )
 
 

@@ -8,7 +8,7 @@ from functools import wraps
 from inspect import signature
 from pathlib import Path
 
-from jat.executor.diagnostics.classify import STORAGE_FAILED, UNEXPECTED, exception_evidence
+from jat.executor.diagnostics.classify import UNEXPECTED, exception_evidence
 from jat.executor.diagnostics.collector import Collector
 from jat.executor.diagnostics.models import DiagnosticError, DiagnosticEvent, IssueSpec
 from jat.executor.diagnostics.sanitize import safe_text, sanitize_evidence
@@ -70,6 +70,37 @@ def record_step(message: str, *, evidence: dict[str, object] | None = None) -> N
     record_issue(IssueSpec("executor.STEP", message, "", severity="info"), evidence=evidence)
 
 
+def record_stage(name: str, outcome: str, *, evidence: dict[str, object] | None = None,
+                company: str | None = None) -> None:
+    """Record a normalized lifecycle event for a named stage."""
+    context = _current.get()
+    if context is None:
+        return
+    token = _current.set(replace(context, stage=name))
+    try:
+        record_issue(IssueSpec(f"executor.STAGE_{outcome.upper()}", f"阶段{ {'started': '开始', 'succeeded': '成功', 'skipped': '跳过', 'recovered': '恢复', 'failed': '失败'}.get(outcome, '更新') }",
+                               "", severity="error" if outcome == "failed" else "info"), evidence={"stage_name": name, **(evidence or {})}, company=company)
+    finally:
+        _current.reset(token)
+
+
+def recover_issues(codes: set[str], *, stage_name: str, evidence: dict[str, object] | None = None,
+                   company: str | None = None) -> int:
+    collector = current_operation()
+    if collector is None:
+        return 0
+    recovered = 0
+    for event in collector.events:
+        failed_stage = event.code == "executor.STAGE_FAILED" and event.evidence.get("stage_name") == stage_name
+        if ((event.code in codes or failed_stage) and not event.resolved
+                and (company is None or event.company == company)):
+            event.resolved = True
+            recovered += 1
+    if recovered:
+        record_stage(stage_name, "recovered", evidence={"recovered_count": recovered, **(evidence or {})}, company=company)
+    return recovered
+
+
 @contextmanager
 def stage(name: str, *, company: str | None = None, record_uuid: str | None = None):
     context = _current.get()
@@ -80,10 +111,11 @@ def stage(name: str, *, company: str | None = None, record_uuid: str | None = No
                                         context.company if company is None else company,
                                         context.record_uuid if record_uuid is None else record_uuid))
     try:
-        record_step("开始处理")
+        record_stage(name, "started")
         yield
+        record_stage(name, "succeeded")
     except Exception as exc:
-        record_exception(exc)
+        record_stage(name, "failed", evidence={"exception_type": type(exc).__name__})
         raise
     finally:
         _current.reset(token)
@@ -125,9 +157,12 @@ def operation(*, feature: str, name: str, directory: Path):
     token = _current.set(ExecutionContext(collector))
     failure = None
     try:
+        record_stage(name, "started")
         yield collector
+        record_stage(name, "succeeded")
     except Exception as exc:
         failure = exc
+        record_stage(name, "failed", evidence={"exception_type": type(exc).__name__})
         # Stage handlers may already have captured the same escaping exception.
         record_exception(exc)
         collector.failed += 1
@@ -138,7 +173,8 @@ def operation(*, feature: str, name: str, directory: Path):
             collector.save()
         except Exception:
             collector.saved = False
-            record_issue(STORAGE_FAILED, action="业务结果不受影响，诊断未保存")
+            # The caller receives diagnostics_saved=False; the failed sink cannot
+            # record its own write failure.
         if failure is not None:
             failure.diagnostics_saved = collector.saved
         _current.reset(token)

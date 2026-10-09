@@ -21,6 +21,7 @@ ISSUES = {
         ("APPLICATION_ENDPOINT_NOT_FOUND", "未识别到个人投递接口", "查看候选接口和字段结构", "error"),
         ("ENDPOINT_CONFLICT", "候选接口的投递结果存在冲突", "核对候选接口的流程与状态", "error"),
         ("ITEMS_PATH_MISMATCH", "规则的数据路径与响应结构不符", "重新识别或修正规则路径", "error"),
+        ("BUILTIN_RULES_INVALID", "本地已验证规则无法读取", "检查本地规则文件并重新识别", "error"),
         ("JOB_FIELD_MISSING", "投递记录缺少可识别的岗位名称", "检查岗位字段路径", "warning"),
         ("APPLICATION_ID_MISSING", "记录缺少可验证的个人申请 ID", "确认接口返回个人投递记录并检查 ID 字段路径", "warning"),
         ("STATUS_FIELD_MISSING", "投递记录缺少可识别的状态字段", "检查状态字段路径", "warning"),
@@ -29,8 +30,9 @@ ISSUES = {
         ("RECORDS_PARTIALLY_PARSED", "部分投递记录无法解析", "检查被跳过记录的结构", "warning"),
         ("RULE_DISCOVERY_FAILED", "新公司规则发现失败", "检查模型配置、调用与返回格式", "error"),
         ("RULE_VALIDATION_FAILED", "新规则未通过本地验证", "修正规则的列表和字段路径", "error"),
+        ("RULE_SAVE_FAILED", "新规则未能保存，但本次解析结果仍可导入", "检查本地规则文件的写入权限", "warning"),
         ("SESSION_IMPORT_FAILED", "会话配置导入失败", "检查 config/sessions.toml 是否可写并重新登录捕获", "error"),
-        ("SITE_STATUS_UPDATE_FAILED", "投递记录已写入，但站点状态未刷新", "检查 Excel 同目录下的 progress.site_status.json 是否可写，然后刷新页面", "warning"),
+        ("SITE_STATUS_UPDATE_FAILED", "Dashboard已更新，站点状态未刷新", "刷新Dashboard；若仍失败，请检查文件权限", "warning"),
     ]
 }
 

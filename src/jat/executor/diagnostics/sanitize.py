@@ -10,7 +10,7 @@ EVIDENCE_KEYS = {
     "items_path", "job_title_path", "status_path", "actual_type", "request_index",
     "requests_seen", "json_responses", "applications_found", "rows_updated", "skipped",
     "candidate_count", "capture_uuid", "raw_status", "source", "failure_kind", "score",
-    "confidence", "status_mapped", "fallback", "parsed_count",
+    "confidence", "status_mapped", "fallback", "parsed_count", "stage_name", "recovered_count",
 }
 
 

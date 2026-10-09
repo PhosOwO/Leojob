@@ -130,7 +130,7 @@ def _build_handler(
                             },
                         )
                     else:
-                        with operation(feature="progress", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
+                        with operation(feature="capture", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
                             with stage("capture_read"):
                                 capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
                                 session_payload = session_payload_from_capture(payload)
@@ -155,7 +155,7 @@ def _build_handler(
             except Exception as exc:
                 batch_id = getattr(exc, "diagnostics_id", "")
                 if not batch_id:
-                    with operation(feature="progress", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
+                    with operation(feature="capture", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
                         with stage("capture_read"):
                             record_exception(exc, issue=ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None)
                             run.failed = 1
