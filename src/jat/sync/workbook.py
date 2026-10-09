@@ -39,6 +39,7 @@ class SyncSummary:
     diagnostics_id: str = ""
     diagnostics_status: str = ""
     diagnostics_saved: bool = True
+    site_statuses: dict[str, dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,7 @@ def sync_workbook(
     applications_cache: dict[str, list[RawApplication]] = {}
     capture_backed_companies: set[str] = set()
     adapter_errors: dict[str, SyncIssue] = {}
+    site_statuses: dict[str, dict[str, str]] = {}
     capture_rules = load_all_rules(builtin_path=builtin_rules_path)
     catalog = default_catalog()
     resolved_by_label: dict[str, str] = {}
@@ -147,7 +149,6 @@ def sync_workbook(
             try:
                 resolved_company = resolved_by_label.get(company_name) or validate_company_key(company_name)
             except ValueError:
-                _write(sheet, row, sync_status_col, f"暂不支持同步：{company_name} 不是有效公司标识")
                 record_issue(CAPTURE_ISSUES["COMPANY_UNCERTAIN"], record_uuid=_cell_text(sheet, row, row_uuid_col), action="保留旧数据")
                 run = current_operation()
                 if run:
@@ -174,21 +175,22 @@ def sync_workbook(
 
             if active_query:
                 with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
-                    if session is not None and session.applications is not None:
-                        _load_from_session_endpoint(
-                            resolved_company=resolved_company, session=session,
-                            applications_cache=applications_cache, adapter_errors=adapter_errors,
-                        )
-                    elif session is not None and session.mode == "manual_query":
+                    if session is not None and session.enabled and session.applications is not None:
+                        if registry.resolve(resolved_company) is not None:
+                            _load_from_adapter(
+                                company_name=resolved_company, resolved_company=resolved_company,
+                                registry=registry, sessions=sessions,
+                                applications_cache=applications_cache, adapter_errors=adapter_errors,
+                            )
+                        else:
+                            _load_from_session_endpoint(
+                                resolved_company=resolved_company, session=session,
+                                applications_cache=applications_cache, adapter_errors=adapter_errors,
+                            )
+                    else:
                         issue = PROGRESS_ISSUES["ENDPOINT_UNCONFIGURED"]
                         record_issue(issue, action="保留旧进度和旧更新时间")
                         adapter_errors[resolved_company] = SyncIssue(issue.code, issue.message)
-                    else:
-                        _load_from_adapter(
-                            company_name=resolved_company, resolved_company=resolved_company,
-                            registry=registry, sessions=sessions,
-                            applications_cache=applications_cache, adapter_errors=adapter_errors,
-                        )
             elif session is not None and session.mode == "manual_query":
                 _load_manual_capture(
                     resolved_company=resolved_company,
@@ -254,6 +256,23 @@ def sync_workbook(
                         adapter_errors=adapter_errors,
                     )
 
+            if active_query:
+                if resolved_company in applications_cache:
+                    site_statuses[resolved_company] = {"status": "queryable", "queried_at": now}
+                elif resolved_company in adapter_errors:
+                    issue_code = adapter_errors[resolved_company].code
+                    status = (
+                        "reauth_required"
+                        if issue_code in {"progress.AUTH_REJECTED", "progress.SESSION_EXPIRED"}
+                        else "not_integrated"
+                        if issue_code == "progress.ENDPOINT_UNCONFIGURED"
+                        else "query_failed"
+                    )
+                    site_statuses[resolved_company] = {
+                        "status": status,
+                        "queried_at": "" if status == "not_integrated" else now,
+                    }
+
             if (
                 resolved_company in applications_cache
                 and resolved_company in capture_backed_companies
@@ -266,7 +285,6 @@ def sync_workbook(
 
         if resolved_company in adapter_errors:
             issue = adapter_errors[resolved_company]
-            _write(sheet, row, sync_status_col, issue.message)
             messages.append(issue.message)
             run = current_operation()
             if run:
@@ -278,7 +296,6 @@ def sync_workbook(
 
         match = _match_applications(applications_cache[resolved_company])
         if match is None:
-            _write(sheet, row, sync_status_col, "官网暂无投递记录")
             with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
                 record_step("官网暂无投递记录，保留历史进度")
             continue
@@ -287,16 +304,6 @@ def sync_workbook(
             _write(sheet, row, job_col, match.selected.job_title)
         with stage("field_validation", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
             _write(sheet, row, raw_col, display_status(match.raw_status))
-        _write(sheet, row, synced_col, now)
-        _write(
-            sheet,
-            row,
-            sync_status_col,
-            _sync_status_for(
-                sessions.get(resolved_company),
-                capture_backed=resolved_company in capture_backed_companies,
-            ),
-        )
         rows_updated += 1
         with stage("workbook_update", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
             record_step("记录已更新", evidence={"source": "official" if active_query else "configured"})
@@ -317,6 +324,7 @@ def sync_workbook(
         rows_updated=rows_updated,
         messages=_unique(messages),
         dry_run=dry_run,
+        site_statuses=site_statuses,
     )
 
 
@@ -650,12 +658,6 @@ def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, column
         ]
     )
     return workbook
-
-
-def _sync_status_for(session: SessionConfig | None, *, capture_backed: bool = False) -> str:
-    if capture_backed or (session is not None and session.mode == "manual_query"):
-        return "已同步"
-    return "已同步"
 
 
 def _read_header(sheet: Worksheet) -> dict[str, int]:

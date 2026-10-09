@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 
 from jat.progress.base import CompanyAdapter
 from jat.core.models import RawApplication, SessionConfig
+from jat.progress.diagnostics import raise_if_login_invalid
 
 DEFAULT_ITEMS_PATH = "data.data.applications"
 DEFAULT_JOB_TITLE_PATH = "jobTitle"
@@ -33,6 +34,7 @@ class DJIAdapter(CompanyAdapter):
         request = urllib.request.Request(url, data=payload, headers=headers, method=method)
         with urllib.request.urlopen(request, timeout=30) as response:
             data = json.loads(response.read().decode("utf-8"))
+        raise_if_login_invalid(data)
 
         items_path = endpoint.items_path or DEFAULT_ITEMS_PATH
         job_title_path = endpoint.job_title_path or DEFAULT_JOB_TITLE_PATH

@@ -72,6 +72,8 @@ with operation(feature="resume", name="analyze", directory=Path("logs")) as run:
 
 Dashboard 不存储或展示诊断详情，也没有 `/api/diagnostics` 读取接口；同步响应只包含批次 ID 和保存状态，不包含诊断事件。其他同步与导入调用方可读取 `diagnostics_id`、`diagnostics_saved` 状态，并按上述路径从本机查看日志。不得将诊断事件内容复制到 Dashboard 响应或展示中。
 
+Dashboard 的站点同步状态由 `assets/progress.site_status.json` 按公司 key 保存，与 Excel 中每条投递的官网进度分开。界面只显示四种归一化状态：没有已启用的查询配置时为「未接入」；查询成功时为「可查询」；只有 HTTP 401 或响应明确指出未登录、登录过期时为「需重新登录」；其他查询异常（包括网络错误和解析失败）为「查询失败」。底层错误码、脱敏证据和 `diagnostics_id` 留在本地诊断日志，不在 Dashboard 展开。
+
 ## 当前边界
 
 统一机制已用于捕获、查询和同步操作，但没有重写全部公司的解析器。通用接口冲突检测依赖共同申请 ID；专用适配器和站点业务码仍需逐步补充精确诊断。身份冲突与完整列约束错误码已定义，后续对应校验接入时使用。插件离线摘要在下次提交时补交，不是实时上报。

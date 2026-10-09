@@ -9,7 +9,7 @@ from jat.core.models import RawApplication, SessionConfig
 from jat.progress.base import AdapterSessionError
 from jat.executor import DiagnosticError, record_issue, record_step, stage
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
-from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES
+from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, raise_if_login_invalid
 
 
 def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication]:
@@ -37,13 +37,9 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
             response_data = json.loads(text)
         except json.JSONDecodeError as exc:
             raise DiagnosticError(CAPTURE_ISSUES["JSON_INVALID"], {"line": exc.lineno, "column": exc.colno}) from exc
+        raise_if_login_invalid(response_data)
         if isinstance(response_data, dict):
-            message = str(response_data.get("message") or response_data.get("msg") or "")
             code = response_data.get("code")
-            if re.search(r"登录.*(过期|失效)|session\s*expired", message, re.I):
-                raise DiagnosticError(PROGRESS_ISSUES["SESSION_EXPIRED"], {"business_code": code})
-            if str(code) == "401" or re.search(r"未登录|请先登录|not\s*login|unauthorized", message, re.I):
-                raise DiagnosticError(PROGRESS_ISSUES["AUTH_REJECTED"], {"business_code": code})
             if response_data.get("success") is False:
                 raise DiagnosticError(PROGRESS_ISSUES["RESPONSE_REJECTED"], {"business_code": code})
 

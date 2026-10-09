@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 from jat.capture.rules import load_builtin_rules
 from jat.company import default_catalog, normalize_company_key
 from jat.progress import build_default_registry
+from jat.progress.site_status import UI_STATUS, read_site_statuses, write_site_statuses
 from jat.core.config import load_session_configs
 from jat.sync import SyncSummary, sync_workbook
 from jat.jd.categories import category_payload, read_jd_categories
@@ -20,7 +21,7 @@ from jat.executor import operation, stage
 from jat.executor.diagnostics.store import default_directory
 from jat.capture.diagnostics import display_status
 
-DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
+DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
 INTERNAL_HEADERS = {"__row_uuid", "__capture_uuid", "__company_key", "__capture_host"}
 
 
@@ -42,6 +43,8 @@ def run_sync(
             sessions=sessions, columns=columns, captures_dir=captures_dir, active_query=True,
         )
         run.completed = summary.rows_updated
+        if summary.site_statuses:
+            write_site_statuses(_site_status_path(excel_path), summary.site_statuses, run.id)
     return replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
 
 
@@ -55,11 +58,16 @@ def read_table(excel_path: Path, sheet_name: str | None) -> dict[str, object]:
     all_headers = [_cell_value(cell.value).strip() for cell in sheet[1]]
     visible_indexes = [index for index, header in enumerate(all_headers) if not _is_internal_header(header)]
     headers = [all_headers[index] for index in visible_indexes]
+    headers = ["上次查询" if header == "上次同步" else header for header in headers]
+    company_key_column = all_headers.index("__company_key") if "__company_key" in all_headers else None
     rows: list[list[str]] = []
+    site_statuses = read_site_statuses(_site_status_path(excel_path))
     for row in sheet.iter_rows(min_row=2, values_only=True):
         values = [_cell_value(row[index] if index < len(row) else "") for index in visible_indexes]
         if any(values):
             _normalize_status_values(headers, values)
+            company_key = _cell_value(row[company_key_column]).strip() if company_key_column is not None and company_key_column < len(row) else ""
+            _apply_site_status(headers, values, site_statuses, company_key=company_key)
             rows.append(values)
 
     return {
@@ -201,11 +209,35 @@ def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
         "sheet_name": summary.sheet_name,
         "rows_seen": summary.rows_seen,
         "rows_updated": summary.rows_updated,
-        "messages": summary.messages,
         "dry_run": summary.dry_run,
         "diagnostics_id": summary.diagnostics_id,
         "diagnostics_saved": summary.diagnostics_saved,
     }
+
+
+def _site_status_path(excel_path: Path) -> Path:
+    return excel_path.with_suffix(".site_status.json")
+
+
+def _apply_site_status(
+    headers: list[str],
+    values: list[str],
+    site_statuses: dict[str, dict[str, str]],
+    *,
+    company_key: str = "",
+) -> None:
+    try:
+        company_index = headers.index("公司")
+        status_index = headers.index("同步状态")
+        last_query_index = headers.index("上次查询")
+    except ValueError:
+        return
+    if max(company_index, status_index, last_query_index) >= len(values):
+        return
+    company = company_key or _resolve_company_key(values[company_index])
+    status = site_statuses.get(company or "")
+    values[status_index] = UI_STATUS[status["status"]] if status else UI_STATUS["not_integrated"]
+    values[last_query_index] = status.get("queried_at", "") if status else ""
 
 
 def _cell_value(value: object) -> str:

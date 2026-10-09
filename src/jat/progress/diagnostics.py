@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from jat.executor import DiagnosticError, IssueSpec, record_exception
 from jat.executor.diagnostics.classify import exception_kind
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
@@ -27,3 +29,21 @@ def query_exception(exc: Exception, *, company: str) -> IssueSpec:
     issue = exc.issue if isinstance(exc, DiagnosticError) else ISSUES.get(kind) or CAPTURE_ISSUES.get(kind)
     event = record_exception(exc, issue=issue, company=company, action="保留旧进度和旧更新时间")
     return issue or IssueSpec("executor.UNEXPECTED_ERROR", event.message if event else "查询异常，原因尚未确认", "查看本地诊断日志", certainty="unknown")
+
+
+def raise_if_login_invalid(response: object) -> None:
+    """Raise only when a structured official response clearly rejects login."""
+    if not isinstance(response, dict):
+        return
+    candidates = [response]
+    if isinstance(response.get("data"), dict):
+        candidates.append(response["data"])
+    for candidate in candidates:
+        code = candidate.get("code")
+        message = str(candidate.get("message") or candidate.get("msg") or "")
+        if re.search(r"(?:登录|会话).{0,8}(?:过期|失效)|session\s*expired", message, re.I):
+            raise DiagnosticError(ISSUES["SESSION_EXPIRED"], {"business_code": code})
+        if str(code).strip() == "401" or re.search(
+            r"未登录|请先登录|请重新登录|not\s*login|unauthorized", message, re.I
+        ):
+            raise DiagnosticError(ISSUES["AUTH_REJECTED"], {"business_code": code})

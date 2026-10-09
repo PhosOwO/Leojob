@@ -1769,10 +1769,9 @@ def html_page() -> str:
         tablePage = 1;
         renderTable(currentTable);
         renderOpportunities();
-        const summary = result.summary;
-        setStatus("已同步", "已同步", "is-success");
+        setStatus("官网进度查询完成", "完成", "is-success");
       } catch (error) {
-        setStatus(error.message, "失败", "is-error");
+        setStatus("查询失败，请稍后重试", "查询失败", "is-error");
       } finally {
         button.disabled = false;
       }
