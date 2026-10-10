@@ -14,7 +14,7 @@ STORAGE_FAILED = IssueSpec("sync.DIAGNOSTIC_SAVE_FAILED", "操作详情保存失
 def exception_kind(exc: Exception) -> str:
     if isinstance(exc, HTTPError):
         return {401: "AUTH_REJECTED", 403: "ACCESS_DENIED", 404: "ENDPOINT_UNAVAILABLE",
-                405: "ENDPOINT_UNAVAILABLE", 410: "ENDPOINT_UNAVAILABLE", 429: "RATE_LIMITED"}.get(exc.code, "RESPONSE_REJECTED")
+                405: "METHOD_NOT_ALLOWED", 410: "ENDPOINT_UNAVAILABLE", 429: "RATE_LIMITED"}.get(exc.code, "RESPONSE_REJECTED")
     if isinstance(exc, json.JSONDecodeError):
         return "JSON_INVALID"
     if isinstance(exc, TimeoutError) or (isinstance(exc, URLError) and isinstance(exc.reason, (TimeoutError, socket.timeout))):

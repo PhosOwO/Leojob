@@ -11,15 +11,16 @@ ISSUES = {
     name: IssueSpec(f"progress.{name}", message, suggestion, certainty=certainty)
     for name, message, suggestion, certainty in [
         ("SESSION_MISSING", "登录配置缺失", "登录官网后重试", "confirmed"),
-        ("AUTH_REJECTED", "登录验证失败", "重新登录后重试", "confirmed"),
+        ("AUTH_REJECTED", "官网拒绝了认证信息，具体原因未确认", "检查官网响应和本地会话配置", "unknown"),
         ("SESSION_EXPIRED", "登录已过期", "重新登录后重试", "confirmed"),
         ("ACCESS_DENIED", "官网拒绝访问", "检查权限或官网提示", "unknown"),
         ("ENDPOINT_UNCONFIGURED", "尚未配置查询接口", "先捕获官网查询接口", "confirmed"),
+        ("METHOD_NOT_ALLOWED", "HTTP 405：官网不接受当前查询请求方式，无法据此判断会话是否过期", "核对最新抓包中的请求地址和方法", "confirmed"),
         ("ENDPOINT_UNAVAILABLE", "查询接口不可用", "重新捕获查询接口", "confirmed"),
         ("RATE_LIMITED", "查询频率受限", "稍后重试", "confirmed"),
         ("REQUEST_TIMEOUT", "查询超时", "检查网络后重试", "confirmed"),
         ("CONNECTION_FAILED", "无法连接官网", "检查网络后重试", "confirmed"),
-        ("RESPONSE_REJECTED", "官网拒绝本次查询", "检查登录状态后重试", "confirmed"),
+        ("RESPONSE_REJECTED", "官网拒绝本次查询，具体原因未确认", "检查官网响应和接口配置", "unknown"),
     ]
 }
 

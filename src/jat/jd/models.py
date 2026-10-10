@@ -31,6 +31,7 @@ class JDMatch:
     requirements: str | None = None
     bonus: str | None = None
     description: str | None = None
+    jd_source: int | None = None
     evidence: list[str] = field(default_factory=list)
     candidates: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)

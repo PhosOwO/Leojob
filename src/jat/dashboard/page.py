@@ -78,7 +78,7 @@ def html_page() -> str:
       top: 20px;
       z-index: 20;
       display: inline-flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
       gap: 12px;
       width: fit-content;
@@ -97,6 +97,7 @@ def html_page() -> str:
     }
     .status-bar.is-visible {
       opacity: 1;
+      pointer-events: auto;
       transform: translate(-50%, 0);
     }
     #status {
@@ -104,6 +105,9 @@ def html_page() -> str:
       color: #24313a;
       font-size: 14px;
       line-height: 1.4;
+      max-width: min(560px, calc(100vw - 100px));
+      text-align: left;
+      white-space: pre-line;
     }
     .status-pill {
       display: none;
@@ -171,6 +175,13 @@ def html_page() -> str:
       color: var(--muted-text);
       font-size: 13px;
     }
+    .capture-preview-body { display: grid; gap: 12px; padding: 16px 18px 18px; }
+    .capture-preview-list { display: grid; gap: 10px; }
+    .capture-preview-item { margin: 0; padding: 12px; border: 1px solid var(--panel-border); border-radius: var(--pico-border-radius); background: #fff; }
+    .capture-preview-item h3 { margin: 0 0 6px; font-size: 14px; }
+    .capture-preview-item p { margin: 4px 0; color: var(--muted-text); font-size: 13px; overflow-wrap: anywhere; }
+    .capture-preview-item pre { margin: 8px 0 0; padding: 10px; background: var(--soft-bg); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #refreshCapturePreviewButton { width: fit-content; margin: 0; }
     .opportunity-body {
       display: grid;
       gap: 14px;
@@ -318,7 +329,9 @@ def html_page() -> str:
       min-height: 28px;
       margin: 0;
       padding: 0;
+      border: 1px solid #d5e0e8;
       border-radius: 7px;
+      background: #fff;
       color: #40535f;
       font-size: 12px;
       font-weight: 600;
@@ -791,6 +804,95 @@ def html_page() -> str:
       color: var(--muted-text);
       font-size: 13px;
     }
+    .sync-status-header {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    th.sync-status-th {
+      overflow: visible;
+      z-index: 4;
+    }
+    .sync-status-filter-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      min-width: 22px;
+      height: 22px;
+      min-height: 22px;
+      margin: 0 0 0 3px;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: #667784;
+      font-size: 12px;
+      line-height: 1;
+      box-shadow: none;
+      cursor: pointer;
+    }
+    .sync-status-filter-toggle:hover,
+    .sync-status-filter-toggle[aria-expanded="true"] {
+      background: #e4edf2;
+      color: #155e75;
+    }
+    .sync-status-filter-toggle.is-filtered {
+      background: #e3f1f3;
+      color: #155e75;
+    }
+    .sync-status-menu {
+      position: absolute;
+      top: calc(100% + 7px);
+      left: 0;
+      z-index: 10;
+      display: grid;
+      gap: 2px;
+      width: 156px;
+      min-width: 156px;
+      max-width: calc(100vw - 32px);
+      box-sizing: border-box;
+      padding: 5px;
+      border: 1px solid #dce5eb;
+      border-radius: 9px;
+      background: #fff;
+      box-shadow: 0 8px 22px rgba(24, 42, 54, 0.16);
+    }
+    .sync-status-menu[hidden] {
+      display: none;
+    }
+    .sync-status-menu button {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      min-height: 34px;
+      margin: 0;
+      padding: 6px 9px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #293943;
+      text-align: left;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: none;
+    }
+    .sync-status-menu button:hover {
+      background: #f1f6f8;
+      color: #155e75;
+    }
+    .sync-status-menu button[aria-checked="true"] {
+      background: #eaf3f5;
+      color: #155e75;
+      font-weight: 700;
+    }
+    .sync-status-menu-check {
+      width: 14px;
+      color: #155e75;
+      text-align: center;
+      font-size: 12px;
+    }
     .table-wrap {
       overflow: auto;
       background: #fff;
@@ -809,7 +911,10 @@ def html_page() -> str:
       vertical-align: middle;
       font-size: 14px;
       line-height: 1.35;
-      overflow-wrap: anywhere;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 34ch;
     }
     th {
       position: sticky;
@@ -831,33 +936,38 @@ def html_page() -> str:
       align-items: center;
       justify-content: center;
       border: 0;
-      background: var(--soft-bg);
-      color: var(--muted-text);
-      width: 28px;
-      min-width: 28px;
-      height: 28px;
-      min-height: 28px;
+      background: transparent;
+      color: #526573;
+      appearance: none;
+      border-radius: 0;
+      width: 16px;
+      min-width: 16px;
+      height: 20px;
+      min-height: 20px;
       margin: 0;
       padding: 0;
-      border-radius: 999px;
       font-weight: 700;
-      font-size: 15px;
-      line-height: 28px;
+      font-size: 13px;
+      line-height: 20px;
       box-shadow: none;
     }
+    .jd-toggle:hover { background: transparent; color: #155e75; }
+    .jd-toggle:focus-visible { outline: 2px solid #3b82a0; outline-offset: 2px; }
     .jd-toggle.has-match {
       color: #155e75;
     }
     .jd-toggle[aria-expanded="true"] {
-      background: #e7f1f4;
+      background: transparent;
       color: #155e75;
     }
     .job-cell {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
+      min-width: 0;
+      white-space: nowrap;
     }
-    .job-cell .job-title { flex: 1 1 auto; }
+    .job-cell .job-title { flex: 1 1 auto; max-width: 42ch; }
     .company-input {
       display: block;
       width: 100%;
@@ -879,7 +989,13 @@ def html_page() -> str:
       background: #fff;
       outline: none;
     }
-    .row-actions { white-space: nowrap; }
+    .row-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
     .row-actions button {
       display: inline-flex;
       align-items: center;
@@ -898,7 +1014,13 @@ def html_page() -> str:
     }
     .row-actions button:disabled { opacity: 0.65; cursor: wait; }
     .row-actions button:hover { background: #f3fafc; }
-    .site-state { display: grid; justify-items: start; gap: 4px; }
+    .row-actions .delete-record {
+      min-height: 32px;
+      padding: 0 10px;
+      color: #a33d36;
+      font-size: 13px;
+    }
+    .site-state { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
     .site-state-label {
       display: inline-flex;
       border-radius: 999px;
@@ -914,13 +1036,19 @@ def html_page() -> str:
     .job-title {
       min-width: 0;
       line-height: 1.45;
-      overflow-wrap: anywhere;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .job-cell .jd-toggle {
       flex: 0 0 auto;
     }
     .jd-panel-cell {
       padding: 0;
+      max-width: none;
+      overflow: visible;
+      white-space: normal;
+      text-overflow: clip;
       background: #fbfcfd;
     }
     .jd-panel {
@@ -1026,7 +1154,7 @@ def html_page() -> str:
       .annotation-workspace {
         grid-template-columns: 1fr;
       }
-      .job-cell .jd-toggle { width: 28px; }
+      .job-cell .job-title { max-width: 30ch; }
       .jd-grid { grid-template-columns: 1fr; }
       .jd-panel-header { flex-direction: column; }
       .jd-link { align-self: flex-start; }
@@ -1049,6 +1177,7 @@ def html_page() -> str:
       <button id="progressTab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="progressPanel">投递进度</button>
       <button id="opportunitiesTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="opportunitiesPanel">行业机会</button>
       <button id="resumeTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="resumePanel">简历分析</button>
+      <button id="capturePreviewTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="capturePreviewPanel">抓包检查</button>
     </nav>
     <section id="progressPanel" class="dashboard-panel tab-panel" aria-labelledby="progressTab" role="tabpanel">
       <div class="panel-header">
@@ -1070,6 +1199,13 @@ def html_page() -> str:
           <button id="tableNextPage" type="button" aria-label="下一页">›</button>
         </div>
       </nav>
+    </section>
+    <section id="capturePreviewPanel" class="dashboard-panel tab-panel" aria-labelledby="capturePreviewTab" role="tabpanel" hidden>
+      <div class="panel-header"><div><h2>抓包规则预览</h2><p>只读取本地抓包；显示接口结构和字段覆盖，不展示请求头、请求体或响应值，也不会导入数据。</p></div></div>
+      <div class="capture-preview-body">
+        <button id="refreshCapturePreviewButton" type="button">刷新预览</button>
+        <div id="capturePreviewList" class="capture-preview-list" aria-live="polite"><p>点击“刷新预览”检查本地抓包。</p></div>
+      </div>
     </section>
     <section id="opportunitiesPanel" class="dashboard-panel tab-panel" aria-labelledby="opportunitiesTab" role="tabpanel" hidden>
         <div class="panel-header">
@@ -1137,13 +1273,18 @@ def html_page() -> str:
     const TABLE_PAGE_SIZE = 10;
     const statusEl = document.querySelector("#status");
     const statusPill = document.querySelector("#statusPill");
+    const statusBar = statusEl.closest(".status-bar");
     const button = document.querySelector("#syncButton");
     const progressTab = document.querySelector("#progressTab");
     const opportunitiesTab = document.querySelector("#opportunitiesTab");
     const resumeTab = document.querySelector("#resumeTab");
+    const capturePreviewTab = document.querySelector("#capturePreviewTab");
     const progressPanel = document.querySelector("#progressPanel");
     const opportunitiesPanel = document.querySelector("#opportunitiesPanel");
     const resumePanel = document.querySelector("#resumePanel");
+    const capturePreviewPanel = document.querySelector("#capturePreviewPanel");
+    const refreshCapturePreviewButton = document.querySelector("#refreshCapturePreviewButton");
+    const capturePreviewList = document.querySelector("#capturePreviewList");
     const opportunityCount = document.querySelector("#opportunityCount");
     const opportunitySummary = document.querySelector("#opportunitySummary");
     const opportunitySearch = document.querySelector("#opportunitySearch");
@@ -1185,21 +1326,83 @@ def html_page() -> str:
     let activeBatch = "全部批次";
     let opportunityPage = 1;
     let tablePage = 1;
+    let activeSyncStatus = "";
+    let syncStatusMenuOpen = false;
     let currentTable = { headers: [], rows: [] };
     let expandedKey = "";
     let statusTimer = 0;
+    let statusHideDeadline = 0;
+    let statusRemaining = 0;
+    let statusPaused = false;
+    let statusHovering = false;
+    let statusFocused = false;
 
     function showTab(name) {
       const showingProgress = name === "progress";
       const showingOpportunities = name === "opportunities";
       const showingResume = name === "resume";
+      const showingCapturePreview = name === "capture-preview";
       progressTab.setAttribute("aria-selected", String(showingProgress));
       opportunitiesTab.setAttribute("aria-selected", String(showingOpportunities));
       resumeTab.setAttribute("aria-selected", String(showingResume));
+      capturePreviewTab.setAttribute("aria-selected", String(showingCapturePreview));
       progressPanel.hidden = !showingProgress;
       opportunitiesPanel.hidden = !showingOpportunities;
       resumePanel.hidden = !showingResume;
+      capturePreviewPanel.hidden = !showingCapturePreview;
       button.hidden = !showingProgress;
+    }
+
+    async function loadCapturePreview() {
+      capturePreviewList.replaceChildren(Object.assign(document.createElement("p"), { textContent: "正在检查本地抓包…" }));
+      refreshCapturePreviewButton.disabled = true;
+      try {
+        const response = await fetch("/api/capture-preview");
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "预览读取失败");
+        capturePreviewList.replaceChildren();
+        if (!result.captures.length) {
+          capturePreviewList.append(Object.assign(document.createElement("p"), { textContent: "没有找到 latest 抓包文件。" }));
+          return;
+        }
+        for (const capture of result.captures) {
+          const card = document.createElement("article");
+          card.className = "capture-preview-item";
+          const title = document.createElement("h3");
+          title.textContent = capture.readable ? `${capture.company || capture.capture} · ${capture.capture}` : `${capture.capture} · 无法读取`;
+          card.append(title);
+          if (!capture.readable) { capturePreviewList.append(card); continue; }
+          const count = document.createElement("p");
+          count.textContent = `请求 ${capture.requests} 条；个人投递候选 ${capture.candidates.length} 条`;
+          card.append(count);
+          if (!capture.candidates.length) {
+            const empty = document.createElement("p");
+            empty.textContent = "未发现带响应数据的个人投递候选接口。";
+            card.append(empty);
+          }
+          for (const candidate of capture.candidates) {
+            const endpoint = document.createElement("p");
+            endpoint.textContent = `${candidate.method} ${candidate.path} · HTTP ${candidate.http_status ?? "未知"} · 响应${candidate.response_present ? "完整" : "缺失"}`;
+            card.append(endpoint);
+            const details = document.createElement("pre");
+            const arrays = (candidate.arrays || []).map(item => `${item.path}: ${item.count} 条 [${item.sample_fields.join(", ")}]`);
+            const lines = [`顶层字段：${(candidate.response_top_level || []).join(", ") || "无"}`, ...arrays];
+            if (candidate.rule) {
+              lines.push(`规则列表：${candidate.rule.items_path}；记录 ${candidate.records}，解析 ${candidate.parsed}，跳过 ${candidate.skipped}`);
+              for (const [field, amount] of Object.entries(candidate.field_coverage || {})) lines.push(`${field}字段：${amount}/${candidate.records}`);
+            } else {
+              lines.push("未匹配当前内置规则");
+            }
+            details.textContent = lines.join("\\n");
+            card.append(details);
+          }
+          capturePreviewList.append(card);
+        }
+      } catch (_error) {
+        capturePreviewList.replaceChildren(Object.assign(document.createElement("p"), { textContent: "读取预览失败，请确认本地 Dashboard 可用。" }));
+      } finally {
+        refreshCapturePreviewButton.disabled = false;
+      }
     }
 
     async function loadDashboard() {
@@ -1218,7 +1421,7 @@ def html_page() -> str:
       currentTable = tableResult.table;
       tablePage = 1;
       renderTable(currentTable);
-      setStatus("表格已读取", "已读取", "is-success");
+      setStatus("数据已加载", "已加载", "is-success");
     }
 
     async function loadOpportunities() {
@@ -1842,16 +2045,76 @@ def html_page() -> str:
       setStatus("同步中...", "同步中", "");
       try {
         const response = await fetch("/api/sync", { method: "POST" });
-        const result = await response.json();
-        if (!result.ok) throw new Error(result.error || "同步失败");
+        let result = await response.json();
+        if (!response.ok || !result.ok) {
+          const error = new Error(result.error || "同步失败");
+          error.diagnosticsSaved = result.diagnostics_saved;
+          error.diagnosticsId = result.diagnostics_id;
+          throw error;
+        }
+        if (result.job_id) {
+          const jobId = result.job_id;
+          while (true) {
+            await new Promise(resolve => window.setTimeout(resolve, 650));
+            const pollResponse = await fetch(`/api/sync/jobs/${encodeURIComponent(jobId)}`);
+            const pollResult = await pollResponse.json();
+            if (!pollResponse.ok || !pollResult.ok) throw new Error(pollResult.error || "无法读取同步进度");
+            const job = pollResult.job;
+            if (job.state === "completed") {
+              result = { ok: true, ...job.result };
+              break;
+            }
+            if (job.state === "failed") {
+              const error = new Error(job.error || "同步失败");
+              error.diagnosticsSaved = job.diagnostics_saved;
+              error.diagnosticsId = job.diagnostics_id;
+              throw error;
+            }
+            const progress = job.progress || {};
+            const done = Number(progress.completed || 0);
+            const total = Number(progress.total || 0);
+            const company = progress.company ? `：${progress.company}` : "";
+            setStatus(
+              total ? `正在并发查询 ${done}/${total} 家公司${company}` : "正在准备同步任务…",
+              "同步中", ""
+            );
+          }
+        }
         jdMatches = result.jd_matches.matches || [];
         currentTable = result.table;
         tablePage = 1;
         renderTable(currentTable);
         renderOpportunities();
-        setStatus("官网进度查询完成", "完成", "is-success");
+        const status = result.summary?.result_status || "success";
+        const partial = status === "partial" || status === "warning";
+        const failed = status === "failed";
+        const logMissing = result.summary?.diagnostics_saved === false;
+        const failures = result.summary?.failure_details || [];
+        const issueDetails = failures.length
+          ? failures.slice(0, 4).map(item => `• ${item.company}：${item.category}（${item.message}）`).join(String.fromCharCode(10))
+          : (result.summary?.messages || []).slice(0, 4).map(item => `• ${item}`).join(String.fromCharCode(10));
+        const issueSuffix = issueDetails ? `\n失败原因：\n${issueDetails}` : "";
+        const statusMessage = failed ? (logMissing
+            ? "同步失败，没有查询结果写入；原进度已保留，诊断日志也未保存。"
+            : "同步失败，没有查询结果写入；原进度已保留。请查看本地诊断日志。")
+            : partial ? (logMissing
+            ? "同步部分完成，成功结果已保存；日志未保存，请检查本机存储。"
+            : "同步部分完成，成功结果已保存；失败项目保留原值。请查看本地诊断日志。")
+            : (logMissing
+              ? "数据库已更新，但诊断日志未保存；请检查本机存储。"
+              : "官网进度查询完成，数据库已更新。");
+        setStatus(
+          statusMessage + (failed || partial ? issueSuffix : ""),
+          failed ? "同步失败" : partial ? "部分完成" : logMissing ? "已更新" : "完成",
+          failed ? "is-error" : partial || logMissing ? "is-warning" : "is-success"
+        );
       } catch (error) {
-        setStatus("查询失败，请稍后重试", "查询失败", "is-error");
+        const message = error.diagnosticsSaved === true
+          ? "同步失败，详情已记入本地日志。"
+          : error.diagnosticsSaved === false
+            ? "同步失败，日志未能保存；请检查本地存储。"
+            : "无法连接本地助手，请确认 Dashboard 正在运行。";
+        setStatus(message, "同步失败", "is-error");
       } finally {
         button.disabled = false;
       }
@@ -2017,6 +2280,13 @@ def html_page() -> str:
     function renderTable(table) {
       tableHead.replaceChildren();
       tableBody.replaceChildren();
+      const statusIndex = (table.headers || []).indexOf("同步状态");
+      const availableStatuses = [...new Set((table.rows || []).map(values => String(values[statusIndex] || "未接入")))]
+        .sort((left, right) => left.localeCompare(right, "zh-CN"));
+      if (!availableStatuses.includes(activeSyncStatus) && activeSyncStatus) {
+        activeSyncStatus = "";
+        syncStatusMenuOpen = false;
+      }
       table = visibleTable(table);
       const totalPages = Math.max(1, Math.ceil(table.rows.length / TABLE_PAGE_SIZE));
       tablePage = Math.min(Math.max(1, tablePage), totalPages);
@@ -2027,7 +2297,56 @@ def html_page() -> str:
       const headerRow = document.createElement("tr");
       for (const header of table.headers) {
         const th = document.createElement("th");
-        th.textContent = header;
+        if (header === "同步状态") {
+          th.classList.add("sync-status-th");
+          const label = document.createElement("div");
+          label.className = "sync-status-header";
+          const text = document.createElement("span");
+          text.textContent = header;
+          const toggle = document.createElement("button");
+          toggle.className = "sync-status-filter-toggle";
+          if (activeSyncStatus) toggle.classList.add("is-filtered");
+          toggle.type = "button";
+          toggle.textContent = "▾";
+          toggle.title = activeSyncStatus ? `按同步状态筛选：${activeSyncStatus}` : "按同步状态筛选";
+          toggle.setAttribute("aria-label", toggle.title);
+          toggle.setAttribute("aria-haspopup", "true");
+          toggle.setAttribute("aria-expanded", String(syncStatusMenuOpen));
+          toggle.addEventListener("click", event => {
+            event.stopPropagation();
+            syncStatusMenuOpen = !syncStatusMenuOpen;
+            renderTable(currentTable);
+          });
+          const menu = document.createElement("div");
+          menu.className = "sync-status-menu";
+          menu.setAttribute("role", "menu");
+          menu.hidden = !syncStatusMenuOpen;
+          const options = [{ label: "全部状态", value: "" }, ...availableStatuses.map(status => ({ label: status, value: status }))];
+          for (const option of options) {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.setAttribute("role", "menuitemradio");
+            item.setAttribute("aria-checked", String(activeSyncStatus === option.value));
+            const check = document.createElement("span");
+            check.className = "sync-status-menu-check";
+            check.textContent = activeSyncStatus === option.value ? "✓" : "";
+            const optionLabel = document.createElement("span");
+            optionLabel.textContent = option.label;
+            item.append(check, optionLabel);
+            item.addEventListener("click", event => {
+              event.stopPropagation();
+              activeSyncStatus = option.value;
+              syncStatusMenuOpen = false;
+              tablePage = 1;
+              renderTable(currentTable);
+            });
+            menu.appendChild(item);
+          }
+          label.append(text, toggle, menu);
+          th.appendChild(label);
+        } else {
+          th.textContent = header;
+        }
         th.style.width = `${columnWeight(header, table.headers)}%`;
         headerRow.appendChild(th);
       }
@@ -2042,14 +2361,14 @@ def html_page() -> str:
         const cell = document.createElement("td");
         cell.className = "empty";
         cell.colSpan = Math.max(table.headers.length + 1, 1);
-        cell.textContent = "暂无投递行";
+        cell.textContent = activeSyncStatus ? "没有符合此同步状态的记录" : "暂无投递行";
         row.appendChild(cell);
         tableBody.appendChild(row);
         return;
       }
 
       visibleRows.forEach((values, pageIndex) => {
-        const originalIndex = start + pageIndex;
+        const originalIndex = table.rowIndexes[start + pageIndex];
         const rowKey = rowIdentity(table.headers, values, originalIndex);
         const match = findMatch(table.headers, values);
         const row = document.createElement("tr");
@@ -2060,11 +2379,12 @@ def html_page() -> str:
           if (table.headers[valueIndex] === "公司") {
             td.appendChild(renderCompanyCell(value, originalIndex));
           } else if (table.headers[valueIndex] === "岗位") {
-            td.appendChild(renderJobCell(value, table, rowKey, match));
+            td.appendChild(renderJobCell(value, rowKey, match));
           } else if (table.headers[valueIndex] === "同步状态") {
-            td.appendChild(renderSiteState(value, table.lastQueries?.[originalIndex] || ""));
+            td.appendChild(renderSiteState(value, table.lastQueries?.[start + pageIndex] || ""));
           } else {
             td.textContent = value;
+            if (value) td.title = value;
           }
           row.appendChild(td);
         });
@@ -2112,16 +2432,50 @@ def html_page() -> str:
         query.title = "只查询并更新这条投递记录";
         query.addEventListener("click", () => queryRecordStatus(recordUuid, query));
         actions.appendChild(query);
-        return actions;
+      } else if (siteUrl) {
+        const login = document.createElement("button");
+        login.type = "button";
+        login.textContent = "登录并更新";
+        login.title = "在 Chrome 中打开官网；登录并浏览投递记录时自动采集并尝试更新";
+        login.addEventListener("click", () => startLoginCapture(siteUrl, companyKey, login));
+        actions.appendChild(login);
       }
-      if (!siteUrl) return actions;
-      const login = document.createElement("button");
-      login.type = "button";
-      login.textContent = "登录并更新";
-      login.title = "在 Chrome 中打开官网；登录并浏览投递记录时自动采集并尝试更新";
-      login.addEventListener("click", () => startLoginCapture(siteUrl, companyKey, login));
-      actions.appendChild(login);
+      if (recordUuid) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "delete-record";
+        remove.textContent = "删除";
+        remove.title = "删除这条当前投递记录";
+        remove.setAttribute("aria-label", "删除投递记录");
+        remove.addEventListener("click", () => deleteRecord(recordUuid, remove));
+        actions.appendChild(remove);
+      }
       return actions;
+    }
+
+    async function deleteRecord(recordUuid, buttonEl) {
+      const rowIndex = currentTable?.row_uuids?.indexOf(recordUuid) ?? -1;
+      const row = rowIndex >= 0 ? currentTable.rows[rowIndex] : [];
+      const company = valueByHeader(currentTable.headers, row, "公司") || "该公司";
+      if (!window.confirm(`确定删除${company}的当前投递记录吗？`)) return;
+      buttonEl.disabled = true;
+      try {
+        const response = await fetch("/api/table/delete", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ record_uuid: recordUuid }),
+        });
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "删除失败");
+        jdMatches = result.jd_matches.matches || [];
+        currentTable = result.table;
+        tablePage = Math.min(tablePage, Math.max(1, Math.ceil(currentTable.rows.length / TABLE_PAGE_SIZE)));
+        renderTable(currentTable);
+        renderOpportunities();
+        setStatus(`${company}的记录已删除。`, "已删除", "is-success");
+      } catch (error) {
+        buttonEl.disabled = false;
+        setStatus(error.message || "删除失败", "失败", "is-error");
+      }
     }
 
     async function queryRecordStatus(recordUuid, buttonEl) {
@@ -2146,7 +2500,7 @@ def html_page() -> str:
           ? result.table.rows?.[queriedIndex]?.[statusIndex]
           : "";
         if (queryState === "查询失败") {
-          setStatus("当前配置查询失败；可重新登录官网并通过「登录并更新」重新采集。", "查询失败", "is-error");
+          setStatus("当前查询失败，进度保持原值。请查看本地诊断日志确认原因。", "查询失败", "is-error");
           return;
         }
         setStatus(
@@ -2242,7 +2596,7 @@ def html_page() -> str:
       if (lastQuery) {
         const detail = document.createElement("span");
         detail.className = "site-state-detail";
-        detail.textContent = `最近查询 ${lastQuery}`;
+        detail.textContent = `更新于 ${lastQuery}`;
         wrap.appendChild(detail);
       }
       return wrap;
@@ -2336,12 +2690,13 @@ def html_page() -> str:
       }
     }
 
-    function renderJobCell(value, table, rowKey, match) {
+    function renderJobCell(value, rowKey, match) {
       const wrap = document.createElement("div");
       wrap.className = "job-cell";
       const title = document.createElement("span");
       title.className = "job-title";
       title.textContent = value;
+      title.title = value;
 
       const toggle = document.createElement("button");
       toggle.className = "jd-toggle";
@@ -2350,13 +2705,14 @@ def html_page() -> str:
       const isExpanded = expandedKey === rowKey;
       toggle.textContent = isExpanded ? "▾" : "▸";
       toggle.setAttribute("aria-expanded", String(isExpanded));
-      toggle.title = match ? "查看 JD" : "暂无 JD 匹配";
+      toggle.title = isExpanded ? "收起 JD" : match ? "展开 JD" : "展开 JD 状态";
+      toggle.setAttribute("aria-label", isExpanded ? "收起 JD" : "展开 JD");
       toggle.addEventListener("click", () => {
         expandedKey = expandedKey === rowKey ? "" : rowKey;
-        renderTable(table);
+        renderTable(currentTable);
       });
-      wrap.appendChild(title);
       wrap.appendChild(toggle);
+      wrap.appendChild(title);
       return wrap;
     }
 
@@ -2377,8 +2733,34 @@ def html_page() -> str:
       if (!match) {
         const empty = document.createElement("p");
         empty.className = "jd-text";
-        empty.textContent = "还没有 JD 匹配结果。可以先运行 collect-jds 生成 config/jd/jd_matches.json。";
+        empty.textContent = jdMatches.length
+          ? "暂无该岗位的 JD 匹配结果。"
+          : "暂无 JD 匹配数据。运行 collect-jds 生成匹配结果。";
         panel.appendChild(empty);
+        return panel;
+      }
+
+      if (match.status === "not_found" || match.status === "error" || match.status === "matched_application_only") {
+        const status = document.createElement("p");
+        status.className = "jd-text";
+        status.textContent = match.status === "matched_application_only"
+          ? "已找到投递岗位，但还没有 JD 正文。"
+          : match.status === "error"
+            ? "JD 获取失败，请重新运行 collect-jds。"
+            : "没有找到匹配的 JD。";
+        panel.appendChild(status);
+        if (match.candidates?.length) {
+          const candidate = match.candidates[0];
+          if (candidate.title) appendSection(panel, "相近岗位", candidate.title);
+        }
+        return panel;
+      }
+
+      if (match.status === "ambiguous") {
+        const status = document.createElement("p");
+        status.className = "jd-text";
+        status.textContent = "找到多个相近岗位，暂时无法确认匹配结果。";
+        panel.appendChild(status);
         return panel;
       }
 
@@ -2459,6 +2841,12 @@ def html_page() -> str:
       const headers = table.headers || [];
       const combinesSiteState = headers.includes("同步状态") && headers.includes("上次查询");
       const lastQueryIndex = headers.indexOf("上次查询");
+      const syncStatusIndex = headers.indexOf("同步状态");
+      const sourceRows = table.rows || [];
+      const rowIndexes = sourceRows
+        .map((values, index) => ({ values, index }))
+        .filter(({ values }) => !activeSyncStatus || syncStatusIndex < 0 || String(values[syncStatusIndex] || "未接入") === activeSyncStatus)
+        .map(({ index }) => index);
       const visibleIndexes = headers
         .map((header, index) => ({ header: String(header || "").trim(), index }))
         .filter(item => !item.header.startsWith("__") && !(combinesSiteState && item.header === "上次查询"))
@@ -2466,8 +2854,9 @@ def html_page() -> str:
       return {
         ...table,
         headers: visibleIndexes.map(index => String(headers[index] || "").trim()),
-        rows: (table.rows || []).map(values => visibleIndexes.map(index => values[index] || "")),
-        lastQueries: combinesSiteState ? (table.rows || []).map(values => values[lastQueryIndex] || "") : [],
+        rows: rowIndexes.map(rowIndex => visibleIndexes.map(index => sourceRows[rowIndex][index] || "")),
+        rowIndexes,
+        lastQueries: combinesSiteState ? rowIndexes.map(rowIndex => sourceRows[rowIndex][lastQueryIndex] || "") : [],
       };
     }
 
@@ -2490,17 +2879,52 @@ def html_page() -> str:
       statusPill.textContent = label;
       statusPill.className = "status-pill";
       if (stateClass) statusPill.classList.add(stateClass);
-      statusEl.closest(".status-bar").classList.add("is-visible");
+      statusBar.classList.add("is-visible");
       window.clearTimeout(statusTimer);
-      statusTimer = window.setTimeout(() => {
-        statusEl.closest(".status-bar").classList.remove("is-visible");
-      }, stateClass === "is-error" ? 5200 : 2800);
+      statusRemaining = stateClass === "is-error" ? 7000 : 3600;
+      scheduleStatusHide();
     }
 
+    function scheduleStatusHide() {
+      window.clearTimeout(statusTimer);
+      if (statusPaused) return;
+      statusHideDeadline = Date.now() + statusRemaining;
+      statusTimer = window.setTimeout(() => statusBar.classList.remove("is-visible"), statusRemaining);
+    }
+
+    function pauseStatusHide() {
+      if (statusPaused) return;
+      statusPaused = true;
+      statusRemaining = Math.max(0, statusHideDeadline - Date.now());
+      window.clearTimeout(statusTimer);
+    }
+
+    function resumeStatusHide() {
+      if (!statusPaused) return;
+      statusPaused = false;
+      scheduleStatusHide();
+    }
+
+    function refreshStatusPause() {
+      if (statusHovering || statusFocused) pauseStatusHide();
+      else resumeStatusHide();
+    }
+
+    statusBar.addEventListener("mouseenter", () => { statusHovering = true; refreshStatusPause(); });
+    statusBar.addEventListener("mouseleave", () => { statusHovering = false; refreshStatusPause(); });
+    statusBar.addEventListener("focusin", () => { statusFocused = true; refreshStatusPause(); });
+    statusBar.addEventListener("focusout", event => {
+      if (!statusBar.contains(event.relatedTarget)) {
+        statusFocused = false;
+        refreshStatusPause();
+      }
+    });
     button.addEventListener("click", syncNow);
     progressTab.addEventListener("click", () => showTab("progress"));
     opportunitiesTab.addEventListener("click", () => showTab("opportunities"));
     resumeTab.addEventListener("click", () => showTab("resume"));
+    capturePreviewTab.addEventListener("click", () => showTab("capture-preview"));
+    refreshCapturePreviewButton.addEventListener("click", loadCapturePreview);
     opportunitySearch.addEventListener("input", () => {
       opportunityPage = 1;
       renderOpportunities();
@@ -2516,6 +2940,18 @@ def html_page() -> str:
     tablePrevPage.addEventListener("click", () => {
       tablePage = Math.max(1, tablePage - 1);
       renderTable(currentTable);
+    });
+    document.addEventListener("click", event => {
+      if (syncStatusMenuOpen && !event.target.closest(".sync-status-header")) {
+        syncStatusMenuOpen = false;
+        renderTable(currentTable);
+      }
+    });
+    document.addEventListener("keydown", event => {
+      if (syncStatusMenuOpen && event.key === "Escape") {
+        syncStatusMenuOpen = false;
+        renderTable(currentTable);
+      }
     });
     tableNextPage.addEventListener("click", () => {
       tablePage += 1;

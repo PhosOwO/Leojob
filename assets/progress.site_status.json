@@ -1,52 +1,12 @@
 {
-  "tencent": {
-    "status": "queryable",
-    "queried_at": "2026-10-09 17:22:03",
-    "diagnostics_id": "b980db33-f3eb-4087-8560-feea86a052af"
-  },
   "netease": {
     "status": "queryable",
-    "queried_at": "2026-10-09 17:30:09",
-    "diagnostics_id": "e1cc42f1-636e-428f-ae49-af43096e1c08"
-  },
-  "kuaishou": {
-    "status": "queryable",
-    "queried_at": "2026-10-09 17:22:03",
-    "diagnostics_id": "b980db33-f3eb-4087-8560-feea86a052af"
-  },
-  "jd": {
-    "status": "not_integrated",
-    "queried_at": "",
-    "diagnostics_id": "b980db33-f3eb-4087-8560-feea86a052af"
-  },
-  "dji": {
-    "status": "queryable",
-    "queried_at": "2026-10-09 17:42:29",
-    "diagnostics_id": "38cd6f54-7c33-4a7d-b06d-a0c0f5151ef5"
-  },
-  "pddglobalhr": {
-    "status": "queryable",
-    "queried_at": "2026-10-09 17:43:38",
-    "diagnostics_id": "ec1653c4-6846-4d69-b890-5772da4903ca"
-  },
-  "bilibili": {
-    "status": "not_integrated",
-    "queried_at": "",
-    "diagnostics_id": "b980db33-f3eb-4087-8560-feea86a052af"
+    "queried_at": "2026-10-09 23:50:55",
+    "diagnostics_id": "eb8cd1e7-7886-4922-aba1-eaab6adf36ff"
   },
   "meituan": {
     "status": "queryable",
-    "queried_at": "2026-10-09 17:47:54",
-    "diagnostics_id": "9cf095fb-769e-4eee-a4e3-0c857effa42c"
-  },
-  "dewu": {
-    "status": "not_integrated",
-    "queried_at": "",
-    "diagnostics_id": "b980db33-f3eb-4087-8560-feea86a052af"
-  },
-  "xiaomi-jobs-f-mioffice-cn": {
-    "status": "query_failed",
-    "queried_at": "2026-10-09 17:22:03",
-    "diagnostics_id": "b980db33-f3eb-4087-8560-feea86a052af"
+    "queried_at": "2026-10-09 23:55:51",
+    "diagnostics_id": "bca40f63-9c87-4172-9898-252df71e52ee"
   }
 }

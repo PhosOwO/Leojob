@@ -252,12 +252,14 @@ async function refreshAutoSession(tabId) {
   if (!cookieHeader) return;
 
   const helperUrl = DEFAULT_HELPER_URL;
+  await verifyHelperAndDashboard(helperUrl, tabId);
   const token = await requestHelperToken(helperUrl);
   const response = await fetch(`${helperUrl}/import-session`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-job-application-tracker-token": token
+      "x-job-application-tracker-token": token,
+      "x-jat-protocol-version": "2"
     },
     body: JSON.stringify({
       company: session.company,
@@ -266,7 +268,10 @@ async function refreshAutoSession(tabId) {
       headers: { cookie: cookieHeader, "user-agent": navigator.userAgent }
     })
   });
-  if (!response.ok) throw new Error("Local session refresh failed");
+  const result = await readJsonResponse(response);
+  if (!response.ok || result.session_status !== "saved" || result.diagnostics_status !== "success") {
+    throw new Error(result.error || "Local session refresh failed; check the local diagnostics");
+  }
 }
 
 async function startCapture(tabId) {
@@ -372,17 +377,14 @@ async function autoImportCapture(tabId) {
       pageUrl: tab.url || "",
       automatic: true
     });
-    const dashboardResult = result.uploaded && !result.ok
-      ? { ...result, message: "暂未解析出完整投递结果，已保留捕获请求；请进入个人投递记录页，收到新响应后会自动重试。" }
-      : result;
-    await notifyDashboard(tabId, dashboardResult);
+    await notifyDashboard(tabId, result);
     if (await isAutoCapture(tabId)) {
       const remaining = await getCaptureRequests(tabId);
       if (remaining.some(request => !attempted.has(captureRequestIdentity(request)))) {
         scheduleAutoCaptureImport(tabId);
       }
     }
-  } catch {
+  } catch (error) {
     if (await isAutoCapture(tabId)) {
       await notifyDashboard(tabId, {
         ok: false,
@@ -461,6 +463,7 @@ async function importCapture(message) {
 
   try {
     const capture = await buildCapture(tabId, pageUrl);
+    await verifyHelperAndDashboard(helperUrl, tabId);
     const token = await requestHelperToken(helperUrl);
     let response;
     try {
@@ -468,7 +471,8 @@ async function importCapture(message) {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-job-application-tracker-token": token
+          "x-job-application-tracker-token": token,
+          "x-jat-protocol-version": "2"
         },
         body: JSON.stringify(capture)
       });
@@ -479,11 +483,14 @@ async function importCapture(message) {
     const result = await readJsonResponse(response);
     if (response.status === 401) await queueDiagnostic(tabId, "HELPER_AUTH_REJECTED", pageUrl);
     const accepted = response.ok && result.ok;
-    const ok = accepted && !isWarningStatus(result.summary?.status);
+    const ok = accepted && isSuccessfulImportStatus(result.summary?.status)
+      && result.summary?.database_written === true
+      && !["partial", "failed"].includes(result.summary?.diagnostics_status);
     const messageText = accepted
-      ? (result.summary?.message || "保存成功")
+      ? `${result.summary?.message || (ok ? "数据库已更新" : "本地已接收，但数据库或会话处理未成功")}${result.summary?.diagnostics_saved === false ? "（诊断日志未能保存）" : ""}`
       : response.status === 401 ? "请重新连接本地助手" : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行";
-    const isWarning = !ok || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
+    const isWarning = !ok || result.summary?.diagnostics_saved === false
+      || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
     if (ok) {
       if (message.automatic) {
         await removeCapturedRequests(tabId, capture.requests || []);
@@ -503,11 +510,16 @@ async function importCapture(message) {
     await setImportState(tabId, state);
     if (!message.automatic) await notifyDashboard(tabId, state);
     return { ok, ...state };
-  } catch {
-    await queueDiagnostic(tabId, "HELPER_UNREACHABLE", pageUrl);
+  } catch (error) {
+    const explicitCompatibilityError = error?.message?.includes("旧版")
+      || error?.message?.includes("不同数据库")
+      || error?.message?.includes("先打开 Tracker Dashboard");
+    if (!explicitCompatibilityError) await queueDiagnostic(tabId, "HELPER_UNREACHABLE", pageUrl);
     const state = {
       state: "error",
-      message: "捕获/导入链路不可用，请启动本地助手并重新捕获",
+      message: explicitCompatibilityError
+        ? error.message
+        : "捕获/导入链路不可用，请启动本地助手并重新捕获",
       isWarning: true,
       uploaded: false,
       automatic: message.automatic === true,
@@ -535,6 +547,44 @@ async function requestHelperToken(helperUrl) {
     throw new Error("Local helper did not provide an extension token");
   }
   return result.token;
+}
+
+async function verifyHelperAndDashboard(helperUrl, captureTabId) {
+  const helperResponse = await fetch(`${helperUrl}/health`);
+  const helper = await readJsonResponse(helperResponse);
+  if (!helperResponse.ok || helper.protocol_version !== 2 || !helper.database) {
+    throw new Error("检测到旧版或不兼容的本地助手，请停止旧助手并升级后重试");
+  }
+  const tabValues = await chrome.storage.session.get(autoDashboardKey(captureTabId));
+  const dashboardId = tabValues[autoDashboardKey(captureTabId)];
+  const candidates = [];
+  if (typeof dashboardId === "number") {
+    try { candidates.push(await chrome.tabs.get(dashboardId)); } catch {}
+  }
+  if (!candidates.length) {
+    candidates.push(...await chrome.tabs.query({ url: ["http://127.0.0.1/*", "http://localhost/*"] }));
+  }
+  const dashboardDatabases = [];
+  for (const candidate of candidates) {
+    if (!candidate.url) continue;
+    try {
+      const response = await fetch(new URL("/api/config", candidate.url).href);
+      const config = await readJsonResponse(response);
+      if (response.ok && config.database) {
+        dashboardDatabases.push(config.database);
+      }
+    } catch {}
+  }
+  if (!dashboardDatabases.length) {
+    throw new Error("请先打开 Tracker Dashboard，才能确认投递数据将写入 Dashboard 正在读取的数据库");
+  }
+  if (!dashboardDatabases.some(path => normalizeLocalPath(path) === normalizeLocalPath(helper.database))) {
+    throw new Error("本地助手和 Dashboard 使用不同数据库，请用同一数据库路径重新启动后重试");
+  }
+}
+
+function normalizeLocalPath(value) {
+  return String(value || "").replaceAll("\\", "/").replace(/\/+$/, "").toLocaleLowerCase();
 }
 
 async function buildCapture(tabId, pageUrl) {
@@ -612,8 +662,8 @@ function companyFromHost(url) {
   };
 }
 
-function isWarningStatus(status) {
-  return ["missing_response_body", "no_applications", "llm_failed", "rule_failed", "session_import_failed", "excel_write_failed", "endpoint_conflict", "error"].includes(String(status || ""));
+function isSuccessfulImportStatus(status) {
+  return String(status || "") === "synced";
 }
 
 async function setImportState(tabId, state) {

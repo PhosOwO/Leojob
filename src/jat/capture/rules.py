@@ -113,12 +113,13 @@ def applications_from_rules(
     *,
     company: str,
     rules: list[CaptureRule],
+    diagnostics: bool = True,
 ) -> tuple[list[RawApplication], CaptureRule | None]:
     matches: list[tuple[list[RawApplication], CaptureRule]] = []
     for rule in rules:
         if rule.company != company:
             continue
-        applications = applications_from_rule(capture, rule)
+        applications = applications_from_rule(capture, rule, diagnostics=diagnostics)
         if applications:
             matches.append((applications, rule))
     if not matches:
@@ -138,7 +139,9 @@ def applications_from_rules(
     return max(matches, key=lambda match: sum(bool(item.source_id) for item in match[0]))
 
 
-def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> list[RawApplication]:
+def applications_from_rule(
+    capture: dict[str, object], rule: CaptureRule, *, diagnostics: bool = True
+) -> list[RawApplication]:
     request = _find_request(capture, rule)
     if request is None:
         return []
@@ -148,9 +151,10 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
 
     items = _get_path(request.get("responseJson"), rule.items_path)
     if not isinstance(items, list):
-        record_issue(ISSUES["ITEMS_PATH_MISMATCH"], company=rule.company,
-                     evidence={"items_path": rule.items_path, "actual_type": type(items).__name__,
-                               "url": request.get("url"), "method": rule.method})
+        if diagnostics:
+            record_issue(ISSUES["ITEMS_PATH_MISMATCH"], company=rule.company,
+                         evidence={"items_path": rule.items_path, "actual_type": type(items).__name__,
+                                   "url": request.get("url"), "method": rule.method})
         return []
 
     applications: list[RawApplication] = []
@@ -165,9 +169,10 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
         if not title or not status or (rule.id_path and not identity):
             skipped += 1
             issue = "JOB_FIELD_MISSING" if not title else "STATUS_FIELD_MISSING" if not status else "APPLICATION_ID_MISSING"
-            record_issue(ISSUES.get(issue, ISSUES["RECORDS_PARTIALLY_PARSED"]), company=rule.company,
-                         evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path,
-                                   "items_path": rule.items_path})
+            if diagnostics:
+                record_issue(ISSUES.get(issue, ISSUES["RECORDS_PARTIALLY_PARSED"]), company=rule.company,
+                             evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path,
+                                       "items_path": rule.items_path})
             continue
         extra = dict(item)
         applied_at = _first_string_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths))
@@ -183,13 +188,14 @@ def applications_from_rule(capture: dict[str, object], rule: CaptureRule) -> lis
                 extra=extra,
             )
         )
-    if skipped:
+    if skipped and diagnostics:
         record_issue(ISSUES["RECORDS_PARTIALLY_PARSED"], company=rule.company,
                      evidence={"skipped": skipped, "applications_found": len(applications),
                                "items_path": rule.items_path, "job_title_path": rule.job_title_path,
                                "status_path": rule.status_path})
-    record_step("规则记录解析完成", evidence={"items_path": rule.items_path, "applications_found": len(applications),
-                "skipped": skipped, "status_mapped": sum(1 for item in applications if item.raw_status != "UNKNOWN")})
+    if diagnostics:
+        record_step("规则记录解析完成", evidence={"items_path": rule.items_path, "applications_found": len(applications),
+                    "skipped": skipped, "status_mapped": sum(1 for item in applications if item.raw_status != "UNKNOWN")})
     return applications
 
 

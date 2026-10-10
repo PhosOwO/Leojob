@@ -57,7 +57,7 @@
     {
       "key": "bilibili",
       "label": "哔哩哔哩",
-      "aliases": ["哔哩哔哩", "B站", "bilibili"],
+      "aliases": ["哔哩哔哩", "B站", "bilibili", "jobs-bilibili-com"],
       "domains": ["jobs.bilibili.com"],
       "provider": "custom",
       "progress": { "adapter": "capture", "mode": "auto" },
@@ -66,7 +66,7 @@
     {
       "key": "dewu",
       "label": "得物",
-      "aliases": ["得物", "Dewu", "POIZON"],
+      "aliases": ["得物", "Dewu", "POIZON", "campus-dewu-com"],
       "domains": ["poizon.jobs.feishu.cn"],
       "provider": "custom",
       "progress": { "adapter": "capture", "mode": "auto" },
@@ -75,8 +75,17 @@
     {
       "key": "meituan",
       "label": "美团",
-      "aliases": ["美团", "Meituan"],
+      "aliases": ["美团", "Meituan", "zhaopin-meituan-com"],
       "domains": ["zhaopin.meituan.com"],
+      "provider": "custom",
+      "progress": { "adapter": "capture", "mode": "auto" },
+      "jd": { "collector": null }
+    },
+    {
+      "key": "xiaomi-jobs-f-mioffice-cn",
+      "label": "小米招聘",
+      "aliases": ["小米", "小米招聘", "Xiaomi"],
+      "domains": ["xiaomi.jobs.f.mioffice.cn"],
       "provider": "custom",
       "progress": { "adapter": "capture", "mode": "auto" },
       "jd": { "collector": null }

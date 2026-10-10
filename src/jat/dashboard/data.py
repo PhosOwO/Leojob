@@ -1,120 +1,157 @@
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
-from functools import lru_cache
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
 from openpyxl import load_workbook
 
-from jat.capture.rules import load_builtin_rules
 from jat.company import default_catalog, normalize_company_key
-from jat.progress import build_default_registry
-from jat.progress.site_status import UI_STATUS, read_site_statuses, write_site_statuses
+from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
 from jat.sync import SyncSummary, sync_workbook
 from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
+from jat.progress import build_default_registry
 from jat.resume.job_digest import read_job_digests
-from jat.executor import operation, record_exception, stage
-from jat.executor.diagnostics.store import default_directory
-from jat.capture.diagnostics import display_status
-from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
+from jat.storage import database_session, export_workbook, list_applications
 
-DEFAULT_HEADERS = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
-INTERNAL_HEADERS = {"__row_uuid", "__capture_uuid", "__company_key", "__capture_host"}
-
-
-def run_sync(
-    *,
-    excel_path: Path,
-    sheet_name: str | None,
-    sessions_path: Path,
-    captures_dir: Path,
-    columns: ExcelColumns,
-    record_uuid: str | None = None,
-) -> SyncSummary:
-    from dataclasses import replace
-
-    with operation(feature="sync", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
-        with stage("query_configuration"):
-            sessions = load_session_configs(sessions_path)
-        summary = sync_workbook(
-            excel_path, sheet_name=sheet_name, registry=build_default_registry(),
-            sessions=sessions, columns=columns, captures_dir=captures_dir, active_query=True,
-            record_uuid=record_uuid,
-        )
-        run.completed = summary.rows_updated
-        if summary.site_statuses:
-            try:
-                with stage("site_status_write"):
-                    write_site_statuses(_site_status_path(excel_path), summary.site_statuses, run.id)
-            except Exception as exc:
-                record_exception(exc, issue=SYNC_ISSUES["SITE_STATUS_WRITE_FAILED"])
-    return replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
-
-
-def read_table(
-    excel_path: Path,
-    sheet_name: str | None,
-    sessions_path: Path | None = None,
-) -> dict[str, object]:
-    if not excel_path.exists():
-        return {"exists": False, "sheet": sheet_name or "", "headers": DEFAULT_HEADERS, "rows": []}
-
-    workbook = load_workbook(excel_path, data_only=True)
-    sheet = workbook[sheet_name] if sheet_name else workbook.active
-
-    all_headers = [_cell_value(cell.value).strip() for cell in sheet[1]]
-    visible_indexes = [index for index, header in enumerate(all_headers) if not _is_internal_header(header)]
-    headers = [all_headers[index] for index in visible_indexes]
-    headers = ["上次查询" if header == "上次同步" else header for header in headers]
-    company_key_column = all_headers.index("__company_key") if "__company_key" in all_headers else None
-    capture_host_column = all_headers.index("__capture_host") if "__capture_host" in all_headers else None
-    row_uuid_column = all_headers.index("__row_uuid") if "__row_uuid" in all_headers else None
-    rows: list[list[str]] = []
-    site_urls: list[str] = []
-    company_keys: list[str] = []
-    row_uuids: list[str] = []
-    query_enabled: list[bool] = []
+def read_database_table(database_path: Path, sessions_path: Path | None = None) -> dict[str, object]:
+    records = list_applications(database_path)
+    headers = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
     try:
         sessions = load_session_configs(sessions_path) if sessions_path else {}
     except (OSError, ValueError):
         sessions = {}
     catalog = default_catalog()
-    site_statuses = read_site_statuses(_site_status_path(excel_path))
-    for row in sheet.iter_rows(min_row=2, values_only=True):
-        values = [_cell_value(row[index] if index < len(row) else "") for index in visible_indexes]
-        if any(values):
-            _normalize_status_values(headers, values)
-            company_key = _cell_value(row[company_key_column]).strip() if company_key_column is not None and company_key_column < len(row) else ""
-            _apply_site_status(headers, values, site_statuses, company_key=company_key)
-            rows.append(values)
-            capture_host = _cell_value(row[capture_host_column]).strip() if capture_host_column is not None and capture_host_column < len(row) else ""
-            company_label = values[headers.index("公司")] if "公司" in headers else ""
-            site_urls.append(_site_url(company_key, capture_host, company_label))
-            resolved_key = company_key or _resolve_company_key(company_label) or ""
-            company_keys.append(resolved_key)
-            row_uuids.append(_cell_value(row[row_uuid_column]).strip() if row_uuid_column is not None and row_uuid_column < len(row) else "")
-            query_enabled.append(_company_query_enabled(resolved_key, sessions, catalog))
-
+    rows: list[list[str]] = []
+    site_urls: list[str] = []
+    company_keys: list[str] = []
+    row_uuids: list[str] = []
+    query_enabled: list[bool] = []
+    for record in records:
+        company_key = str(record.get("company_key") or "")
+        company = str(record.get("company") or "")
+        session = _session_for_company(company_key, company, sessions, catalog)
+        sync_status = "manual_required" if session is not None and getattr(session, "mode", "auto") == "manual_query" else str(record.get("sync_status") or "not_integrated")
+        rows.append([
+            company, str(record.get("job_title") or ""), str(record.get("official_progress") or ""),
+            str(record.get("last_queried_at") or ""), UI_STATUS.get(sync_status, sync_status),
+        ])
+        company_keys.append(company_key)
+        row_uuids.append(str(record.get("record_uuid") or ""))
+        site_urls.append(_site_url(company_key, "", company))
+        query_enabled.append(bool(
+            session is not None and getattr(session, "enabled", False)
+            and getattr(session, "mode", "auto") != "manual_query"
+            and getattr(session, "applications", None) is not None
+        ))
     return {
-        "exists": True,
-        "sheet": sheet.title,
-        "headers": headers,
-        "rows": rows,
-        "site_urls": site_urls,
-        "company_keys": company_keys,
-        "row_uuids": row_uuids,
+        "exists": True, "sheet": "applications", "headers": headers, "rows": rows,
+        "site_urls": site_urls, "company_keys": company_keys, "row_uuids": row_uuids,
         "query_enabled": query_enabled,
     }
 
 
-def _company_query_enabled(company_key: str, sessions: dict[str, object], catalog: object) -> bool:
+def sync_database(
+    *, database_path: Path, sessions_path: Path, captures_dir: Path,
+    record_uuid: str | None = None, dry_run: bool = False,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+) -> SyncSummary:
+    from tempfile import TemporaryDirectory
+    from dataclasses import replace
+    from jat.executor import operation, record_exception, record_step, stage
+    from jat.executor.diagnostics.store import default_directory
+    with operation(feature="sync", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
+        with TemporaryDirectory(prefix="jat-db-sync-") as temp:
+            temporary_workbook = Path(temp) / "applications.xlsx"
+            export_workbook(database_path, temporary_workbook)
+            with stage("query_configuration"):
+                sessions = load_session_configs(sessions_path)
+            summary = sync_workbook(
+                temporary_workbook, sheet_name=None, registry=build_default_registry(),
+                sessions=sessions, columns=ExcelColumns(), captures_dir=captures_dir,
+                active_query=True, record_uuid=record_uuid, dry_run=dry_run,
+                progress_callback=progress_callback,
+            )
+            workbook = load_workbook(temporary_workbook, data_only=True, read_only=True)
+            sheet = workbook.active
+            header = [str(cell or "").strip() for cell in next(sheet.iter_rows(values_only=True))]
+            index = {name: header.index(name) for name in header if name}
+            if dry_run:
+                workbook.close()
+                return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
+            database_rows_written = 0
+            try:
+                with stage("database_write"):
+                    with database_session(database_path) as connection:
+                        for values in sheet.iter_rows(min_row=2, values_only=True):
+                            row_id = str(values[index["__row_uuid"]] or "")
+                            if not row_id:
+                                continue
+                            company_key = str(values[index["__company_key"]] or "")
+                            company = str(values[index["公司"]] or "")
+                            title = str(values[index["岗位"]] or "") if "岗位" in index else ""
+                            raw_status = values[index["官网进度"]] if "官网进度" in index else None
+                            synced_at = values[index["上次同步"]] if "上次同步" in index else None
+                            status = values[index["同步状态"]] if "同步状态" in index else None
+                            try:
+                                connection.execute("SAVEPOINT jat_record_write")
+                                cursor = connection.execute(
+                                    "UPDATE applications SET company_key=?,company=?,job_title=?,official_progress=COALESCE(?,official_progress),last_queried_at=COALESCE(?,last_queried_at),sync_status=COALESCE(?,sync_status),updated_at=datetime('now') WHERE record_uuid=?",
+                                    (company_key, company, title, raw_status, synced_at, status, row_id),
+                                )
+                                if cursor.rowcount != 1:
+                                    raise ValueError("投递记录在同步期间已不存在")
+                                database_rows_written += cursor.rowcount
+                                connection.execute("RELEASE SAVEPOINT jat_record_write")
+                            except Exception as exc:
+                                connection.execute("ROLLBACK TO SAVEPOINT jat_record_write")
+                                connection.execute("RELEASE SAVEPOINT jat_record_write")
+                                record_exception(exc, issue=SYNC_ISSUES["WRITE_FAILED"], company=company_key, record_uuid=row_id)
+                                run.failed += 1
+                        for key, site in (summary.site_statuses or {}).items():
+                            try:
+                                connection.execute("SAVEPOINT jat_site_status_write")
+                                cursor = connection.execute(
+                                    "UPDATE applications SET sync_status=?,last_queried_at=COALESCE(?,last_queried_at),updated_at=datetime('now') WHERE company_key=?",
+                                    (site.get("status"), site.get("queried_at") or None, key),
+                                )
+                                if cursor.rowcount == 0:
+                                    raise ValueError("没有找到可更新的公司记录")
+                                database_rows_written += cursor.rowcount
+                                connection.execute("RELEASE SAVEPOINT jat_site_status_write")
+                            except Exception as exc:
+                                connection.execute("ROLLBACK TO SAVEPOINT jat_site_status_write")
+                                connection.execute("RELEASE SAVEPOINT jat_site_status_write")
+                                record_exception(exc, issue=SYNC_ISSUES["SITE_STATUS_WRITE_FAILED"], company=key)
+                                run.failed += 1
+                        record_step("SQLite 更新完成", evidence={"rows_updated": summary.rows_updated})
+            except BaseException:
+                workbook.close()
+                raise
+            workbook.close()
+        run.completed = database_rows_written
+    return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
+
+
+def update_database_company_label(database_path: Path, row_index: int, company_label: str) -> None:
+    label = company_label.strip()
+    if not label:
+        raise ValueError("公司不能为空")
+    records = list_applications(database_path)
+    if row_index < 0 or row_index >= len(records):
+        raise ValueError("行号无效")
+    key = _resolve_company_key(label) or label.lower()
+    with database_session(database_path) as connection:
+        connection.execute("UPDATE applications SET company=?,company_key=?,updated_at=datetime('now') WHERE record_uuid=?", (label, key, records[row_index]["record_uuid"]))
+
+
+def _session_for_company(company_key: str, company_label: str, sessions: dict[str, object], catalog: object) -> object | None:
     if not company_key:
-        return False
+        return None
     session = sessions.get(company_key)
     if session is None:
         rule = getattr(catalog, "companies_by_key", {}).get(company_key)
@@ -131,71 +168,7 @@ def _company_query_enabled(company_key: str, sessions: dict[str, object], catalo
             ):
                 session = candidate
                 break
-    return bool(
-        session is not None
-        and getattr(session, "enabled", False)
-        and getattr(session, "applications", None) is not None
-    )
-
-
-def update_company_label(
-    *,
-    excel_path: Path,
-    sheet_name: str | None,
-    row_index: int,
-    company_label: str,
-    columns: ExcelColumns,
-) -> None:
-    label = company_label.strip()
-    if not label:
-        raise ValueError("公司不能为空")
-    if row_index < 0:
-        raise ValueError("行号无效")
-    if not excel_path.exists():
-        raise ValueError("进度表不存在")
-
-    workbook = load_workbook(excel_path)
-    sheet = workbook[sheet_name] if sheet_name else workbook.active
-    headers = [_cell_value(cell.value).strip() for cell in sheet[1]]
-    try:
-        company_col = headers.index(columns.company) + 1
-    except ValueError as exc:
-        raise ValueError(f"进度表缺少列：{columns.company}") from exc
-
-    visible_index = -1
-    for row_number in range(2, sheet.max_row + 1):
-        values = [_cell_value(sheet.cell(row=row_number, column=col).value) for col in range(1, len(headers) + 1)]
-        if not any(values):
-            continue
-        visible_index += 1
-        if visible_index == row_index:
-            old_label = _cell_value(sheet.cell(row=row_number, column=company_col).value)
-            company_key_col = headers.index("__company_key") + 1 if "__company_key" in headers else None
-            resolved_company = _resolve_company_key(old_label)
-            if company_key_col is None and resolved_company:
-                company_key_col = len(headers) + 1
-                sheet.cell(row=1, column=company_key_col).value = "__company_key"
-            if company_key_col is not None:
-                if not _cell_value(sheet.cell(row=row_number, column=company_key_col).value).strip() and resolved_company:
-                    sheet.cell(row=row_number, column=company_key_col).value = resolved_company
-                sheet.column_dimensions[sheet.cell(row=1, column=company_key_col).column_letter].hidden = True
-            sheet.cell(row=row_number, column=company_col).value = label
-            workbook.save(excel_path)
-            return
-
-    raise ValueError("行号无效")
-
-
-def read_jd_matches(path: Path) -> dict[str, object]:
-    if not path.exists():
-        return {"exists": False, "matches": []}
-
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, list):
-        return {"exists": True, "matches": []}
-
-    matches = [item for item in data if isinstance(item, dict)]
-    return {"exists": True, "matches": matches}
+    return session
 
 
 def read_opportunities(path: Path | None, sheet_name: str | None) -> dict[str, object]:
@@ -275,26 +248,29 @@ def read_categories(jd_matches_path: Path, jd_categories_path: Path) -> list[dic
 
 def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
     return {
-        "workbook_path": str(summary.workbook_path),
+        "database_path": str(summary.workbook_path),
         "sheet_name": summary.sheet_name,
         "rows_seen": summary.rows_seen,
         "rows_updated": summary.rows_updated,
         "dry_run": summary.dry_run,
         "diagnostics_id": summary.diagnostics_id,
         "diagnostics_saved": summary.diagnostics_saved,
+        "result_status": summary.diagnostics_status or "success",
+        "messages": summary.messages,
+        "failure_details": summary.failure_details or [],
     }
 
 
-def _site_status_path(excel_path: Path) -> Path:
-    return excel_path.with_suffix(".site_status.json")
-
-
 def _site_url(company_key: str, capture_host: str, company_label: str) -> str:
+    key = company_key or default_catalog().resolve_company_key(company_label)
+    if key == "dji":
+        return "https://apply.careers.dji.com/candidate/applications/deliver-query/dji"
+    if key == "xiaomi-jobs-f-mioffice-cn":
+        return "https://xiaomi.jobs.f.mioffice.cn/index/position/application"
     host = capture_host.strip().lower()
     if not re.fullmatch(r"[a-z0-9.-]+", host) or ".." in host or host.startswith(".") or host.endswith("."):
         host = ""
     catalog = default_catalog()
-    key = company_key or catalog.resolve_company_key(company_label)
     rule = catalog.companies_by_key.get(key or "")
     if host and rule:
         host_company = catalog.company_for_host(host)
@@ -307,56 +283,10 @@ def _site_url(company_key: str, capture_host: str, company_label: str) -> str:
     return f"https://{host}/" if host else ""
 
 
-def _apply_site_status(
-    headers: list[str],
-    values: list[str],
-    site_statuses: dict[str, dict[str, str]],
-    *,
-    company_key: str = "",
-) -> None:
-    try:
-        company_index = headers.index("公司")
-        status_index = headers.index("同步状态")
-        last_query_index = headers.index("上次查询")
-    except ValueError:
-        return
-    if max(company_index, status_index, last_query_index) >= len(values):
-        return
-    company = company_key or _resolve_company_key(values[company_index])
-    status = site_statuses.get(company or "")
-    status_key = status["status"] if status else "not_integrated"
-    if status_key == "reauth_required":
-        status_key = "query_failed"
-    values[status_index] = UI_STATUS[status_key]
-    values[last_query_index] = status.get("queried_at", "") if status else ""
-
-
 def _cell_value(value: object) -> str:
     if value is None:
         return ""
     return str(value)
-
-
-def _is_internal_header(header: str) -> bool:
-    return header in INTERNAL_HEADERS or header.startswith("__")
-
-
-def _normalize_status_values(headers: list[str], values: list[str]) -> None:
-    try:
-        company_index = headers.index("公司")
-        status_index = headers.index("官网进度")
-    except ValueError:
-        return
-    if company_index >= len(values) or status_index >= len(values):
-        return
-
-    company = _resolve_company_key(values[company_index])
-    status_maps = _builtin_status_maps()
-    mapped = status_maps.get(company or "", {}).get(values[status_index])
-    if mapped:
-        values[status_index] = mapped
-    if values[status_index]:
-        values[status_index] = display_status(values[status_index])
 
 
 def _resolve_company_key(value: str) -> str | None:
@@ -365,23 +295,12 @@ def _resolve_company_key(value: str) -> str | None:
     if resolved:
         return resolved
 
-    normalized = normalize_company_key(value)
-    if normalized:
-        for company_key in _builtin_status_maps():
-            if normalized == normalize_company_key(company_key):
-                return company_key
-
     host = value.strip().lower()
     if host:
         rule = catalog.company_for_host(host)
         if rule is not None:
             return rule.key
     return None
-
-
-@lru_cache(maxsize=1)
-def _builtin_status_maps() -> dict[str, dict[str, str]]:
-    return {rule.company: dict(rule.status_map or {}) for rule in load_builtin_rules() if rule.status_map}
 
 
 def _find_opportunity_headers(sheet: object) -> tuple[int | None, list[str]]:

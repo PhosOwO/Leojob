@@ -19,21 +19,36 @@
     const request = event.data;
     if (request?.source !== "job-application-tracker-dashboard" || request.type !== REQUEST_TYPE) return;
 
-    chrome.runtime.sendMessage({
-      type: "openSiteAndCapture",
-      requestId: request.requestId,
-      siteUrl: request.siteUrl,
-      company: request.company,
-    }, response => {
-      const error = chrome.runtime.lastError;
-      window.postMessage({
-        source: "job-application-tracker-capture-extension",
-        type: RESULT_TYPE,
+    const postResult = (ok, captureReady, error) => {
+      try {
+        window.postMessage({
+          source: "job-application-tracker-capture-extension",
+          type: RESULT_TYPE,
+          requestId: request.requestId,
+          ok,
+          captureReady,
+          error,
+        }, window.location.origin);
+      } catch {}
+    };
+
+    try {
+      chrome.runtime.sendMessage({
+        type: "openSiteAndCapture",
         requestId: request.requestId,
-        ok: !error && response?.ok === true,
-        captureReady: response?.captureReady !== false,
-        error: error?.message || response?.error || "",
-      }, window.location.origin);
-    });
+        siteUrl: request.siteUrl,
+        company: request.company,
+      }, response => {
+        try {
+          const error = chrome.runtime.lastError;
+          postResult(!error && response?.ok === true, response?.captureReady !== false,
+            error?.message || response?.error || "");
+        } catch {
+          postResult(false, false, "扩展已重新加载，请刷新 Dashboard 页面后重试。");
+        }
+      });
+    } catch {
+      postResult(false, false, "扩展已重新加载，请刷新 Dashboard 页面后重试。");
+    }
   });
 })();

@@ -44,6 +44,10 @@ class JobDigest:
 def read_job_digests(path: Path) -> list[JobDigest]:
     if not path.exists():
         return []
+    if path.suffix.lower() in {".sqlite", ".sqlite3", ".db"}:
+        from jat.storage import applications_as_matches
+        data = applications_as_matches(path)
+        return [build_job_digest(item) for item in data]
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, list):
         return []

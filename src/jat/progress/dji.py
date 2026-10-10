@@ -7,6 +7,8 @@ from urllib.parse import urljoin
 from jat.progress.base import CompanyAdapter
 from jat.core.models import RawApplication, SessionConfig
 from jat.progress.diagnostics import raise_if_login_invalid
+from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
+from jat.executor import DiagnosticError
 
 DEFAULT_ITEMS_PATH = "data.data.applications"
 DEFAULT_JOB_TITLE_PATH = "jobTitle"
@@ -43,10 +45,7 @@ class DJIAdapter(CompanyAdapter):
 
         items = _get_path(data, items_path)
         if not isinstance(items, list):
-            error_message = _optional_string(_get_path(data, "data.message")) or _optional_string(data.get("msg"))
-            if error_message:
-                raise ValueError(f"dji: {error_message}")
-            raise ValueError(f"dji: items_path did not resolve to a list: {items_path}")
+            raise DiagnosticError(CAPTURE_ISSUES["ITEMS_PATH_MISMATCH"], {"items_path": items_path, "company": self.company})
 
         applications: list[RawApplication] = []
         for item in items:
@@ -71,7 +70,7 @@ class DJIAdapter(CompanyAdapter):
         from jat.progress.base import AdapterNotImplementedError
 
         return AdapterNotImplementedError(
-            "大疆个人投递进度接口尚未配置；请先导出 deliver-query 接口的登录态"
+            "大疆需要在招聘官网完成短信验证后手动查询；请使用“登录并更新”打开个人投递查询页"
         )
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def default_directory(user_data_dir: Path | None = None) -> Path:
-    """Return the diagnostics root, defaulting to ``logs/`` in the project root.
+    """Return the diagnostics root, defaulting to ``.logs/`` in the project root.
 
     The tracker has no separate per-user data directory setting today. Keep the
     optional argument for callers that also resolve their capture location.
@@ -18,11 +18,11 @@ def default_directory(user_data_dir: Path | None = None) -> Path:
         return Path(configured).expanduser()
     project_root = Path(__file__).resolve().parents[4]
     if (project_root / "pyproject.toml").is_file():
-        return project_root / "logs"
+        return project_root / ".logs"
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "JobApplicationTracker" / "logs"
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "JobApplicationTracker" / ".logs"
     state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
-    return state_home / "job-application-tracker" / "logs"
+    return state_home / "job-application-tracker" / ".logs"
 
 
 def save_report(directory: Path, report: dict[str, object]) -> Path:

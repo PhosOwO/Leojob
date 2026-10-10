@@ -137,7 +137,7 @@ def diagnosed(feature: str, name: str):
             with operation(feature=feature, name=name, directory=directory) as run:
                 result = function(*args, **kwargs)
                 summary = result[1] if isinstance(result, tuple) else result
-                run.completed = getattr(summary, "excel_rows_updated", getattr(summary, "rows_updated", 0))
+                run.completed = getattr(summary, "database_rows_written", getattr(summary, "rows_updated", 0))
                 if getattr(summary, "status", "synced") not in {"synced", "empty"}:
                     run.failed += 1
             summary = replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
