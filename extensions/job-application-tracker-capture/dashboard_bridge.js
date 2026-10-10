@@ -17,6 +17,13 @@
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const request = event.data;
+    if (request?.source === "job-application-tracker-dashboard" && request.type === "jat:sync-tencent-job-catalog") {
+      chrome.runtime.sendMessage({ type: "syncTencentJobCatalog", requestId: request.requestId, dashboardTabId: null }, response => {
+        const error = chrome.runtime.lastError;
+        window.postMessage({ source: "job-application-tracker-capture-extension", type: "jat:tencent-job-catalog-started", requestId: request.requestId, ok: !error && response?.ok === true, error: error?.message || response?.error || "" }, window.location.origin);
+      });
+      return;
+    }
     if (request?.source !== "job-application-tracker-dashboard" || request.type !== REQUEST_TYPE) return;
 
     const postResult = (ok, captureReady, error) => {
@@ -50,5 +57,10 @@
     } catch {
       postResult(false, false, "扩展已重新加载，请刷新 Dashboard 页面后重试。");
     }
+  });
+
+  chrome.runtime.onMessage.addListener(message => {
+    if (message?.type !== "jobCatalogCaptureReady") return;
+    window.postMessage({ source: "job-application-tracker-capture-extension", type: "jat:tencent-job-catalog-capture", ok: true, payload: message.payload }, window.location.origin);
   });
 })();

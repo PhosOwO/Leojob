@@ -138,8 +138,8 @@ def parse_args() -> argparse.Namespace:
     dashboard.add_argument(
         "--opportunities-excel",
         type=Path,
-        default=DEFAULT_OPPORTUNITIES_PATH,
-        help="Path to the campus opportunity workbook used by the industry panel. Defaults to assets/27秋招信息整理.xlsx.",
+        default=None,
+        help="Optional legacy opportunity workbook (the job library now uses its local Tencent Docs snapshot).",
     )
     dashboard.add_argument(
         "--opportunities-sheet",

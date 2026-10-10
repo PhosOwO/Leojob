@@ -19,11 +19,12 @@ from jat.dashboard.data import (
 )
 from jat.capture.preview import preview_capture_directory
 from jat.dashboard.page import html_page
+from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_mark
 from jat.jd.categories import category_payload, regenerate_jd_categories
 from jat.resume.category_advice import generate_category_advice
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
-from jat.storage import applications_as_matches, archive_application
+from jat.storage import applications_as_matches, archive_application, job_application_companies, job_application_links, link_job_application
 
 
 def run_dashboard_from_args(args: argparse.Namespace) -> None:
@@ -41,6 +42,8 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
         llm_config_path=llm_config_path,
         opportunities_path=opportunities_path,
         opportunities_sheet=args.opportunities_sheet,
+        job_catalog_path=Path("config") / "job_catalog_snapshot.json",
+        job_marks_path=Path("config") / "job_catalog_marks.json",
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
 
@@ -66,6 +69,8 @@ def _build_handler(
     llm_config_path: Path,
     opportunities_path: Path | None,
     opportunities_sheet: str | None,
+    job_catalog_path: Path,
+    job_marks_path: Path,
 ) -> type[BaseHTTPRequestHandler]:
     sync_jobs: dict[str, dict[str, object]] = {}
     sync_jobs_lock = threading.Lock()
@@ -131,6 +136,14 @@ def _build_handler(
                     },
                 )
                 return
+            if route == "/api/job-catalog":
+                self._send_json(200, {"ok": True, "catalog": read_catalog(
+                    job_catalog_path,
+                    job_marks_path,
+                    job_application_links(database_path),
+                    job_application_companies(database_path),
+                )})
+                return
             if route == "/api/jd/categories":
                 self._send_json(200, {"ok": True, "categories": read_categories(database_path, jd_categories_path)})
                 return
@@ -159,7 +172,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/applied"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -180,6 +193,46 @@ def _build_handler(
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/job-catalog/sync":
+                try:
+                    result = sync_tencent_docs(job_catalog_path)
+                    self._send_json(200, {"ok": True, **result})
+                except ValueError as exc:
+                    self._send_json(422, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "腾讯文档同步失败；原岗位快照已保留。"})
+                return
+            if route == "/api/job-catalog/import":
+                try:
+                    result = import_capture(self._read_json_body(), job_catalog_path)
+                    self._send_json(200, {"ok": True, **result})
+                except ValueError as exc:
+                    self._send_json(422, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "保存岗位快照失败；原快照已保留。"})
+                return
+            if route == "/api/job-catalog/mark":
+                try:
+                    payload = self._read_json_body()
+                    keys = payload.get("company_keys", payload.get("company_key", ""))
+                    if not isinstance(keys, (str, list)) or (isinstance(keys, list) and any(not isinstance(key, str) for key in keys)):
+                        raise ValueError("公司标识格式无效")
+                    update_mark(job_marks_path, keys, str(payload.get("mark") or ""))
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            if route == "/api/job-catalog/applied":
+                try:
+                    payload = self._read_json_body()
+                    link_job_application(database_path, str(payload.get("id") or ""), str(payload.get("company") or ""), str(payload.get("job") or ""))
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(409, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "关联投递记录失败。"})
                 return
 
             if route == "/api/table/company":

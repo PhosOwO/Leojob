@@ -184,20 +184,22 @@ def html_page() -> str:
     #refreshCapturePreviewButton { width: fit-content; margin: 0; }
     .opportunity-body {
       display: grid;
-      gap: 14px;
+      gap: 16px;
       padding: 16px 18px 18px;
     }
     .opportunity-toolbar {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       align-items: center;
     }
     #opportunitySearch {
+      flex: 1 1 280px;
       margin: 0;
       min-height: 38px;
       font-size: 14px;
     }
+    #opportunityIndustry { flex: 0 1 240px; min-width:180px; max-width:100%; margin:0; }
     .industry-tabs {
       display: flex;
       flex-wrap: wrap;
@@ -238,6 +240,22 @@ def html_page() -> str:
       display: grid;
       gap: 10px;
     }
+    .job-catalog-header { align-items:center; flex-wrap:wrap; }
+    .job-catalog-header > div { display:grid; gap:5px; min-width:min(100%, 360px); flex:1 1 480px; }
+    #syncJobCatalogButton { flex:0 0 auto; white-space:nowrap; }
+    .job-catalog-stats { padding:14px 18px 0; }
+    .job-catalog-table-wrap { max-width:100%; overflow:auto; overscroll-behavior-x:contain; border:1px solid var(--panel-border); border-radius:8px; }
+    .job-catalog-table { width:100%; min-width:820px; table-layout:auto; border-collapse:collapse; background:#fff; }
+    .job-catalog-table th,.job-catalog-table td { padding:11px 10px; border-bottom:1px solid #e7edf2; text-align:left; vertical-align:middle; }
+    .job-catalog-table th { background:#f8fafc; color:#637487; font-size:13px; white-space:nowrap; }
+    .job-catalog-table td { font-size:14px; white-space:nowrap; }
+    .job-catalog-table .company-name,.job-catalog-table .job-cell-text { display:block; max-width:clamp(150px,20vw,300px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .job-catalog-table .job-tag { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .job-catalog-table .job-mark-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+    .job-catalog-table button { width:auto; min-height:30px; margin:0; padding:3px 8px; font-size:12px; }
+    .job-catalog-table .is-active { background:#e7f6ee; color:#116a3d; }
+    .job-tag { display:inline-block; margin-top:5px; padding:3px 8px; background:#f2f5f8; border-radius:12px; color:#637487; font-size:12px; }
+    .job-deadline { white-space:nowrap; }
     .opportunity-pagination {
       display: flex;
       align-items: center;
@@ -1146,8 +1164,13 @@ def html_page() -> str:
       .panel-header {
         flex-direction: column;
       }
+      .job-catalog-header { align-items:stretch; }
+      .job-catalog-header > div { flex-basis:auto; }
+      #syncJobCatalogButton { width:100%; }
+      .job-catalog-stats { padding:12px 12px 0; }
+      .opportunity-body { padding:14px 12px 14px; }
       .opportunity-toolbar {
-        grid-template-columns: 1fr;
+        align-items:stretch;
       }
       .resume-body,
       .advice-grid,
@@ -1208,27 +1231,27 @@ def html_page() -> str:
       </div>
     </section>
     <section id="opportunitiesPanel" class="dashboard-panel tab-panel" aria-labelledby="opportunitiesTab" role="tabpanel" hidden>
-        <div class="panel-header">
+        <div class="panel-header job-catalog-header">
           <div>
-            <h2 id="opportunitiesTitle">行业机会</h2>
+            <h2 id="opportunitiesTitle">岗位表</h2>
+            <p>数据来源：腾讯文档岗位表；最近同步时间单独显示。收藏和不投标记保存在本机，已投状态来自个人投递记录。</p>
+            <p id="jobCatalogSyncInfo">尚未同步</p>
           </div>
-          <span id="opportunityCount" class="table-count">0 条</span>
+          <button id="syncJobCatalogButton" type="button">同步岗位表</button>
         </div>
+        <div id="jobCatalogStats" class="industry-tabs job-catalog-stats" aria-label="岗位统计"></div>
         <div class="opportunity-body">
           <div class="opportunity-toolbar">
-            <input id="opportunitySearch" type="search" placeholder="搜索公司、岗位、地点">
-            <span id="opportunitySummary" class="opportunity-summary">正在读取机会表...</span>
+            <input id="opportunitySearch" type="search" placeholder="搜索公司、岗位、城市">
+            <select id="opportunityIndustry" aria-label="按行业筛选"><option value="">全部行业</option></select>
+            <span id="opportunitySummary" class="opportunity-summary">正在读取岗位快照...</span>
           </div>
           <div class="filter-row">
-            <p class="filter-label">行业</p>
+            <p class="filter-label">筛选</p>
             <div id="industryTabs" class="industry-tabs" aria-label="行业筛选"></div>
           </div>
-          <div class="filter-row">
-            <p class="filter-label">批次</p>
-            <div id="batchTabs" class="industry-tabs" aria-label="批次筛选"></div>
-          </div>
           <div id="opportunityList" class="opportunity-list"></div>
-          <nav id="opportunityPagination" class="opportunity-pagination" aria-label="机会分页" hidden>
+          <nav id="opportunityPagination" class="opportunity-pagination" aria-label="岗位分页" hidden>
             <button id="opportunityPrevPage" type="button" title="上一页" aria-label="上一页">‹</button>
             <span id="opportunityPageStatus" class="opportunity-page-status">1 / 1</span>
             <button id="opportunityNextPage" type="button" title="下一页" aria-label="下一页">›</button>
@@ -1285,11 +1308,12 @@ def html_page() -> str:
     const capturePreviewPanel = document.querySelector("#capturePreviewPanel");
     const refreshCapturePreviewButton = document.querySelector("#refreshCapturePreviewButton");
     const capturePreviewList = document.querySelector("#capturePreviewList");
-    const opportunityCount = document.querySelector("#opportunityCount");
+    const syncJobCatalogButton = document.querySelector("#syncJobCatalogButton");
+    const jobCatalogSyncInfo = document.querySelector("#jobCatalogSyncInfo");
     const opportunitySummary = document.querySelector("#opportunitySummary");
     const opportunitySearch = document.querySelector("#opportunitySearch");
+    const opportunityIndustry = document.querySelector("#opportunityIndustry");
     const industryTabs = document.querySelector("#industryTabs");
-    const batchTabs = document.querySelector("#batchTabs");
     const opportunityList = document.querySelector("#opportunityList");
     const opportunityPagination = document.querySelector("#opportunityPagination");
     const opportunityPrevPage = document.querySelector("#opportunityPrevPage");
@@ -1313,6 +1337,7 @@ def html_page() -> str:
     const adviceOutput = document.querySelector("#adviceOutput");
     let jdMatches = [];
     let opportunities = [];
+    let companyRows = [];
     let jdCategories = [];
     let activeCategoryId = "";
     let expandedCategoryId = "";
@@ -1320,10 +1345,8 @@ def html_page() -> str:
     let activeCommentId = "";
     let uploadedResumeText = "";
     let adviceCache = {};
-    let industryCounts = [];
-    let activeIndustry = "全部";
-    let batchTypes = [];
-    let activeBatch = "全部批次";
+    let activeIndustry = "待投";
+    let lastSyncAt = "";
     let opportunityPage = 1;
     let tablePage = 1;
     let activeSyncStatus = "";
@@ -1426,13 +1449,26 @@ def html_page() -> str:
 
     async function loadOpportunities() {
       try {
-        const opportunityResponse = await fetch("/api/opportunities");
-        const opportunityResult = await opportunityResponse.json();
-        if (!opportunityResult.ok) throw new Error(opportunityResult.error || "机会表读取失败");
-        renderOpportunityState(opportunityResult.opportunities);
+        const response = await fetch("/api/job-catalog");
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "岗位快照读取失败");
+        renderOpportunityState(result.catalog);
       } catch (error) {
-        renderOpportunityError(error.message || "机会表读取失败");
+        renderOpportunityError(error.message || "岗位快照读取失败");
       }
+    }
+
+    async function syncJobCatalog() {
+      syncJobCatalogButton.disabled = true;
+      try {
+        setStatus("正在从腾讯文档读取岗位表……", "正在同步", "");
+        const response = await fetch("/api/job-catalog/sync", {method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "同步失败");
+        await loadOpportunities();
+        setStatus(`同步完成：当前 ${companyRows.length} 家公司。本机标记已保留，个人投递记录未删除。`, "同步成功", "is-success");
+      } catch (error) { setStatus(error.message || "同步失败，旧快照已保留。", "同步失败", "is-error"); }
+      finally { syncJobCatalogButton.disabled = false; }
     }
 
     async function loadCategories() {
@@ -2121,160 +2157,176 @@ def html_page() -> str:
     }
 
     function renderOpportunityState(payload) {
-      if (!payload.configured) {
-        opportunities = [];
-        industryCounts = [];
-        batchTypes = [];
-        opportunityCount.textContent = "未配置";
-        opportunitySummary.textContent = "未配置机会表";
-        industryTabs.replaceChildren();
-        batchTabs.replaceChildren();
-        renderOpportunityPagination(0, 0);
-        opportunityList.replaceChildren(renderOpportunityEmpty("未配置机会表"));
-        return;
-      }
-      if (!payload.exists) {
-        opportunities = [];
-        industryCounts = [];
-        batchTypes = [];
-        opportunityCount.textContent = "0 条";
-        opportunitySummary.textContent = "机会表不存在，请检查 --opportunities-excel 路径。";
-        industryTabs.replaceChildren();
-        batchTabs.replaceChildren();
-        renderOpportunityPagination(0, 0);
-        opportunityList.replaceChildren(renderOpportunityEmpty("没有读取到机会表"));
-        return;
-      }
-
       opportunities = payload.rows || [];
-      industryCounts = payload.industry_counts || [];
-      batchTypes = [...new Set(opportunities.map(item => item.batch_type).filter(Boolean))].sort();
-      opportunitySummary.textContent = opportunities.length ? "" : "机会表中没有可展示的投递链接。";
+      opportunities = opportunities.filter(item => item.active !== false);
+      companyRows = groupOpportunityCompanies(opportunities);
+      lastSyncAt = payload.synced_at || "";
+      const syncDate = lastSyncAt ? new Date(lastSyncAt).toLocaleString("zh-CN") : "尚未同步";
+      jobCatalogSyncInfo.textContent = `上次同步：${syncDate}；共 ${companyRows.length} 家公司`;
+      opportunitySummary.textContent = companyRows.length ? `${companyRows.length} 家公司` : "尚无本地快照，请点击“同步岗位表”。";
       renderIndustryTabs();
-      renderBatchTabs();
+      const selectedIndustry = opportunityIndustry.value;
+      opportunityIndustry.replaceChildren(new Option("全部行业", ""));
+      const industries = [...new Set(opportunities.map(item => item.industry).filter(Boolean))].sort();
+      for (const industry of industries) opportunityIndustry.add(new Option(industry, industry));
+      if (!industries.length) opportunityIndustry.add(new Option("暂无可用行业", "", true, true));
+      opportunityIndustry.value = industries.includes(selectedIndustry) ? selectedIndustry : "";
       renderOpportunities();
     }
 
-    function renderOpportunityError(message) {
-      opportunities = [];
-      industryCounts = [];
-      batchTypes = [];
-      opportunityCount.textContent = "读取失败";
-      opportunitySummary.textContent = message;
-      industryTabs.replaceChildren();
-      batchTabs.replaceChildren();
-      renderOpportunityPagination(0, 0);
-      opportunityList.replaceChildren(renderOpportunityEmpty("机会表读取失败"));
+    function groupOpportunityCompanies(rows) {
+      const groups = new Map();
+      for (const item of rows) {
+        const key = item.company_group_key || normalize(item.company);
+        if (!key) continue;
+        const label = item.company_display_name || item.company;
+        if (!groups.has(key)) groups.set(key, {company:label, records:[]});
+        const group = groups.get(key);
+        if (label && label.length < group.company.length) group.company = label;
+        group.records.push(item);
+      }
+      return [...groups.values()].sort((a,b) => a.company.localeCompare(b.company,"zh-CN"));
     }
+
+    function uniqueText(values) {
+      return [...new Set(values.map(value => String(value || "").trim()).filter(Boolean))];
+    }
+
+    function renderOpportunityError(message) { opportunitySummary.textContent = message; }
 
     function renderIndustryTabs() {
       industryTabs.replaceChildren();
-      const allItems = [{ industry: "全部" }, ...industryCounts];
-      for (const item of allItems) {
+      const filters = ["待投", "全部", "有内推", "收藏", "已投", "已排除"];
+      for (const label of filters) {
         const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "industry-chip";
-        chip.textContent = item.industry;
-        chip.setAttribute("aria-pressed", String(activeIndustry === item.industry));
-        chip.addEventListener("click", () => {
-          activeIndustry = item.industry;
+        chip.type = "button"; chip.className = "industry-chip"; chip.textContent = label;
+        chip.setAttribute("aria-pressed", String(activeIndustry === label));
+        chip.addEventListener("click", () => { activeIndustry = label; opportunityPage = 1; renderIndustryTabs(); renderOpportunities(); });
+        industryTabs.appendChild(chip);
+      }
+      renderOpportunityStats();
+    }
+
+    function renderOpportunityStats() {
+      const stats = document.querySelector("#jobCatalogStats");
+      const statItems = [
+        ["公司总数", companyRows.length, "全部"],
+        ["待投", companyRows.filter(group => group.records.some(item => !item.applied && item.mark !== "不投")).length, "待投"],
+        ["已投", new Set(companyRows.flatMap(group => group.records.flatMap(item => item.application_company_matches?.length ? item.application_company_matches : (item.application_linked ? [group.company] : [])))).size, "已投"],
+        ["有内推", companyRows.filter(group => group.records.some(item => item.referral)).length, "有内推"],
+        ["收藏", companyRows.filter(group => group.records.some(item => item.mark === "收藏")).length, "收藏"],
+      ];
+      stats.replaceChildren(...statItems.map(([label, count, filter]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "industry-chip";
+        button.textContent = `${label} ${count}`;
+        button.setAttribute("aria-pressed", String(activeIndustry === filter));
+        button.addEventListener("click", () => {
+          activeIndustry = filter;
           opportunityPage = 1;
           renderIndustryTabs();
           renderOpportunities();
         });
-        industryTabs.appendChild(chip);
-      }
-    }
-
-    function renderBatchTabs() {
-      batchTabs.replaceChildren();
-      const allItems = ["全部批次", ...batchTypes];
-      for (const item of allItems) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "industry-chip";
-        chip.textContent = item;
-        chip.setAttribute("aria-pressed", String(activeBatch === item));
-        chip.addEventListener("click", () => {
-          activeBatch = item;
-          opportunityPage = 1;
-          renderBatchTabs();
-          renderOpportunities();
-        });
-        batchTabs.appendChild(chip);
-      }
+        return button;
+      }));
     }
 
     function renderOpportunities() {
       const query = normalize(opportunitySearch.value);
-      const filtered = opportunities.filter(item => {
-        const industryMatched = activeIndustry === "全部" || (item.industries || []).includes(activeIndustry);
-        if (!industryMatched) return false;
-        const batchMatched = activeBatch === "全部批次" || item.batch_type === activeBatch;
-        if (!batchMatched) return false;
-        if (!query) return true;
-        return normalize(`${item.company} ${item.jobs} ${item.location} ${item.batch_type} ${(item.industries || []).join(" ")}`).includes(query);
+      const filtered = companyRows.map(group => ({group, records:group.records})).filter(({group,records}) => {
+        if (!records.length) return false;
+        if (activeIndustry === "待投" && !records.some(item => !item.applied && item.mark !== "不投")) return false;
+        if (activeIndustry === "有内推" && !records.some(item => item.referral)) return false;
+        if (activeIndustry === "收藏" && !records.some(item => item.mark === "收藏")) return false;
+        if (activeIndustry === "已投" && !records.some(item => item.applied)) return false;
+        if (activeIndustry === "已排除" && !records.some(item => item.mark === "不投")) return false;
+        if (opportunityIndustry.value && !records.some(item => item.industry === opportunityIndustry.value)) return false;
+        const searchable = `${group.company} ${records.map(item => `${item.company} ${item.job} ${item.location}`).join(" ")}`;
+        return !query || normalize(searchable).includes(query);
       });
       const totalPages = Math.max(1, Math.ceil(filtered.length / OPPORTUNITY_PAGE_SIZE));
       opportunityPage = Math.min(Math.max(1, opportunityPage), totalPages);
-      const start = (opportunityPage - 1) * OPPORTUNITY_PAGE_SIZE;
-      const visible = filtered.slice(start, start + OPPORTUNITY_PAGE_SIZE);
-      opportunityCount.textContent = `${filtered.length} 条`;
+      const visible = filtered.slice((opportunityPage - 1) * OPPORTUNITY_PAGE_SIZE, opportunityPage * OPPORTUNITY_PAGE_SIZE);
       renderOpportunityPagination(filtered.length, totalPages);
-      opportunityList.replaceChildren();
-      if (!visible.length) {
-        opportunityList.appendChild(renderOpportunityEmpty("没有匹配的机会"));
-        return;
-      }
-      for (const item of visible) {
-        opportunityList.appendChild(renderOpportunityItem(item));
-      }
+      const wrap = document.createElement("div"); wrap.className = "job-catalog-table-wrap";
+      const table = document.createElement("table"); table.className = "job-catalog-table";
+      table.innerHTML = "<thead><tr><th>公司</th><th>截止</th><th>城市</th><th>内推</th><th>投递</th><th>标记</th></tr></thead>";
+      const body = document.createElement("tbody");
+      for (const item of visible) body.appendChild(renderOpportunityItem(item.group, item.records));
+      if (!visible.length) { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 6; td.textContent = "没有匹配的公司"; tr.append(td); body.append(tr); }
+      table.append(body); wrap.append(table); opportunityList.replaceChildren(wrap);
     }
 
     function renderOpportunityPagination(total, totalPages) {
-      const hasPages = total > OPPORTUNITY_PAGE_SIZE;
-      opportunityPagination.hidden = !hasPages;
-      opportunityPageStatus.textContent = `${Math.min(opportunityPage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)}`;
-      opportunityPrevPage.disabled = opportunityPage <= 1;
-      opportunityNextPage.disabled = opportunityPage >= totalPages;
+      opportunityPagination.hidden = total <= OPPORTUNITY_PAGE_SIZE;
+      opportunityPageStatus.textContent = `${Math.min(opportunityPage, totalPages)} / ${totalPages}`;
+      opportunityPrevPage.disabled = opportunityPage <= 1; opportunityNextPage.disabled = opportunityPage >= totalPages;
     }
 
-    function renderOpportunityItem(item) {
-      const row = document.createElement("article");
-      row.className = "opportunity-item";
-
-      const content = document.createElement("div");
-      const title = document.createElement("div");
-      title.className = "opportunity-title";
-      const company = document.createElement("a");
-      company.className = "opportunity-company";
-      company.href = item.apply_url;
-      company.target = "_blank";
-      company.rel = "noreferrer";
-      company.textContent = item.company || "未命名公司";
-      title.appendChild(company);
-      const captured = isCapturedOpportunity(item);
-      if (captured) {
-        const state = document.createElement("span");
-        state.className = "capture-state is-success";
-        state.textContent = "已在进度表";
-        title.appendChild(state);
+    function renderOpportunityItem(group, records) {
+      const tr = document.createElement("tr");
+      const company = document.createElement("td");
+      const companyName = document.createElement("strong"); companyName.className = "company-name"; companyName.textContent = group.company || "—";
+      const introductions = uniqueText(group.records.map(item => item.note));
+      companyName.title = introductions.join("\\n\\n") || group.company || "";
+      company.title = companyName.title;
+      company.append(companyName);
+      const types = uniqueText(group.records.map(item => item.type));
+      if (types.length) { const tag = document.createElement("small"); tag.className = "job-tag"; tag.textContent = types.join("、"); company.append(tag); }
+      const deadlines = uniqueText(records.map(item => formatDeadline(item.deadline)));
+      const deadline = document.createElement("td"); deadline.className = "job-deadline"; deadline.title = deadlines.join("、");
+      const deadlineText = document.createElement("span"); deadlineText.className = "job-cell-text"; deadlineText.textContent = deadlines.length ? deadlines.join("、") : "未提供"; deadline.append(deadlineText);
+      const cities = uniqueText(records.map(item => item.location));
+      const city = document.createElement("td"); city.title = cities.join("、");
+      const cityText = document.createElement("span"); cityText.className = "job-cell-text"; cityText.textContent = cities.length ? cities.join("、") : "—"; city.append(cityText);
+      const referrals = uniqueText(records.map(item => item.referral));
+      const referral = document.createElement("td"); referral.title = referrals.join("、");
+      const referralText = document.createElement("span"); referralText.className = "job-cell-text"; referralText.textContent = referrals.length ? referrals.join("、") : "—"; referral.append(referralText);
+      const apply = document.createElement("td");
+      const links = uniqueText(records.map(item => item.apply_url).filter(value => /^https?:\\/\\//i.test(value || "")));
+      if (links.length === 1) { const link = document.createElement("a"); link.href = links[0]; link.target = "_blank"; link.rel = "noreferrer"; link.textContent = "去投递 ↗"; apply.append(link); }
+        else if (links.length > 1) { apply.textContent = "多个投递链接"; apply.className = "job-apply-hint"; apply.title = "该公司有多个投递链接，请在个人进度中维护具体岗位记录。"; }
+      const mark = document.createElement("td");
+      const actions = document.createElement("div"); actions.className = "job-mark-actions";
+      for (const value of ["收藏", "已投", "不投"]) {
+        const markedCount = records.filter(item => item.mark === value).length;
+        const allMarked = records.length > 0 && markedCount === records.length;
+        const appliedAction = value === "已投";
+        const companyApplied = records.some(item => item.applied);
+        const label = value === "收藏" ? (allMarked ? "★" : "☆") : appliedAction ? (companyApplied ? "个人进度已投" : "标记已投") : "不投";
+        const button = document.createElement("button"); button.type = "button"; button.textContent = label;
+        if (records.some(item => item.mark === value) && value !== "已投") button.className = "is-active";
+        const ambiguousApplied = appliedAction && (records.length !== 1 || companyApplied || !records[0].job);
+        if (ambiguousApplied) {
+          button.disabled = true;
+          button.setAttribute("aria-label", companyApplied
+            ? "个人进度中已有该公司的投递记录，已投状态以个人进度为准"
+            : records.length !== 1
+              ? "该公司包含多个岗位，为避免错配，请在个人进度中维护投递记录"
+              : !records[0].job
+                ? "来源未提供岗位名，无法关联投递记录"
+                : "该岗位已关联投递记录");
+        }
+        button.addEventListener("click", async () => {
+          const endpoint = appliedAction ? "/api/job-catalog/applied" : "/api/job-catalog/mark";
+          const body = appliedAction ? {id:records[0].id,company:records[0].company,job:records[0].job} : {company_key:records[0].company_group_key,mark:allMarked?"":value};
+          const response = await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}); const result=await response.json();
+          if(!result.ok){setStatus(result.error,"保存失败","is-error");return;}
+          await loadOpportunities();
+        }); actions.append(button);
       }
-      content.appendChild(title);
-
-      const location = document.createElement("p");
-      location.className = "opportunity-location";
-      location.textContent = item.location || "未填写城市";
-      content.appendChild(location);
-      row.appendChild(content);
-      return row;
+      mark.append(actions);
+      tr.append(company,deadline,city,referral,apply,mark); return tr;
     }
 
-    function renderOpportunityEmpty(message) {
-      const empty = document.createElement("p");
-      empty.className = "empty";
-      empty.textContent = message;
-      return empty;
+    function formatDeadline(value) {
+      if (!value) return "未提供";
+      const normalized = String(value).trim();
+      if (/长期|常年|持续|不限/.test(normalized)) return normalized;
+      const parsed = new Date(normalized);
+      if (Number.isNaN(parsed.getTime())) return normalized;
+      return parsed.getTime() < Date.now() ? `已截止 ${parsed.toLocaleDateString("zh-CN")}` : parsed.toLocaleDateString("zh-CN");
     }
 
     function renderTable(table) {
@@ -2929,6 +2981,7 @@ def html_page() -> str:
       opportunityPage = 1;
       renderOpportunities();
     });
+    opportunityIndustry.addEventListener("change", () => { opportunityPage = 1; renderOpportunities(); });
     opportunityPrevPage.addEventListener("click", () => {
       opportunityPage = Math.max(1, opportunityPage - 1);
       renderOpportunities();
@@ -2964,6 +3017,7 @@ def html_page() -> str:
       renderTable(currentTable);
     });
     refreshCategoriesButton.addEventListener("click", refreshCategories);
+    syncJobCatalogButton.addEventListener("click", syncJobCatalog);
     uploadResumeButton.addEventListener("click", () => {
       resumeFile.click();
     });

@@ -93,6 +93,10 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
 );
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "syncTencentJobCatalog") {
+    openTencentJobCatalog(sender.tab?.id).then(sendResponse).catch(error => sendResponse({ ok: false, error: error?.message || "无法打开腾讯文档页面" }));
+    return true;
+  }
   if (message?.type === "openSiteAndCapture") {
     openSiteAndCapture(message, sender).then(sendResponse).catch(error => {
       sendResponse({ ok: false, error: error?.message || "无法启动自动采集" });
@@ -140,6 +144,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   return false;
 });
+
+async function openTencentJobCatalog(dashboardTabId) {
+  if (typeof dashboardTabId !== "number") throw new Error("请从本地 Dashboard 页面启动同步");
+  const siteUrl = "https://docs.qq.com/smartsheet/DUXJLSnZoTVFhVUVs?tab=tkaHEa&viewId=vKWCWH";
+  const tab = await chrome.tabs.create({ url: "about:blank", active: true });
+  if (typeof tab.id !== "number") throw new Error("无法打开 Chrome 标签页");
+  const tabId = tab.id;
+  await chrome.storage.session.set({ [recordingKey(tabId)]: true, [requestsKey(tabId)]: [], [`jobCatalogDashboard:${tabId}`]: dashboardTabId });
+  recentRequestsByTab.set(tabId, []);
+  captureRevisionByTab.set(tabId, 0);
+  const scriptId = `jat-job-catalog-${tabId}`;
+  try { await chrome.scripting.unregisterContentScripts({ ids: [scriptId] }); } catch {}
+  await chrome.scripting.registerContentScripts([{ id: scriptId, matches: ["https://docs.qq.com/*"], js: ["content_script.js"], runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
+  await chrome.tabs.update(tabId, { url: siteUrl });
+  return { ok: true, captureReady: true };
+}
 
 chrome.tabs.onRemoved.addListener(tabId => {
   const timer = autoCaptureTimers.get(tabId);
@@ -320,7 +340,7 @@ async function handlePageCapturedRequest(tabId, payload) {
   await upsertCapturedRequest(tabId, {
     url: payload?.url || "",
     method: payload?.method || "GET",
-    type: "page",
+    type: payload?.type || "page",
     source: "page_hook",
     headers: {},
     requestBody: payload?.body || null,
@@ -330,8 +350,43 @@ async function handlePageCapturedRequest(tabId, payload) {
     responseText: payload?.responseText || null,
     capturedAt: payload?.capturedAt || new Date().toISOString()
   });
+  const catalogValues = await chrome.storage.session.get(`jobCatalogDashboard:${tabId}`);
+  if (typeof catalogValues[`jobCatalogDashboard:${tabId}`] === "number") {
+    const existing = autoCaptureTimers.get(tabId);
+    if (existing) clearTimeout(existing);
+    autoCaptureTimers.set(tabId, setTimeout(() => deliverJobCatalogCapture(tabId).catch(() => {}), 5000));
+    return;
+  }
   if (await isAutoCapture(tabId) && isRelevantAutoCaptureResponse(payload)) {
     scheduleAutoCaptureImport(tabId);
+  }
+}
+
+async function deliverJobCatalogCapture(tabId) {
+  const requests = await getCaptureRequests(tabId);
+  const values = await chrome.storage.session.get(`jobCatalogDashboard:${tabId}`);
+  const dashboardId = values[`jobCatalogDashboard:${tabId}`];
+  if (typeof dashboardId !== "number") return;
+  if (!requests.length) {
+    await chrome.tabs.sendMessage(dashboardId, { type: "jobCatalogCaptureReady", payload: { requests: [] } });
+    await chrome.storage.session.remove(`jobCatalogDashboard:${tabId}`);
+    return;
+  }
+  const jobCatalogRequests = requests.filter(isJobCatalogCaptureRequest);
+  await chrome.tabs.sendMessage(dashboardId, { type: "jobCatalogCaptureReady", payload: { pageUrl: "https://docs.qq.com/smartsheet/DUXJLSnZoTVFhVUVs?tab=tkaHEa&viewId=vKWCWH", capturedAt: new Date().toISOString(), requests: jobCatalogRequests.map(request => ({ url: request.url, method: request.method, type: request.type, responseStatus: request.responseStatus, responseContentType: request.responseContentType, responseJson: request.responseJson })) } });
+  await chrome.storage.session.remove([recordingKey(tabId), requestsKey(tabId), `jobCatalogDashboard:${tabId}`]);
+}
+
+function isJobCatalogCaptureRequest(request) {
+  try {
+    const url = new URL(String(request?.url || ""));
+    return url.hostname === "docs.qq.com" && (
+      url.pathname === "/dop-api/get/sheet"
+      || url.pathname === "/dop-api/opendoc"
+      || url.hash === "#job-catalog-grid"
+    );
+  } catch {
+    return false;
   }
 }
 

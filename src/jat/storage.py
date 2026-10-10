@@ -63,10 +63,31 @@ def connect_database(path: Path) -> sqlite3.Connection:
             record_json TEXT NOT NULL
         )"""
     )
-    _archive_duplicate_companies(connection)
-    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_one_current_per_company ON applications(company_key)")
+    connection.execute("CREATE TABLE IF NOT EXISTS job_catalog_application_links (job_id TEXT PRIMARY KEY, record_uuid TEXT NOT NULL REFERENCES applications(record_uuid) ON DELETE RESTRICT, linked_at TEXT NOT NULL)")
+    connection.execute("DROP INDEX IF EXISTS idx_applications_one_current_per_company")
+    _restore_consolidated_applications(connection)
+    _archive_duplicate_applications(connection)
+    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_one_current_per_company_title ON applications(company_key, job_title)")
     connection.commit()
     return connection
+
+
+def _restore_consolidated_applications(connection: sqlite3.Connection) -> None:
+    migrated = connection.execute("SELECT 1 FROM app_metadata WHERE key='restored_company_consolidated_applications'").fetchone()
+    if migrated:
+        return
+    archived = connection.execute("SELECT record_json FROM archived_applications WHERE reason='duplicate_company_consolidation'").fetchall()
+    for item in archived:
+        try:
+            row = json.loads(item[0])
+            if not isinstance(row, dict):
+                continue
+            exists = connection.execute("SELECT 1 FROM applications WHERE record_uuid=? OR (company_key=? AND job_title=?)", (row.get("record_uuid"), row.get("company_key"), row.get("job_title"))).fetchone()
+            if not exists:
+                _upsert_row(connection, row)
+        except (ValueError, TypeError):
+            continue
+    connection.execute("INSERT OR REPLACE INTO app_metadata(key,value) VALUES('restored_company_consolidated_applications','1')")
 
 
 @contextmanager
@@ -94,17 +115,46 @@ def archive_application(path: Path, record_uuid: str, *, reason: str = "user_del
         if row is None:
             raise ValueError("这条投递记录已不存在，请刷新后重试。")
         _archive_row(connection, dict(row), reason=reason)
+        connection.execute("DELETE FROM job_catalog_application_links WHERE record_uuid=?", (record_uuid,))
         connection.execute("DELETE FROM applications WHERE record_uuid=?", (record_uuid,))
 
 
-def _archive_duplicate_companies(connection: sqlite3.Connection) -> None:
+def link_job_application(path: Path, job_id: str, company: str, title: str) -> str:
+    from jat.company.identity import normalize_company_key
+    company_key = normalize_company_key(company) or company.strip()
+    with database_session(path) as connection:
+        current = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (job_id,)).fetchone()
+        if current:
+            return str(current[0])
+        matches = connection.execute("SELECT record_uuid FROM applications WHERE lower(job_title)=lower(?) AND (lower(company)=lower(?) OR lower(company_key)=lower(?))", (title, company, company_key)).fetchall()
+        if len(matches) > 1:
+            raise ValueError("找到多条同公司同岗位投递记录，请先在投递表处理冲突。")
+        record_uuid = str(matches[0][0]) if matches else str(uuid4())
+        if not matches:
+            _upsert_row(connection, {"record_uuid": record_uuid, "company_key": company_key, "company": company, "job_title": title, "application_status": "已投", "official_progress": None, "sync_status": None, "last_queried_at": None, "extra_data": {}})
+        connection.execute("INSERT INTO job_catalog_application_links VALUES(?,?,?)", (job_id, record_uuid, datetime.now().isoformat(timespec="seconds")))
+        return record_uuid
+
+
+def job_application_links(path: Path) -> dict[str, str]:
+    with database_session(path) as connection:
+        return {str(row[0]): str(row[1]) for row in connection.execute("SELECT job_id,record_uuid FROM job_catalog_application_links")}
+
+
+def job_application_companies(path: Path) -> set[str]:
+    with database_session(path) as connection:
+        rows = connection.execute("SELECT DISTINCT company FROM applications WHERE company IS NOT NULL AND TRIM(company)<>''").fetchall()
+    return {str(row[0]) for row in rows if str(row[0]).strip()}
+
+
+def _archive_duplicate_applications(connection: sqlite3.Connection) -> None:
     keys = connection.execute(
-        "SELECT company_key FROM applications GROUP BY company_key HAVING COUNT(*) > 1"
+        "SELECT company_key, job_title FROM applications GROUP BY company_key, job_title HAVING COUNT(*) > 1"
     ).fetchall()
     for item in keys:
         rows = connection.execute(
-            "SELECT * FROM applications WHERE company_key=? ORDER BY updated_at DESC, created_at DESC, rowid DESC",
-            (item[0],),
+            "SELECT * FROM applications WHERE company_key=? AND job_title=? ORDER BY updated_at DESC, created_at DESC, rowid DESC",
+            (item[0], item[1]),
         ).fetchall()
         for row in rows[1:]:
             _archive_row(connection, dict(row), reason="duplicate_company_consolidation")
@@ -166,8 +216,8 @@ def upsert_jd_matches(path: Path, matches: list[dict[str, Any]]) -> None:
             if not company_key or not title:
                 continue
             existing = connection.execute(
-                "SELECT * FROM applications WHERE company_key=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-                (company_key,),
+                "SELECT * FROM applications WHERE company_key=? AND job_title=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+                (company_key, title),
             ).fetchone()
             if existing is None:
                 record = {
@@ -193,7 +243,7 @@ def upsert_capture_applications(
     path: Path, applications: list[Any], *, company_label: str, capture_uuid: str, capture_host: str,
     captures_dir: Path | None = None,
 ) -> tuple[int, int]:
-    applications = _latest_application_per_company(applications)
+    applications = _latest_application_per_company_title(applications)
     now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
     count = 0
     failures = 0
@@ -208,8 +258,8 @@ def upsert_capture_applications(
             record_id = ""
             try:
                 row = connection.execute(
-                    "SELECT * FROM applications WHERE company_key=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-                    (company_key,),
+                    "SELECT * FROM applications WHERE company_key=? AND job_title=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+                    (company_key, title),
                 ).fetchone()
                 title_changed = bool(row and row["job_title"] != title)
                 extra = _json_object(row["extra_data"]) if row else {}
@@ -252,7 +302,7 @@ def upsert_capture_applications(
     return count, failures
 
 
-def _latest_application_per_company(applications: list[Any]) -> list[Any]:
+def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
     selected: dict[str, Any] = {}
     selected_times: dict[str, float | None] = {}
     for app in applications:
@@ -262,10 +312,11 @@ def _latest_application_per_company(applications: list[Any]) -> list[Any]:
         extra = getattr(app, "extra", {})
         applied_at = extra.get("applied_at") if isinstance(extra, dict) else None
         timestamp = _timestamp(applied_at)
-        previous = selected_times.get(company_key)
-        if company_key not in selected or (timestamp is not None and (previous is None or timestamp > previous)):
-            selected[company_key] = app
-            selected_times[company_key] = timestamp
+        key = (company_key, _text(getattr(app, "job_title", None)))
+        previous = selected_times.get(key)
+        if key not in selected or (timestamp is not None and (previous is None or timestamp > previous)):
+            selected[key] = app
+            selected_times[key] = timestamp
     return list(selected.values())
 
 

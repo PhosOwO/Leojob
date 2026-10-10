@@ -1,6 +1,9 @@
 config/sessions.toml
 config/llm.toml
 config/diagnostics/
+config/job_catalog_snapshot.json
+config/job_catalog_marks.json
+config/job_catalog_capture_report.json
 .logs/
 applications-db-inspection.txt
 config/captures/*.json
