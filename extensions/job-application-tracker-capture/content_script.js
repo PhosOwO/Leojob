@@ -28,7 +28,14 @@
       const script = document.createElement("script");
       script.src = chrome.runtime.getURL("page_hook.js");
       script.onload = () => script.remove();
-      (document.documentElement || document.head).appendChild(script);
+      const parent = document.documentElement || document.head;
+      if (parent) {
+        parent.appendChild(script);
+      } else {
+        document.addEventListener("DOMContentLoaded", () => {
+          (document.documentElement || document.head)?.appendChild(script);
+        }, { once: true });
+      }
     } catch {
       // The tab can outlive the extension context after reload/update.
     }

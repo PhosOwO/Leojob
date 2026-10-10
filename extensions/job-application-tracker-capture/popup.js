@@ -5,31 +5,10 @@ let isPageUnavailable = false;
 
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("primary").addEventListener("click", onPrimaryClick);
-  document.getElementById("helper-url").addEventListener("input", saveSettings);
-  document.getElementById("helper-token").addEventListener("input", saveSettings);
   render();
-  await Promise.all([
-    loadSettings(),
-    refresh()
-  ]);
+  await chrome.storage.local.remove(["helperUrl", "helperToken"]);
+  await refresh();
 });
-
-async function loadSettings() {
-  const settings = await chrome.storage.local.get(["helperUrl", "helperToken"]);
-  if (settings.helperUrl) {
-    document.getElementById("helper-url").value = settings.helperUrl;
-  }
-  if (settings.helperToken) {
-    document.getElementById("helper-token").value = settings.helperToken;
-  }
-}
-
-async function saveSettings() {
-  await chrome.storage.local.set({
-    helperUrl: document.getElementById("helper-url").value.trim(),
-    helperToken: document.getElementById("helper-token").value.trim()
-  });
-}
 
 async function refresh() {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -85,14 +64,6 @@ async function onPrimaryClick() {
 }
 
 async function saveCapture() {
-  const helperUrl = document.getElementById("helper-url").value.trim().replace(/\/$/, "");
-  const token = document.getElementById("helper-token").value.trim();
-  if (!helperUrl || !token) {
-    setStatus("请先填写 helper 地址和 token", true);
-    return;
-  }
-  saveSettings().catch(() => { });
-
   isProcessing = true;
   setStatus("处理中");
   render();
@@ -101,14 +72,12 @@ async function saveCapture() {
     const result = await chrome.runtime.sendMessage({
       type: "importCapture",
       tabId: currentTab.id,
-      pageUrl: currentTab.url,
-      helperUrl,
-      token
+      pageUrl: currentTab.url
     });
     await applyImportResult(result);
   } catch {
     isProcessing = false;
-    setStatus("保存失败，请确认 helper 启动后重试", true);
+    setStatus("捕获/导入链路不可用，请启动本地助手并重新捕获", true);
     render();
   }
 }
@@ -153,7 +122,7 @@ async function applyImportResult(result) {
   } else {
     captureState = await readStoredCaptureState(currentTab.id);
   }
-  setStatus(result?.message || "保存失败，请确认 helper启动后重试", result?.isWarning ?? true);
+  setStatus(result?.message || "捕获/导入链路不可用，请启动本地助手并重新捕获", result?.isWarning ?? true);
   if (currentTab?.id) {
     await clearImportState(currentTab.id);
   }

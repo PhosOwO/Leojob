@@ -32,7 +32,12 @@ def import_capture_payload(
 
     captures_dir.mkdir(parents=True, exist_ok=True)
     payload = _ensure_capture_uuid({**payload, "company": company})
-    path = captures_dir / f"{company}-latest.json"
+    if requests:
+        path = captures_dir / f"{company}-latest.json"
+    else:
+        # An empty retry should remain available for diagnostics without
+        # replacing the latest valid capture used by sync and rule matching.
+        path = captures_dir / f"{company}-empty-{uuid4()}.json"
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 

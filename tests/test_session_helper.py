@@ -316,7 +316,9 @@ def test_session_helper_auto_ingests_capture_to_workbook(tmp_path: Path) -> None
         workbook = load_workbook(workbook_path)
         sheet = workbook.active
         rows = list(sheet.iter_rows(values_only=True))
-        assert rows[0] == ("公司", "岗位", "官网进度", "上次同步", "同步状态")
+        assert rows[0][:5] == ("公司", "岗位", "官网进度", "上次同步", "同步状态")
+        assert rows[0][5:] == ("__row_uuid", "__capture_uuid", "__company_key", "__capture_host")
+        assert all(sheet.column_dimensions[sheet.cell(1, col).column_letter].hidden for col in range(6, 10))
         assert rows[1][0:3] == ("拼多多", "AI Agent研发工程师", "应聘终止")
         assert len(rows) == 2
     finally:

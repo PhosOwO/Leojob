@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Callable
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -14,14 +17,20 @@ from jat.progress.base import AdapterNotImplementedError, AdapterSessionError
 from jat.progress.registry import AdapterRegistry
 from jat.progress.rule_based import fetch_rule_based_applications
 from jat.capture import applications_from_capture, capture_path, load_capture
+from jat.capture.importer import normalize_capture_payload
 from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules
 from jat.core.models import ExcelColumns, RawApplication, SessionConfig
+from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_stage, record_step, recover_issues, stage
+from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES, display_status
+from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, query_exception
+from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 
 
 ROW_UUID_COLUMN = "__row_uuid"
 CAPTURE_UUID_COLUMN = "__capture_uuid"
 COMPANY_KEY_COLUMN = "__company_key"
 CAPTURE_HOST_COLUMN = "__capture_host"
+SYNC_QUERY_CONCURRENCY = 3
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,11 @@ class SyncSummary:
     rows_updated: int
     messages: list[str]
     dry_run: bool
+    diagnostics_id: str = ""
+    diagnostics_status: str = ""
+    diagnostics_saved: bool = True
+    site_statuses: dict[str, dict[str, str]] | None = None
+    failure_details: list[dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +67,7 @@ class ApplicationMatch:
         return self.selected.raw_status
 
 
+@diagnosed("sync", "official_sync")
 def sync_workbook(
     workbook_path: Path,
     *,
@@ -63,9 +78,16 @@ def sync_workbook(
     captures_dir: Path | None = None,
     builtin_rules_path: Path | None = None,
     dry_run: bool = False,
+    active_query: bool = False,
+    record_uuid: str | None = None,
+    progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> SyncSummary:
-    workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
-    sheet = workbook[sheet_name] if sheet_name else workbook.active
+    with stage("workbook_read"):
+        try:
+            workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
+            sheet = workbook[sheet_name] if sheet_name else workbook.active
+        except Exception as exc:
+            raise DiagnosticError(SYNC_ISSUES["WORKBOOK_INVALID"], {"exception_type": type(exc).__name__}) from exc
     header = _read_header(sheet)
     _remove_column_if_present(sheet, header, "当前进度")
     header = _read_header(sheet)
@@ -85,16 +107,37 @@ def sync_workbook(
 
     now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
     messages: list[str] = []
+    failure_details: list[dict[str, str]] = []
     rows_updated = 0
     applications_cache: dict[str, list[RawApplication]] = {}
     capture_backed_companies: set[str] = set()
     adapter_errors: dict[str, SyncIssue] = {}
-    capture_rules = load_all_rules(builtin_path=builtin_rules_path)
+    site_statuses: dict[str, dict[str, str]] = {}
+    try:
+        capture_rules = load_all_rules(builtin_path=builtin_rules_path)
+    except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["BUILTIN_RULES_INVALID"])
+        capture_rules = []
     catalog = default_catalog()
     resolved_by_label: dict[str, str] = {}
     sessions_by_label = _sessions_by_label(sessions)
 
+    if active_query:
+        _prefetch_active_queries(
+            sheet=sheet, company_col=company_col, company_key_col=company_key_col,
+            row_uuid_col=row_uuid_col, record_uuid=record_uuid, sessions=sessions,
+            sessions_by_label=sessions_by_label, catalog=catalog, registry=registry,
+            applications_cache=applications_cache, adapter_errors=adapter_errors,
+            progress_callback=progress_callback,
+        )
+
+    if not active_query:
+        record_stage("official_query", "skipped")
+
     for row in range(2, sheet.max_row + 1):
+        current_record_uuid = _cell_text(sheet, row, row_uuid_col) or ""
+        if record_uuid and current_record_uuid != record_uuid:
+            continue
         company_name = _cell_text(sheet, row, company_col)
         if not company_name:
             continue
@@ -134,11 +177,19 @@ def sync_workbook(
             try:
                 resolved_company = resolved_by_label.get(company_name) or validate_company_key(company_name)
             except ValueError:
-                _write(sheet, row, sync_status_col, f"暂不支持同步：{company_name} 不是有效公司标识")
+                record_issue(CAPTURE_ISSUES["COMPANY_UNCERTAIN"], record_uuid=_cell_text(sheet, row, row_uuid_col), action="保留旧数据")
+                run = current_operation()
+                if run:
+                    run.failed += 1
                 continue
 
+        # Persist the canonical identity after resolving a row's current label.
+        # Future label edits must not change which company this record syncs against.
+        if not bound_company:
+            _write(sheet, row, company_key_col, resolved_company)
+
+        session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
         if resolved_company not in applications_cache and resolved_company not in adapter_errors:
-            session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
             if capture_file is None:
                 capture_file = _capture_file_for_company(
                     captures_dir or Path("config") / "captures",
@@ -155,7 +206,30 @@ def sync_workbook(
                 _write_capture_host(sheet, row, capture_host_col, capture_file)
                 session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
 
-            if session is not None and session.mode == "manual_query":
+            if active_query and session is not None and session.mode == "manual_query":
+                with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+                    record_step("该公司需要在招聘官网完成短信验证后手动更新；本次跳过主动接口请求")
+                applications_cache[resolved_company] = []
+            elif active_query:
+                with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+                    if session is not None and session.enabled and session.applications is not None:
+                        if registry.resolve(resolved_company) is not None:
+                            _load_from_adapter(
+                                company_name=resolved_company, resolved_company=resolved_company,
+                                registry=registry, sessions=sessions,
+                                applications_cache=applications_cache, adapter_errors=adapter_errors,
+                            )
+                        else:
+                            _load_from_session_endpoint(
+                                resolved_company=resolved_company, session=session,
+                                applications_cache=applications_cache, adapter_errors=adapter_errors,
+                            )
+                    else:
+                        record_stage("site_query", "skipped", company=resolved_company)
+                        issue = PROGRESS_ISSUES["ENDPOINT_UNCONFIGURED"]
+                        record_issue(issue, action="保留旧进度和旧更新时间")
+                        adapter_errors[resolved_company] = SyncIssue(issue.code, issue.message)
+            elif session is not None and session.mode == "manual_query":
                 _load_manual_capture(
                     resolved_company=resolved_company,
                     provider=session.provider,
@@ -220,6 +294,25 @@ def sync_workbook(
                         adapter_errors=adapter_errors,
                     )
 
+            if active_query:
+                if session is not None and session.mode == "manual_query":
+                    site_statuses[resolved_company] = {"status": "manual_required", "queried_at": ""}
+                elif resolved_company in applications_cache:
+                    site_statuses[resolved_company] = {"status": "queryable", "queried_at": now}
+                elif resolved_company in adapter_errors:
+                    issue_code = adapter_errors[resolved_company].code
+                    status = (
+                        "reauth_required"
+                        if issue_code == "progress.SESSION_EXPIRED"
+                        else "not_integrated"
+                        if issue_code == "progress.ENDPOINT_UNCONFIGURED"
+                        else "query_failed"
+                    )
+                    site_statuses[resolved_company] = {
+                        "status": status,
+                        "queried_at": "" if status == "not_integrated" else now,
+                    }
+
             if (
                 resolved_company in applications_cache
                 and resolved_company in capture_backed_companies
@@ -232,35 +325,49 @@ def sync_workbook(
 
         if resolved_company in adapter_errors:
             issue = adapter_errors[resolved_company]
-            if issue.code == "CAPTURE_NO_PROGRESS":
-                _write(sheet, row, raw_col, "")
-            _write(sheet, row, sync_status_col, issue.message)
             messages.append(issue.message)
+            failure = {
+                "company": company_name,
+                "category": _failure_category(issue.code),
+                "message": issue.message,
+            }
+            if failure not in failure_details:
+                failure_details.append(failure)
+            run = current_operation()
+            if run:
+                run.failed += 1
+            if not issue.code.startswith(("progress.", "capture.", "executor.")):
+                record_issue(CAPTURE_ISSUES["APPLICATION_ENDPOINT_NOT_FOUND"], company=resolved_company,
+                             record_uuid=_cell_text(sheet, row, row_uuid_col), action="保留旧进度和旧更新时间")
             continue
 
         match = _match_applications(applications_cache[resolved_company])
         if match is None:
-            _write(sheet, row, sync_status_col, "官网记录中未找到匹配岗位")
+            with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+                if session is not None and session.mode == "manual_query":
+                    record_step("等待用户完成短信验证并在官网手动更新；保留现有进度")
+                else:
+                    record_step("官网暂无投递记录，保留历史进度")
             continue
 
         if job_col is not None and match.selected.job_title:
             _write(sheet, row, job_col, match.selected.job_title)
-        _write(sheet, row, raw_col, match.raw_status)
-        _write(sheet, row, synced_col, now)
-        _write(
-            sheet,
-            row,
-            sync_status_col,
-            _sync_status_for(
-                sessions.get(resolved_company),
-                capture_backed=resolved_company in capture_backed_companies,
-            ),
-        )
+        with stage("field_validation", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+            _write(sheet, row, raw_col, display_status(match.raw_status))
         rows_updated += 1
+        with stage("workbook_update", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+            record_step("记录已更新", evidence={"source": "official" if active_query else "configured"})
 
     if not dry_run:
         workbook_path.parent.mkdir(parents=True, exist_ok=True)
-        workbook.save(workbook_path)
+        with stage("workbook_write"):
+            try:
+                workbook.save(workbook_path)
+            except OSError as exc:
+                raise DiagnosticError(SYNC_ISSUES["FILE_ACCESS_DENIED" if isinstance(exc, PermissionError) else "WRITE_FAILED"]) from exc
+            record_step("台账保存完成", evidence={"rows_updated": rows_updated})
+    else:
+        record_stage("workbook_write", "skipped")
 
     return SyncSummary(
         workbook_path=workbook_path,
@@ -269,7 +376,110 @@ def sync_workbook(
         rows_updated=rows_updated,
         messages=_unique(messages),
         dry_run=dry_run,
+        site_statuses=site_statuses,
+        failure_details=failure_details,
     )
+
+
+def _prefetch_active_queries(
+    *, sheet: Worksheet, company_col: int, company_key_col: int, row_uuid_col: int,
+    record_uuid: str | None, sessions: dict[str, SessionConfig],
+    sessions_by_label: dict[str, str], catalog: object, registry: AdapterRegistry,
+    applications_cache: dict[str, list[RawApplication]], adapter_errors: dict[str, SyncIssue],
+    progress_callback: Callable[[int, int, str], None] | None,
+) -> None:
+    plans: dict[str, tuple[SessionConfig, bool]] = {}
+    companies: set[str] = set()
+    company_labels: dict[str, str] = {}
+    for row in range(2, sheet.max_row + 1):
+        current_uuid = _cell_text(sheet, row, row_uuid_col) or ""
+        if record_uuid and current_uuid != record_uuid:
+            continue
+        company_name = _cell_text(sheet, row, company_col)
+        if not company_name:
+            continue
+        key = (
+            _cell_text(sheet, row, company_key_col)
+            or catalog.resolve_company_key(company_name)
+            or sessions_by_label.get(normalize_company_key(company_name))
+            or registry.resolve(company_name)
+        )
+        if not key:
+            continue
+        companies.add(key)
+        company_labels.setdefault(key, company_name)
+        session = _session_for_company(key, sessions=sessions, catalog=catalog)
+        if session and session.enabled and session.applications and session.mode != "manual_query":
+            plans.setdefault(key, (session, registry.resolve(key) is not None))
+        elif session and session.mode == "manual_query":
+            applications_cache.setdefault(key, [])
+
+    total = len(companies)
+    completed = total - len(plans)
+    if progress_callback:
+        progress_callback(completed, total, "")
+    if not plans:
+        return
+
+    with ThreadPoolExecutor(max_workers=SYNC_QUERY_CONCURRENCY, thread_name_prefix="jat-query") as executor:
+        futures = {
+            executor.submit(_fetch_company_applications, company, session, use_adapter, registry, sessions): company
+            for company, (session, use_adapter) in plans.items()
+        }
+        for future in as_completed(futures):
+            company = futures[future]
+            with stage("official_query", company=company):
+                try:
+                    applications_cache[company] = future.result()
+                    record_step("公司查询完成", evidence={"applications_found": len(applications_cache[company])})
+                except Exception as exc:
+                    issue = query_exception(exc, company=company)
+                    adapter_errors[company] = SyncIssue(issue.code, issue.message)
+            completed += 1
+            if progress_callback:
+                progress_callback(completed, total, company_labels.get(company, company))
+
+
+def _fetch_company_applications(
+    company: str, session: SessionConfig, use_adapter: bool,
+    registry: AdapterRegistry, sessions: dict[str, SessionConfig],
+) -> list[RawApplication]:
+    if use_adapter:
+        adapter = registry.create(company, sessions)
+        if adapter is None:
+            raise AdapterNotImplementedError("个人投递进度接口尚未验证")
+        return adapter.fetch_applications()
+    return fetch_rule_based_applications(session)
+
+
+def _failure_category(code: str) -> str:
+    if code == "progress.AUTH_REJECTED":
+        return "官网拒绝认证"
+    if code == "progress.SESSION_EXPIRED":
+        return "会话已过期"
+    if code == "progress.SESSION_MISSING":
+        return "登录配置缺失"
+    if code == "progress.ENDPOINT_UNCONFIGURED":
+        return "查询接口未配置"
+    if code in {"progress.ENDPOINT_UNAVAILABLE", "progress.RESPONSE_REJECTED"}:
+        return "查询接口不可用或拒绝请求"
+    if code == "progress.METHOD_NOT_ALLOWED":
+        return "HTTP 405：接口不接受当前请求方式"
+    if code == "progress.REQUEST_TIMEOUT":
+        return "网络超时"
+    if code == "progress.CONNECTION_FAILED":
+        return "网络连接失败"
+    if code == "capture.NO_REQUESTS" or code == "CAPTURE_REQUIRED":
+        return "抓包缺失"
+    if code == "capture.RESPONSE_BODY_MISSING":
+        return "响应内容缺失"
+    if code == "capture.ITEMS_PATH_MISMATCH":
+        return "响应结构不匹配"
+    if code in {"capture.JOB_FIELD_MISSING", "capture.STATUS_FIELD_MISSING", "capture.APPLICATION_ID_MISSING", "capture.RECORDS_PARTIALLY_PARSED"}:
+        return "记录字段缺失或不完整"
+    if code == "executor.UNEXPECTED_ERROR":
+        return "程序处理异常"
+    return "查询失败"
 
 
 def _load_manual_capture(
@@ -290,17 +500,20 @@ def _load_manual_capture(
         return
 
     try:
-        applications_cache[resolved_company] = _applications_from_capture_payload(
-            capture=load_capture(capture_file),
-            company=resolved_company,
-            provider=provider,
-            capture_rules=capture_rules,
-        )
+        with stage("capture_parse", company=resolved_company):
+            applications_cache[resolved_company] = _applications_from_capture_payload(
+                capture=load_capture(capture_file),
+                company=resolved_company,
+                provider=provider,
+                capture_rules=capture_rules,
+            )
         capture_backed_companies.add(resolved_company)
     except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None,
+                         company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
             code="CAPTURE_FAILED",
-            message=f"抓包结果不可用：{exc}",
+            message="抓包结果不可用，请重新捕获投递记录",
         )
 
 
@@ -453,7 +666,9 @@ def _try_load_capture_fallback(
             provider=None,
             capture_rules=capture_rules,
         )
-    except Exception:
+    except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None,
+                         company=resolved_company)
         return
 
     capture_backed_companies.add(resolved_company)
@@ -474,10 +689,29 @@ def _applications_from_capture_payload(
     provider: str | None,
     capture_rules: list[CaptureRule],
 ) -> list[RawApplication]:
-    applications, _ = applications_from_rules(capture, company=company, rules=capture_rules)
+    capture = normalize_capture_payload(capture)
+    company = str(capture.get("company") or company).strip().lower()
+    try:
+        with stage("builtin_rule_parse", company=company):
+            applications, _ = applications_from_rules(capture, company=company, rules=capture_rules)
+    except Exception as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["ENDPOINT_CONFLICT"] if isinstance(exc, DiagnosticError) else None)
+        applications = []
     if applications:
         return applications
-    return applications_from_capture(capture, company=company, provider=provider)
+    try:
+        with stage("generic_parse", company=company):
+            applications = applications_from_capture(capture, company=company, provider=provider)
+    except DiagnosticError as exc:
+        record_exception(exc, issue=CAPTURE_ISSUES["ENDPOINT_CONFLICT"])
+        raise
+    if applications:
+        recover_issues({"capture.ITEMS_PATH_MISMATCH", "capture.RECORDS_PARTIALLY_PARSED",
+                        "capture.JOB_FIELD_MISSING", "capture.STATUS_FIELD_MISSING",
+                        "capture.APPLICATION_ID_MISSING", "capture.ENDPOINT_CONFLICT",
+                        "capture.BUILTIN_RULES_INVALID"},
+                       stage_name="builtin_rule_parse", evidence={"fallback": "generic_parse"}, company=company)
+    return applications
 
 
 def _sessions_by_label(sessions: dict[str, SessionConfig]) -> dict[str, str]:
@@ -528,16 +762,19 @@ def _load_from_session_endpoint(
     adapter_errors: dict[str, SyncIssue],
 ) -> None:
     try:
-        applications_cache[resolved_company] = fetch_rule_based_applications(session)
+        with stage("site_query", company=resolved_company):
+            applications_cache[resolved_company] = fetch_rule_based_applications(session)
     except AdapterSessionError as exc:
+        query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
-            code="LOGIN_REQUIRED",
-            message=str(exc),
+            code="progress.SESSION_MISSING",
+            message=PROGRESS_ISSUES["SESSION_MISSING"].message,
         )
     except Exception as exc:
+        issue = query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
-            code="FETCH_FAILED",
-            message=f"同步失败：{exc}",
+            code=issue.code,
+            message=issue.message,
         )
 
 
@@ -552,28 +789,34 @@ def _load_from_adapter(
 ) -> None:
     adapter = registry.create(company_name, sessions)
     if adapter is None:
+        issue = PROGRESS_ISSUES["ENDPOINT_UNCONFIGURED"]
+        record_issue(issue, company=resolved_company, action="保留旧进度和旧更新时间")
         adapter_errors[resolved_company] = SyncIssue(
-            code="NO_ADAPTER",
+            code=issue.code,
             message=f"暂不支持同步：{company_name} 还没有适配器",
         )
         return
 
     try:
-        applications_cache[resolved_company] = adapter.fetch_applications()
+        with stage("site_query", company=resolved_company):
+            applications_cache[resolved_company] = adapter.fetch_applications()
     except AdapterSessionError as exc:
+        query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
-            code="LOGIN_REQUIRED",
-            message=str(exc),
+            code="progress.SESSION_MISSING",
+            message=PROGRESS_ISSUES["SESSION_MISSING"].message,
         )
     except AdapterNotImplementedError as exc:
+        query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
-            code="NOT_IMPLEMENTED",
-            message=str(exc),
+            code="progress.ENDPOINT_UNCONFIGURED",
+            message=PROGRESS_ISSUES["ENDPOINT_UNCONFIGURED"].message,
         )
     except Exception as exc:
+        issue = query_exception(exc, company=resolved_company)
         adapter_errors[resolved_company] = SyncIssue(
-            code="FETCH_FAILED",
-            message=f"同步失败：{exc}",
+            code=issue.code,
+            message=issue.message or "同步失败，请根据本地诊断建议处理后重试",
         )
 
 
@@ -595,12 +838,6 @@ def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, column
         ]
     )
     return workbook
-
-
-def _sync_status_for(session: SessionConfig | None, *, capture_backed: bool = False) -> str:
-    if capture_backed or (session is not None and session.mode == "manual_query"):
-        return "已同步"
-    return "已同步"
 
 
 def _read_header(sheet: Worksheet) -> dict[str, int]:

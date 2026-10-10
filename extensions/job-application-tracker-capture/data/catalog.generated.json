@@ -133,7 +133,8 @@
       "aliases": [
         "哔哩哔哩",
         "B站",
-        "bilibili"
+        "bilibili",
+        "jobs-bilibili-com"
       ],
       "domains": [
         "jobs.bilibili.com"
@@ -153,7 +154,8 @@
       "aliases": [
         "得物",
         "Dewu",
-        "POIZON"
+        "POIZON",
+        "campus-dewu-com"
       ],
       "domains": [
         "poizon.jobs.feishu.cn"
@@ -172,10 +174,31 @@
       "label": "美团",
       "aliases": [
         "美团",
-        "Meituan"
+        "Meituan",
+        "zhaopin-meituan-com"
       ],
       "domains": [
         "zhaopin.meituan.com"
+      ],
+      "provider": "custom",
+      "progress": {
+        "adapter": "capture",
+        "mode": "auto"
+      },
+      "jd": {
+        "collector": null
+      }
+    },
+    {
+      "key": "xiaomi-jobs-f-mioffice-cn",
+      "label": "小米招聘",
+      "aliases": [
+        "小米",
+        "小米招聘",
+        "Xiaomi"
+      ],
+      "domains": [
+        "xiaomi.jobs.f.mioffice.cn"
       ],
       "provider": "custom",
       "progress": {

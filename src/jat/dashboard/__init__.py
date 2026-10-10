@@ -2,58 +2,54 @@ from __future__ import annotations
 
 import argparse
 import json
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from jat.dashboard.data import (
     read_categories,
-    read_jd_matches,
     read_opportunities,
-    read_table,
-    run_sync,
+    read_database_table,
+    sync_database,
     summary_to_payload,
-    update_company_label,
+    update_database_company_label,
 )
+from jat.capture.preview import preview_capture_directory
 from jat.dashboard.page import html_page
+from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_mark
 from jat.jd.categories import category_payload, regenerate_jd_categories
-from jat.core.models import ExcelColumns
 from jat.resume.category_advice import generate_category_advice
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
+from jat.storage import applications_as_matches, archive_application, job_application_companies, job_application_links, link_job_application
 
 
 def run_dashboard_from_args(args: argparse.Namespace) -> None:
-    excel_path = args.excel.resolve()
     sessions_path = args.sessions.resolve()
     captures_dir = args.captures_dir.resolve()
-    jd_matches_path = args.jd_matches.resolve()
     jd_categories_path = args.jd_categories.resolve()
+    database_path = args.database.resolve()
     llm_config_path = args.llm_config.resolve()
     opportunities_path = args.opportunities_excel.resolve() if args.opportunities_excel else None
-    columns = ExcelColumns(
-        company=args.company_column,
-        job_title=args.job_column,
-    )
-
     handler_type = _build_handler(
-        excel_path=excel_path,
-        sheet_name=args.sheet,
+        database_path=database_path,
         sessions_path=sessions_path,
         captures_dir=captures_dir,
-        jd_matches_path=jd_matches_path,
         jd_categories_path=jd_categories_path,
         llm_config_path=llm_config_path,
         opportunities_path=opportunities_path,
         opportunities_sheet=args.opportunities_sheet,
-        columns=columns,
+        job_catalog_path=Path("config") / "job_catalog_snapshot.json",
+        job_marks_path=Path("config") / "job_catalog_marks.json",
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
 
     print("Dashboard running")
     print(f"URL: http://{args.host}:{args.port}")
-    print(f"Excel: {excel_path}")
+    print(f"Database: {database_path}")
     print("Press Ctrl+C to stop.")
 
     try:
@@ -66,17 +62,49 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
 
 def _build_handler(
     *,
-    excel_path: Path,
-    sheet_name: str | None,
+    database_path: Path,
     sessions_path: Path,
     captures_dir: Path,
-    jd_matches_path: Path,
     jd_categories_path: Path,
     llm_config_path: Path,
     opportunities_path: Path | None,
     opportunities_sheet: str | None,
-    columns: ExcelColumns,
+    job_catalog_path: Path,
+    job_marks_path: Path,
 ) -> type[BaseHTTPRequestHandler]:
+    sync_jobs: dict[str, dict[str, object]] = {}
+    sync_jobs_lock = threading.Lock()
+
+    def run_sync_job(job_id: str) -> None:
+        def update_progress(completed: int, total: int, company: str) -> None:
+            with sync_jobs_lock:
+                job = sync_jobs.get(job_id)
+                if job is not None:
+                    job["progress"] = {"completed": completed, "total": total, "company": company}
+
+        try:
+            summary = sync_database(
+                database_path=database_path, sessions_path=sessions_path, captures_dir=captures_dir,
+                progress_callback=update_progress,
+            )
+            result = {
+                "summary": summary_to_payload(summary),
+                "table": read_database_table(database_path, sessions_path),
+                "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
+            }
+            with sync_jobs_lock:
+                if job_id in sync_jobs:
+                    sync_jobs[job_id].update({"state": "completed", "result": result})
+        except Exception as exc:
+            with sync_jobs_lock:
+                if job_id in sync_jobs:
+                    sync_jobs[job_id].update({
+                        "state": "failed",
+                        "error": "同步失败；原进度已保留，请查看本地诊断日志。",
+                        "diagnostics_id": getattr(exc, "diagnostics_id", ""),
+                        "diagnostics_saved": getattr(exc, "diagnostics_saved", False),
+                    })
+
     class DashboardHandler(BaseHTTPRequestHandler):
         server_version = "JobApplicationTrackerDashboard/0.1"
 
@@ -94,8 +122,8 @@ def _build_handler(
                     200,
                     {
                         "ok": True,
-                        "table": read_table(excel_path, sheet_name),
-                        "jd_matches": read_jd_matches(jd_matches_path),
+                        "table": read_database_table(database_path, sessions_path),
+                        "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     },
                 )
                 return
@@ -108,17 +136,43 @@ def _build_handler(
                     },
                 )
                 return
+            if route == "/api/job-catalog":
+                self._send_json(200, {"ok": True, "catalog": read_catalog(
+                    job_catalog_path,
+                    job_marks_path,
+                    job_application_links(database_path),
+                    job_application_companies(database_path),
+                )})
+                return
             if route == "/api/jd/categories":
-                self._send_json(200, {"ok": True, "categories": read_categories(jd_matches_path, jd_categories_path)})
+                self._send_json(200, {"ok": True, "categories": read_categories(database_path, jd_categories_path)})
+                return
+            if route == "/api/config":
+                self._send_json(200, {"ok": True, "database": str(database_path.resolve())})
+                return
+            if route == "/api/capture-preview":
+                try:
+                    self._send_json(200, {"ok": True, "captures": preview_capture_directory(captures_dir)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "读取抓包预览失败"})
+                return
+            if route.startswith("/api/sync/jobs/"):
+                job_id = route.removeprefix("/api/sync/jobs/").strip()
+                with sync_jobs_lock:
+                    job = dict(sync_jobs.get(job_id) or {})
+                if not job:
+                    self._send_json(404, {"ok": False, "error": "同步任务不存在或已清理。"})
+                else:
+                    self._send_json(200, {"ok": True, "job": job})
                 return
             if route == "/health":
-                self._send_json(200, {"ok": True})
+                self._send_json(200, {"ok": True, "protocol_version": 2, "database": str(database_path.resolve())})
                 return
             self._send_json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/jd/categories/regenerate", "/api/resume/category-advice"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/applied"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -129,11 +183,11 @@ def _build_handler(
             if route == "/api/jd/categories/regenerate":
                 try:
                     categories = regenerate_jd_categories(
-                        jd_matches_path=jd_matches_path,
+                        jd_matches_path=database_path,
                         categories_path=jd_categories_path,
                         llm_config_path=llm_config_path,
                     )
-                    jobs = read_job_digests(jd_matches_path)
+                    jobs = read_job_digests(database_path)
                     self._send_json(200, {"ok": True, "categories": [category_payload(item, jobs) for item in categories]})
                 except ResumeLlmError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
@@ -141,28 +195,124 @@ def _build_handler(
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
 
+            if route == "/api/job-catalog/sync":
+                try:
+                    result = sync_tencent_docs(job_catalog_path)
+                    self._send_json(200, {"ok": True, **result})
+                except ValueError as exc:
+                    self._send_json(422, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "腾讯文档同步失败；原岗位快照已保留。"})
+                return
+            if route == "/api/job-catalog/import":
+                try:
+                    result = import_capture(self._read_json_body(), job_catalog_path)
+                    self._send_json(200, {"ok": True, **result})
+                except ValueError as exc:
+                    self._send_json(422, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "保存岗位快照失败；原快照已保留。"})
+                return
+            if route == "/api/job-catalog/mark":
+                try:
+                    payload = self._read_json_body()
+                    keys = payload.get("company_keys", payload.get("company_key", ""))
+                    if not isinstance(keys, (str, list)) or (isinstance(keys, list) and any(not isinstance(key, str) for key in keys)):
+                        raise ValueError("公司标识格式无效")
+                    update_mark(job_marks_path, keys, str(payload.get("mark") or ""))
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            if route == "/api/job-catalog/applied":
+                try:
+                    payload = self._read_json_body()
+                    link_job_application(database_path, str(payload.get("id") or ""), str(payload.get("company") or ""), str(payload.get("job") or ""))
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(409, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "关联投递记录失败。"})
+                return
+
             if route == "/api/table/company":
                 try:
                     payload = self._read_json_body()
-                    update_company_label(
-                        excel_path=excel_path,
-                        sheet_name=sheet_name,
+                    update_database_company_label(
+                        database_path=database_path,
                         row_index=int(payload.get("row_index", -1)),
                         company_label=str(payload.get("company_label") or ""),
-                        columns=columns,
                     )
                     self._send_json(
                         200,
                         {
                             "ok": True,
-                            "table": read_table(excel_path, sheet_name),
-                            "jd_matches": read_jd_matches(jd_matches_path),
+                            "table": read_database_table(database_path, sessions_path),
+                            "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                         },
                     )
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/table/delete":
+                try:
+                    payload = self._read_json_body()
+                    record_uuid = str(payload.get("record_uuid") or "").strip()
+                    if not record_uuid:
+                        raise ValueError("缺少投递记录标识，请刷新页面后重试。")
+                    archive_application(database_path, record_uuid)
+                    self._send_json(200, {
+                        "ok": True, "record_uuid": record_uuid,
+                        "table": read_database_table(database_path, sessions_path),
+                        "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
+                    })
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "更新投递记录失败，请刷新后重试。"})
+                return
+
+            if route == "/api/table/query":
+                try:
+                    payload = self._read_json_body()
+                    record_uuid = str(payload.get("record_uuid") or "").strip()
+                    table = read_database_table(database_path, sessions_path)
+                    try:
+                        row_index = table["row_uuids"].index(record_uuid)
+                    except (ValueError, AttributeError) as exc:
+                        raise ValueError("找不到这条投递记录，请刷新页面后重试。") from exc
+                    if not record_uuid or not table["query_enabled"][row_index]:
+                        raise ValueError("该公司没有可用的主动查询配置。")
+                    summary = sync_database(
+                        database_path=database_path,
+                        sessions_path=sessions_path,
+                        captures_dir=captures_dir,
+                        record_uuid=record_uuid,
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "summary": summary_to_payload(summary),
+                            "table": read_database_table(database_path, sessions_path),
+                            "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
+                        },
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(
+                        500,
+                        {
+                            "ok": False,
+                            "error": "查询失败",
+                            "diagnostics_id": getattr(exc, "diagnostics_id", ""),
+                            "diagnostics_saved": getattr(exc, "diagnostics_saved", False),
+                        },
+                    )
                 return
 
             if route == "/api/resume/category-advice":
@@ -179,7 +329,7 @@ def _build_handler(
                     result = generate_category_advice(
                         category_id=category_id,
                         resume_text=resume_text,
-                        jd_matches_path=jd_matches_path,
+                        jd_matches_path=database_path,
                         categories_path=jd_categories_path,
                         llm_config_path=llm_config_path,
                     )
@@ -192,33 +342,20 @@ def _build_handler(
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
 
-            try:
-                summary = run_sync(
-                    excel_path=excel_path,
-                    sheet_name=sheet_name,
-                    sessions_path=sessions_path,
-                    captures_dir=captures_dir,
-                    columns=columns,
-                )
-                self._send_json(
-                    200,
-                    {
-                        "ok": True,
-                        "summary": summary_to_payload(summary),
-                        "table": read_table(excel_path, sheet_name),
-                        "jd_matches": read_jd_matches(jd_matches_path),
-                    },
-                )
-            except Exception as exc:
-                self._send_json(
-                    500,
-                    {
-                        "ok": False,
-                        "error": str(exc),
-                        "table": read_table(excel_path, sheet_name),
-                        "jd_matches": read_jd_matches(jd_matches_path),
-                    },
-                )
+            with sync_jobs_lock:
+                if any(job.get("state") == "running" for job in sync_jobs.values()):
+                    self._send_json(409, {"ok": False, "error": "已有同步任务正在运行，请稍后再试。"})
+                    return
+                job_id = uuid4().hex
+                sync_jobs[job_id] = {
+                    "state": "running", "progress": {"completed": 0, "total": 0, "company": ""},
+                }
+                completed_ids = [key for key, job in sync_jobs.items() if job.get("state") != "running"]
+                for stale_id in completed_ids[:-24]:
+                    sync_jobs.pop(stale_id, None)
+            worker = threading.Thread(target=run_sync_job, args=(job_id,), daemon=True, name=f"jat-sync-{job_id[:8]}")
+            worker.start()
+            self._send_json(202, {"ok": True, "job_id": job_id, "state": "running"})
 
         def log_message(self, format: str, *args: object) -> None:
             print(f"{self.address_string()} - {format % args}")

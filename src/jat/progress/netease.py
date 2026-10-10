@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 
 from jat.progress.base import CompanyAdapter
 from jat.core.models import RawApplication, SessionConfig
+from jat.progress.diagnostics import raise_if_login_invalid
 
 
 class NetEaseAdapter(CompanyAdapter):
@@ -25,6 +26,7 @@ class NetEaseAdapter(CompanyAdapter):
         request = urllib.request.Request(url, headers=headers, method=endpoint.method.upper())
         with urllib.request.urlopen(request, timeout=30) as response:
             data = json.loads(response.read().decode("utf-8"))
+        raise_if_login_invalid(data)
 
         items = _collect_application_items(data)
         applications: list[RawApplication] = []

@@ -19,6 +19,11 @@
     installDomProbe();
   }
 
+  if (window.location.hostname === "docs.qq.com" && window.location.pathname.startsWith("/smartsheet/")) {
+    installSmartSheetDomProbe();
+    requestReadOnlyOpenDocPayload();
+  }
+
   const originalFetch = window.fetch;
   window.fetch = async function (...args) {
     const startedAt = new Date().toISOString();
@@ -54,7 +59,7 @@
         ...request,
         responseStatus: xhr.status,
         responseContentType: contentType,
-        responseJson: parseJsonIfPossible(text, contentType),
+        responseJson: parseJsonIfPossible(text, contentType, xhr.__jobExcelRequest?.url),
         responseText: contentType.includes("application/json") ? undefined : text.slice(0, 2000),
         capturedAt: startedAt,
       });
@@ -89,7 +94,7 @@
       ...request,
       responseStatus: response.status,
       responseContentType: contentType,
-      responseJson: parseJsonIfPossible(text, contentType),
+      responseJson: parseJsonIfPossible(text, contentType, request.url),
       responseText: contentType.includes("application/json") ? undefined : text.slice(0, 2000),
       capturedAt,
     });
@@ -125,13 +130,24 @@
     return null;
   }
 
-  function parseJsonIfPossible(text, contentType) {
-    if (!text || (!contentType.includes("json") && !text.trim().startsWith("{") && !text.trim().startsWith("["))) {
+  function parseJsonIfPossible(text, contentType, requestUrl = "") {
+    const isOpenDocEndpoint = /\/dop-api\/opendoc(?:\?|$)/.test(requestUrl);
+    if (!text || (!isOpenDocEndpoint && !contentType.includes("json") && !text.trim().startsWith("{") && !text.trim().startsWith("["))) {
       return null;
     }
     try {
       return originalJsonParse(text);
     } catch {
+      if (text.length <= 5_000_000 && isOpenDocEndpoint) {
+        const callback = text.match(/^\s*[\w.$]+\((.*)\)\s*;?\s*$/s);
+        if (callback) {
+          try {
+            const embedded = originalJsonParse(callback[1]);
+            if (typeof embedded === "string") return originalJsonParse(embedded);
+            if (embedded && typeof embedded === "object") return embedded;
+          } catch {}
+        }
+      }
       return null;
     }
   }
@@ -211,6 +227,93 @@
         characterData: true,
       });
     }
+  }
+
+  function installSmartSheetDomProbe() {
+    let timer = null;
+    let lastSignature = "";
+    const schedule = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        const table = collectSmartSheetGrid();
+        if (!table) return;
+        const signature = JSON.stringify(table);
+        if (signature === lastSignature) return;
+        lastSignature = signature;
+        emitCapture({
+          url: `${window.location.origin}${window.location.pathname}#job-catalog-grid`,
+          method: "DOM",
+          type: "job-catalog-grid",
+          body: null,
+          responseStatus: 200,
+          responseContentType: "application/job-catalog-grid+json",
+          responseJson: table.headers.length && table.rows.length
+            ? { jobCatalogGrid: true, complete: table.complete, rowCount: table.rows.length, headers: table.headers, rows: table.rows, diagnostic: table.diagnostic }
+            : { jobCatalogGridProbe: true, diagnostic: table.diagnostic },
+          responseText: null,
+          capturedAt: new Date().toISOString(),
+        });
+      }, 900);
+    };
+    window.addEventListener("load", schedule);
+    window.setTimeout(schedule, 1200);
+    window.setTimeout(schedule, 3000);
+    window.setTimeout(schedule, 6500);
+    if (document.documentElement) {
+      new MutationObserver(schedule).observe(document.documentElement, {
+        childList: true, subtree: true, characterData: true,
+      });
+    }
+  }
+
+  function requestReadOnlyOpenDocPayload() {
+    const documentId = window.location.pathname.split("/").filter(Boolean).pop();
+    const tabId = new URLSearchParams(window.location.search).get("tab");
+    if (!documentId || !tabId) return;
+    const endpoint = new URL("/dop-api/opendoc", window.location.origin);
+    endpoint.searchParams.set("tab", tabId);
+    endpoint.searchParams.set("id", documentId);
+    endpoint.searchParams.set("outformat", "1");
+    endpoint.searchParams.set("normal", "1");
+    window.setTimeout(() => {
+      window.fetch(endpoint.href, { credentials: "include", method: "GET" }).catch(() => {});
+    }, 1800);
+  }
+
+  function collectSmartSheetGrid() {
+    const candidates = [...document.querySelectorAll('[role="grid"], [role="table"], table')].slice(0, 30);
+    const bodyText = document.body?.innerText || "";
+    const diagnostic = {
+      grid_count: candidates.length,
+      row_element_count: document.querySelectorAll('[role="row"], tr').length,
+      body_text_length: bodyText.length,
+      has_company_header: bodyText.includes("公司名称"),
+      has_job_header: bodyText.includes("招聘岗位"),
+      canvas_count: document.querySelectorAll("canvas").length,
+    };
+    for (const grid of candidates) {
+      const rowElements = [...grid.querySelectorAll('[role="row"], tr')].slice(0, 501);
+      const matrix = rowElements.map(row => {
+        const cells = [...row.querySelectorAll('[role="columnheader"], [role="gridcell"], [role="cell"], th, td')];
+        return cells.map(cell => (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim().slice(0, 1000));
+      }).filter(row => row.length);
+      const headerIndex = matrix.findIndex(row => row.includes("公司名称") && row.includes("招聘岗位"));
+      if (headerIndex < 0) continue;
+      const headers = matrix[headerIndex];
+      const rows = matrix.slice(headerIndex + 1).filter(row => row.some(Boolean)).map(row => {
+        const record = {};
+        headers.forEach((header, index) => { if (header) record[header] = row[index] || ""; });
+        return record;
+      });
+      if (rows.length) {
+        const declaredCount = Number(grid.getAttribute("aria-rowcount"));
+        const isStaticHtmlTable = grid.tagName === "TABLE" && rowElements.length === grid.querySelectorAll("tr").length;
+        const complete = isStaticHtmlTable || (Number.isInteger(declaredCount) && declaredCount > 0 && (rows.length === declaredCount || rows.length + 1 === declaredCount));
+        return { headers, rows, complete, diagnostic };
+      }
+    }
+    return { headers: [], rows: [], complete: false, diagnostic };
   }
 
   function collectRelevantVisibleText() {

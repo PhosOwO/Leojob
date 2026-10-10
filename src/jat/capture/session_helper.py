@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,31 +10,34 @@ from pathlib import Path
 from jat.capture.importer import import_capture_payload, session_payload_from_capture
 from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
-from jat.core.models import ExcelColumns
+from jat.executor import operation, record_exception, stage
+from jat.executor.diagnostics.store import default_directory
+from jat.capture.diagnostics import ISSUES
+
+
+HELPER_PROTOCOL_VERSION = 2
 
 
 def run_session_helper_from_args(args: argparse.Namespace) -> None:
     token = args.token or secrets.token_urlsafe(18)
     sessions_path = args.sessions.resolve()
-    excel_path = args.excel.resolve()
+    database_path = args.database.resolve()
     llm_config_path = args.llm_config.resolve()
 
     handler_type = _build_handler(
         sessions_path=sessions_path,
         token=token,
         auto_ingest=not args.no_auto_ingest,
-        excel_path=excel_path,
-        sheet_name=args.sheet,
+        database_path=database_path,
         llm_config_path=llm_config_path,
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
 
     print("Session helper running")
     print(f"URL: http://{args.host}:{args.port}")
-    print(f"Token: {token}")
     print(f"Writing: {sessions_path}")
     if not args.no_auto_ingest:
-        print(f"Auto ingest: {excel_path}")
+        print(f"Auto ingest: {database_path}")
     print("Press Ctrl+C to stop.")
 
     try:
@@ -49,26 +53,40 @@ def _build_handler(
     sessions_path: Path,
     token: str,
     auto_ingest: bool = False,
-    excel_path: Path | None = None,
-    sheet_name: str | None = None,
+    database_path: Path | None = None,
     llm_config_path: Path | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     captures_dir = sessions_path.parent / "captures"
-    workbook_path = excel_path or Path("assets") / "progress.xlsx"
+    application_database = database_path or Path("assets") / "applications.sqlite3"
 
     class SessionHelperHandler(BaseHTTPRequestHandler):
         server_version = "JobApplicationTrackerSessionHelper/0.1"
 
         def do_OPTIONS(self) -> None:
+            if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                self._send_empty(403)
+                return
             self._send_empty(204)
 
         def do_GET(self) -> None:
             if self.path == "/health":
-                self._send_json(200, {"ok": True})
+                self._send_json(200, {
+                    "ok": True,
+                    "protocol_version": HELPER_PROTOCOL_VERSION,
+                    "database": str(application_database.resolve()),
+                })
+                return
+            if self.path == "/extension-token":
+                if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                    self._send_json(403, {"ok": False, "error": "local requests only"})
+                    return
+                self._send_json(200, {"ok": True, "token": token})
                 return
             self._send_json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
+            # Requests are confined to loopback and state-changing endpoints still
+            # require the random token created for this helper process.
             if self.path not in {"/import-session", "/import-capture"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
@@ -83,6 +101,13 @@ def _build_handler(
             if self.headers.get("X-Job-Application-Tracker-Token") != token:
                 self._send_json(401, {"ok": False, "error": "invalid token"})
                 return
+            if self.headers.get("X-JAT-Protocol-Version") != str(HELPER_PROTOCOL_VERSION):
+                self._send_json(426, {
+                    "ok": False,
+                    "error": "插件版本过旧或协议不兼容，请升级并重新加载捕获插件。",
+                    "protocol_version": HELPER_PROTOCOL_VERSION,
+                })
+                return
 
             try:
                 payload = json.loads(body.decode("utf-8"))
@@ -90,20 +115,22 @@ def _build_handler(
                     raise ValueError("payload must be an object")
 
                 if self.path == "/import-session":
-                    import_session_payload_to_sessions(
-                        payload=payload,
-                        sessions_path=sessions_path,
-                    )
-                    self._send_json(200, {"ok": True, "sessions": str(sessions_path)})
+                    with operation(feature="capture", name="session_import", directory=default_directory(captures_dir.parent)) as run:
+                        with stage("session_save"):
+                            import_session_payload_to_sessions(payload=payload, sessions_path=sessions_path)
+                        run.completed = 1
+                    self._send_json(200, {
+                        "ok": True, "sessions": str(sessions_path), "session_status": "saved",
+                        "diagnostics_id": run.id, "diagnostics_status": run.status,
+                        "diagnostics_saved": run.saved,
+                    })
                 else:
                     if auto_ingest:
                         capture_path, summary = ingest_capture_payload(
                             payload=payload,
                             captures_dir=captures_dir,
                             sessions_path=sessions_path,
-                            workbook_path=workbook_path,
-                            sheet_name=sheet_name,
-                            columns=ExcelColumns(),
+                            database_path=application_database,
                             llm_config_path=llm_config_path,
                         )
                         self._send_json(
@@ -116,30 +143,45 @@ def _build_handler(
                             },
                         )
                     else:
-                        capture_path = import_capture_payload(
-                            payload=payload,
-                            captures_dir=captures_dir,
-                        )
-                        session_payload = session_payload_from_capture(payload)
-                        if session_payload is not None:
-                            import_session_payload_to_sessions(
-                                payload=session_payload,
-                                sessions_path=sessions_path,
-                            )
-                        self._send_json(
-                            200,
-                            {
-                                "ok": True,
-                                "capture": str(capture_path),
-                                "sessions": str(sessions_path),
-                                "summary": {
-                                    "status": "capture_saved_only",
-                                    "message": "保存成功",
-                                },
+                        with operation(feature="capture", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
+                            with stage("capture_read"):
+                                capture_path = import_capture_payload(payload=payload, captures_dir=captures_dir)
+                                session_payload = session_payload_from_capture(payload)
+                            session_status = "not_applicable"
+                            if session_payload is not None:
+                                with stage("session_save"):
+                                    import_session_payload_to_sessions(payload=session_payload, sessions_path=sessions_path)
+                                session_status = "saved"
+                        self._send_json(200, {
+                            "ok": True,
+                            "capture": str(capture_path),
+                            "sessions": str(sessions_path),
+                            "summary": {
+                                "status": "capture_saved_only",
+                                "message": "抓包已保存；投递数据库未更新",
+                                "capture_status": "saved",
+                                "parse_status": "not_run",
+                                "session_status": session_status,
+                                "database_status": "not_run",
+                                "database_written": False,
+                                "diagnostics_id": run.id,
+                                "diagnostics_status": run.status,
+                                "diagnostics_saved": run.saved,
                             },
-                        )
-            except (SessionImportError, ValueError, json.JSONDecodeError) as exc:
-                self._send_json(400, {"ok": False, "error": str(exc)})
+                        })
+            except Exception as exc:
+                batch_id = getattr(exc, "diagnostics_id", "")
+                if not batch_id:
+                    with operation(feature="capture", name="capture_import", directory=default_directory(captures_dir.parent)) as run:
+                        with stage("capture_read"):
+                            record_exception(exc, issue=ISSUES["JSON_INVALID"] if isinstance(exc, json.JSONDecodeError) else None)
+                            run.failed = 1
+                    batch_id = run.id
+                    exc.diagnostics_id = batch_id
+                    exc.diagnostics_saved = run.saved
+                status = 400 if isinstance(exc, (SessionImportError, ValueError)) else 500
+                self._send_json(status, {"ok": False, "error": "导入失败", "diagnostics_id": batch_id,
+                                         "diagnostics_saved": getattr(exc, "diagnostics_saved", False)})
                 return
 
         def log_message(self, format: str, *args: object) -> None:
@@ -160,13 +202,23 @@ def _build_handler(
             self.wfile.write(body)
 
         def _send_cors_headers(self) -> None:
-            self.send_header("Access-Control-Allow-Origin", "*")
+            origin = self.headers.get("Origin", "")
+            if _is_browser_extension_origin(origin):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header(
                 "Access-Control-Allow-Headers",
-                "Content-Type, X-Job-Application-Tracker-Token",
+                "Content-Type, X-Job-Application-Tracker-Token, X-JAT-Protocol-Version",
             )
 
     return SessionHelperHandler
+
+
+def _is_browser_extension_origin(origin: str) -> bool:
+    # Origin is a browser CORS hint, not an identity check. Loopback plus the
+    # per-helper token protects writes; accepting extension schemes here avoids
+    # coupling the helper to Chromium's extension ID format.
+    return re.fullmatch(r"(?:chrome|moz)-extension://[^/]+", origin) is not None
 
 

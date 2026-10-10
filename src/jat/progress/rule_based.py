@@ -7,6 +7,9 @@ from urllib.parse import urljoin
 
 from jat.core.models import RawApplication, SessionConfig
 from jat.progress.base import AdapterSessionError
+from jat.executor import DiagnosticError, record_issue, record_step, stage
+from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
+from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, raise_if_login_invalid
 
 
 def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication]:
@@ -24,12 +27,26 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
         headers.setdefault("content-type", "application/json")
 
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    record_step("主动请求官网接口", evidence={"url": url, "method": method})
     with urllib.request.urlopen(request, timeout=30) as response:
-        response_data = json.loads(response.read().decode("utf-8"))
+        text = response.read().decode("utf-8")
+    with stage("response_read", company=session.company):
+        if not text.lstrip().startswith(("{", "[")):
+            raise DiagnosticError(CAPTURE_ISSUES["RESPONSE_NOT_JSON"], {"url": url})
+        try:
+            response_data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise DiagnosticError(CAPTURE_ISSUES["JSON_INVALID"], {"line": exc.lineno, "column": exc.colno}) from exc
+        raise_if_login_invalid(response_data)
+        if isinstance(response_data, dict):
+            code = response_data.get("code")
+            if response_data.get("success") is False:
+                raise DiagnosticError(PROGRESS_ISSUES["RESPONSE_REJECTED"], {"business_code": code})
 
     items = _get_path(response_data, endpoint.items_path)
     if not isinstance(items, list):
-        raise ValueError(f"{session.company}: items_path did not resolve to a list: {endpoint.items_path}")
+        raise DiagnosticError(CAPTURE_ISSUES["ITEMS_PATH_MISMATCH"],
+                              {"items_path": endpoint.items_path, "actual_type": type(items).__name__})
 
     applications: list[RawApplication] = []
     for item in items:
@@ -46,11 +63,20 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
             _candidate_paths(endpoint.status_path, endpoint.status_paths),
             endpoint.status_map,
         ) or "UNKNOWN"
+        title = _first_string_at_path(item, _candidate_paths(endpoint.job_title_path, endpoint.job_title_paths))
+        with stage("field_validation", company=session.company):
+            if not title:
+                record_issue(CAPTURE_ISSUES["JOB_FIELD_MISSING"], evidence={"job_title_path": endpoint.job_title_path}, action="保留原岗位名称")
+            if raw_status == "UNKNOWN":
+                raw_value = next((_get_path(item, path) for path in _candidate_paths(endpoint.status_path, endpoint.status_paths)
+                                  if _get_path(item, path) is not None), None)
+                record_issue(CAPTURE_ISSUES["STATUS_FIELD_MISSING" if raw_value is None else "STATUS_UNMAPPED"],
+                             evidence={"status_path": endpoint.status_path, "raw_status": raw_value}, action="写入状态待识别")
 
         applications.append(
             RawApplication(
                 company=session.company,
-                job_title=_first_string_at_path(item, _candidate_paths(endpoint.job_title_path, endpoint.job_title_paths)),
+                job_title=title,
                 raw_status=raw_status,
                 source_id=_first_string_at_path(item, _candidate_paths(endpoint.id_path, endpoint.id_paths)),
                 source_url=endpoint.source_url or url,

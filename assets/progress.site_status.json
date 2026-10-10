@@ -1,0 +1,12 @@
+{
+  "netease": {
+    "status": "queryable",
+    "queried_at": "2026-10-09 23:50:55",
+    "diagnostics_id": "eb8cd1e7-7886-4922-aba1-eaab6adf36ff"
+  },
+  "meituan": {
+    "status": "queryable",
+    "queried_at": "2026-10-09 23:55:51",
+    "diagnostics_id": "bca40f63-9c87-4172-9898-252df71e52ee"
+  }
+}
