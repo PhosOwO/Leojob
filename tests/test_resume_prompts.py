@@ -9,9 +9,12 @@ def test_prompt_templates_can_be_formatted() -> None:
         category_json="{}",
         jobs_json="[]",
         resume_sections_json="[]",
+        resume_markdown_json='"# Resume"',
+        custom_skill_json='""',
     )
 
     assert "JD 列表" in category_prompt
     assert "简历段落" in advice_prompt
+    assert "完整简历 Markdown" in advice_prompt
 
 

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from urllib.request import Request
 
 import pytest
 
-from jat.resume.llm import ResumeLlmError, load_llm_config, parse_json_content
+from jat.resume.llm import LlmConfig, ResumeLlmError, complete_json, load_llm_config, parse_json_content
 
 
 def test_load_llm_config_reads_toml_file(tmp_path: Path, monkeypatch) -> None:
@@ -67,5 +69,60 @@ def test_parse_json_content_accepts_common_llm_wrappers(content: str, expected: 
 def test_parse_json_content_rejects_missing_json_object() -> None:
     with pytest.raises(ResumeLlmError, match="不是合法 JSON"):
         parse_json_content("我无法生成。")
+
+
+def test_complete_json_retries_once_after_invalid_model_json(monkeypatch) -> None:
+    outputs = iter([
+        {"choices": [{"message": {"content": '{"ok": true,'}, "finish_reason": "stop"}]},
+        {"choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}]},
+    ])
+    requests: list[dict[str, object]] = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(next(outputs)).encode("utf-8")
+
+    def fake_urlopen(req: Request, timeout: int):
+        requests.append(json.loads(req.data.decode("utf-8")))
+        return FakeResponse()
+
+    monkeypatch.setattr("jat.resume.llm.request.urlopen", fake_urlopen)
+    result = complete_json(
+        system_prompt="Return JSON.",
+        user_prompt="Analyze data.",
+        config=LlmConfig("https://llm.example/v1", "test-key", "test-model", 10),
+    )
+
+    assert result == {"ok": True}
+    assert len(requests) == 2
+    assert requests[0]["response_format"] == {"type": "json_object"}
+    assert len(requests[1]["messages"]) == 3
+
+
+def test_complete_json_reports_repeated_invalid_json(monkeypatch) -> None:
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self) -> bytes:
+            body = {"choices": [{"message": {"content": "not JSON"}, "finish_reason": "stop"}]}
+            return json.dumps(body).encode("utf-8")
+
+    monkeypatch.setattr("jat.resume.llm.request.urlopen", lambda *_args, **_kwargs: FakeResponse())
+    with pytest.raises(ResumeLlmError, match="连续两次未返回合法 JSON"):
+        complete_json(
+            system_prompt="Return JSON.",
+            user_prompt="Analyze data.",
+            config=LlmConfig("https://llm.example/v1", "test-key", "test-model", 10),
+        )
 
 

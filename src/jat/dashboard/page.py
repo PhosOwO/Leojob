@@ -121,6 +121,8 @@ def html_page() -> str:
       background: var(--panel-bg);
       box-shadow: none;
     }
+    /* Keep the résumé strategy menu outside the panel's rounded clipping edge. */
+    #resumePanel { overflow: visible; }
     .view-tabs {
       display: inline-flex;
       align-items: flex-end;
@@ -368,8 +370,8 @@ def html_page() -> str:
     }
     .resume-body {
       display: grid;
-      grid-template-columns: 300px minmax(0, 1fr);
-      gap: 16px;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
       padding: 16px 18px 18px;
     }
     .resume-sidebar,
@@ -397,6 +399,12 @@ def html_page() -> str:
       display: grid;
       gap: 10px;
     }
+    .resume-sidebar { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 12px; row-gap: 2px; align-items: center; min-width: 0; }
+    .resume-sidebar .resume-actions { grid-column: 1; grid-row: 1; margin: 0; }
+    .resume-sidebar .category-list { grid-column: 2; grid-row: 1; display: flex; align-items: flex-start; gap: 9px; min-width: 0; overflow-x: auto; padding: 1px 2px 7px; scrollbar-color: #c6d2da transparent; }
+    .resume-sidebar .category-item { flex: 0 0 auto; min-height: 0; padding: 9px 13px; }
+    .resume-sidebar .category-item h3 { margin: 0; font-size: 14px; }
+    .active-category-summary { grid-column: 2; grid-row: 2; margin: 0 2px 3px; color: var(--muted-text); font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .category-item,
     .advice-item,
     .parsed-block {
@@ -440,11 +448,42 @@ def html_page() -> str:
       gap: 8px;
       align-items: center;
     }
+    .resume-toolbar button { min-height: 34px; padding: 0 13px; border-radius: 6px; font-size: 13px; }
+    #generateAdviceButton { border-color: #176e91; background: #176e91; }
+    #deleteResumeButton { min-height: 34px; }
+    .resume-body { display: block; padding: 10px 14px 14px; }
+    .resume-file-panel { display: block; padding: 8px 10px; margin: 0 0 10px; }
+    .resume-toolbar-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; min-height: 36px; }
+    .resume-control-group { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
+    .resume-control-label { margin: 0; color: #60727d; font-size: 12px; font-weight: 600; }
+    .resume-toolbar-row .resume-toolbar { display: contents; }
+    .resume-toolbar-row button,
+    .resume-toolbar-row select,
+    .analysis-mode-toggle { box-sizing: border-box; height: 36px !important; min-height: 36px !important; margin: 0 !important; }
+    .resume-toolbar-row button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; padding: 0 10px; font-size: 12px; line-height: 1; }
+    .resume-category-select { width: 150px; padding: 0 28px 0 9px; font-size: 12px; }
+    .resume-file-name { display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    #refreshCategoriesButton { width: 30px; min-width: 30px; padding: 0; border-color: #d9e3e8; background: #fff; color: #526672; font-size: 15px; }
+    .analysis-mode-control { position: relative; flex: 0 0 auto; }
+    .analysis-mode-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 10px; border: 1px solid #dbe4e9; border-radius: 6px; color: #526672; background: #fff; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
+    .analysis-mode-toggle::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid #8797a1; border-bottom: 1.5px solid #8797a1; transform: translateY(-2px) rotate(45deg); }
+    .analysis-mode-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+    .analysis-mode-popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: auto; display: grid; gap: 6px; width: min(320px, calc(100vw - 24px)); padding: 10px; border: 1px solid #dbe4e9; border-radius: 8px; background: #fff; box-shadow: 0 12px 30px rgba(27,39,51,.15); white-space: normal; }
+    .analysis-mode-popover[hidden] { display: none; }
+    .analysis-mode-popover .skill-controls { display: grid; gap: 6px; }
+    .analysis-mode-popover .skill-controls label { display: grid; gap: 5px; white-space: normal; }
+    .analysis-mode-popover .skill-controls select[multiple] { width: 100%; min-height: 72px; }
+    .analysis-mode-popover .skill-manager { grid-column: auto; padding-top: 7px; }
+    .analysis-mode-popover .skill-manager[open] > summary { margin-bottom: 6px; }
+    .analysis-mode-popover .skill-manager > button { width: auto; }
+    .resume-file-panel > .resume-toolbar { grid-column: auto; grid-row: auto; }
     .resume-file-panel {
       display: grid;
-      gap: 10px;
-      padding: 14px;
-      margin-bottom: 14px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 9px 14px;
+      padding: 11px 13px;
+      margin-bottom: 11px;
       border: 1px solid #e1e8ef;
       border-radius: var(--pico-border-radius);
       background: #fff;
@@ -454,6 +493,8 @@ def html_page() -> str:
       color: var(--muted-text);
       font-size: 13px;
     }
+    .resume-file-panel > .resume-file-name { grid-column: 1; }
+    .resume-file-panel > .resume-toolbar { grid-column: 2; grid-row: 1; }
     #resumeFile {
       display: none;
     }
@@ -494,6 +535,67 @@ def html_page() -> str:
       gap: 18px;
       align-items: start;
     }
+    .resume-review-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 20px; align-items: start; }
+    .resume-review-document { display: grid; gap: 0; height: min(68vh, 820px); min-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 22px 28px; border: 1px solid #e3e9ed; border-radius: 10px; background: #fff; box-shadow: 0 2px 8px rgba(27,39,51,.035), 0 10px 24px rgba(27,39,51,.025); scrollbar-color: #c6d2da transparent; }
+    .resume-review-section { position: relative; padding: 18px 0 20px; border: 0; border-radius: 0; background: transparent; box-shadow: none; scroll-margin-top: 90px; transition: background .18s, box-shadow .18s; }
+    .resume-review-section:first-child { padding-top: 0; }
+    .resume-review-section:last-child { border-bottom: 0; }
+    .resume-review-section.is-active { background: #f5fbfd; box-shadow: 14px 0 #f5fbfd, -14px 0 #f5fbfd; }
+    .resume-review-section h3 { margin: 0 0 5px; color: #243746; font-size: 16px; line-height: 1.45; letter-spacing: -.01em; }
+    .resume-review-section .section-subtitle { margin: 0 0 8px; color: #7b8993; font-size: 12px; }
+    .resume-section-content { color: #34434d; font-size: 14px; line-height: 1.78; overflow-wrap: anywhere; }
+    .resume-section-content a { color: #176e91; text-decoration: underline; text-underline-offset: 2px; }
+    .resume-section-content code { padding: 1px 4px; border-radius: 4px; background: #f1f4f6; font-size: .92em; }
+    .resume-section-content p:first-child, .resume-section-content h4:first-child, .resume-section-content ul:first-child, .resume-section-content ol:first-child { margin-top: 0; }
+    .resume-section-content p:last-child, .resume-section-content ul:last-child, .resume-section-content ol:last-child { margin-bottom: 0; }
+    .resume-section-tools { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 10px; }
+    .resume-review-section .resume-section-tools button { width: auto; min-height: 27px; margin: 0; padding: 0 9px; border: 1px solid #dbe8ed; border-radius: 999px; background: #f4fafc; color: #236a80; font-size: 11px; }
+    .resume-source-editor { display: grid; gap: 8px; margin: 0 0 12px; padding: 12px; border: 1px solid #dbe5e9; border-radius: 8px; background: #f9fbfc; }
+    .resume-source-editor[hidden] { display: none; }
+    .resume-source-editor textarea { width: 100%; min-height: 260px; margin: 0; padding: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.65; white-space: pre; }
+    .resume-source-editor-actions { display: flex; gap: 8px; }
+    .resume-source-editor-actions button { width: auto; min-height: 32px; margin: 0; padding: 0 11px; font-size: 12px; }
+    .quote-highlight { cursor: pointer; }
+    .proposal-location-list { display: grid; gap: 5px; margin: 8px 0; }
+    .proposal-location-list button { width: 100%; margin: 0; padding: 7px 9px; text-align: left; font-size: 12px; line-height: 1.45; }
+    .proposal-card.is-selected { border-color: #80b8ca; box-shadow: 0 0 0 2px rgba(23,124,160,.10); }
+    .proposal-history { margin-top: 4px; padding: 9px 11px; border: 1px solid #e4e9ec; border-radius: 8px; background: #fbfcfd; }
+    .proposal-history summary { color: #667985; font-size: 12px; cursor: pointer; }
+    .proposal-history .proposal-card { margin-top: 9px; }
+    .resume-section-edit { display: grid; gap: 8px; }
+    .resume-review-section textarea { display: block; width: 100%; min-height: 150px; margin: 0; padding: 10px 12px; border: 1px solid #d7e0e5; border-radius: 6px; background: #fff; color: #34434d; box-shadow: none; resize: vertical; font-family: inherit; font-size: 13px; line-height: 1.7; white-space: pre-wrap; }
+    .resume-section-edit-actions { display: flex; gap: 8px; }
+    .resume-review-workspace > .comment-list { position: sticky; top: 18px; display: grid; gap: 12px; min-width: 0; height: min(68vh, 820px); min-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px 4px 1px 1px; scrollbar-color: #c6d2da transparent; }
+    .review-summary { display: flex; align-items: center; gap: 14px; margin: 2px 0 18px; padding: 12px 16px; border: 1px solid #e5ebee; border-left: 3px solid #187ca0; border-radius: 8px; background: #fff; }
+    .review-summary-copy { flex: 1; min-width: 0; }
+    .review-summary .decision-pill { flex: 0 0 auto; margin: 0; }
+    .review-summary h3 { margin: 0 0 7px; color: #34434d; font-size: 14px; font-weight: 500; line-height: 1.5; }
+    .review-summary p { margin: 0; color: #445762; font-size: 13px; font-weight: 400; line-height: 1.55; }
+    .review-summary-points { display: grid; gap: 3px; margin: 0; padding-left: 18px; color: #34434d; font-size: 13px; font-weight: 400; line-height: 1.5; }
+    .proposal-card { padding: 16px 17px; border-color: #e4e9ec; border-radius: 9px; box-shadow: 0 3px 12px rgba(27,39,51,.035); }
+    .proposal-card h3 { color: #2f414d; font-size: 15px; }
+    .proposal-card.is-stale { border-color: #e2aaaa; background: #fffafa; }
+    .proposal-card.is-accepted { border-color: #b5d7bd; background: #fbfefb; }
+    .proposal-card pre { overflow-wrap: anywhere; white-space: pre-wrap; margin: 5px 0 0; padding: 9px 11px; border: 1px solid #edf0f2; border-radius: 6px; background: #f8fafb; color: #485862; font: inherit; font-size: 12px; line-height: 1.65; }
+    .proposal-card .comment-section-label { margin-top: 13px; color: #71808a; letter-spacing: .02em; }
+    .proposal-card .comment-actions { padding-top: 11px; border-top: 1px solid #edf0f2; }
+    .proposal-card .comment-actions button { min-height: 31px; border-radius: 6px; }
+    .proposal-card .comment-actions button:first-child:not(:disabled) { border-color: #176e91; background: #176e91; color: #fff; }
+    .proposal-card .comment-actions button.proposal-undo-button { width: 30px; min-width: 30px; padding: 0; border: 1px solid #dbe4e9; background: #fff; color: #526672; font-size: 18px; line-height: 1; }
+    .skill-manager { padding-top: 10px; border-top: 1px solid #eef1f3; }
+    .skill-manager summary { color: #60727d; font-size: 12px; cursor: pointer; }
+    .skill-manager[open] summary { margin-bottom: 10px; }
+    .skill-controls { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; min-width: 0; }
+    .skill-controls label { display: flex; align-items: center; gap: 9px; margin: 0; color: #697a84; font-size: 12px; white-space: nowrap; }
+    .skill-controls select, .skill-controls button { min-height: 32px; margin: 0; font-size: 12px; }
+    .skill-controls select[multiple] { width: min(380px, 46vw); min-height: 54px; padding: 4px 6px; }
+    .skill-controls .skill-default-label { color: #71808a; font-size: 12px; }
+    .skill-controls button { width: auto; padding: 0 12px; }
+    .skill-manager { grid-column: 1 / -1; }
+    .skill-manager > button { width: auto; min-height: 32px; margin: 0; padding: 0 11px; font-size: 12px; }
+    .skill-list { display: grid; gap: 6px; margin: 10px 0; }
+    .skill-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #e1e8ef; border-radius: 7px; background: #fff; font-size: 12px; }
+    .skill-item button { width: auto; min-height: 28px; margin: 0; padding: 0 8px; font-size: 12px; }
     .annotation-layout {
       display: grid;
       gap: 10px;
@@ -700,10 +802,16 @@ def html_page() -> str:
     }
     .quote-highlight {
       background: #fff4c2;
-      border-bottom: 2px solid #f3c84b;
       border-radius: 2px;
       padding: 1px 2px;
+      color: #263746 !important;
+      -webkit-text-fill-color: #263746;
     }
+    .quote-highlight * { background-color: transparent !important; color: #263746 !important; -webkit-text-fill-color: #263746; }
+    .quote-highlight:focus { outline: none; }
+    .quote-highlight.is-selected { background: #ffe39b; outline: 1px solid #b77900; outline-offset: 1px; }
+    .quote-highlight:focus-visible { outline: 2px solid #b77900; outline-offset: 1px; }
+    .quote-highlight.is-selected * { color: #1f2933 !important; -webkit-text-fill-color: #1f2933; }
     .comment-index {
       display: inline-flex;
       align-items: center;
@@ -1174,9 +1282,16 @@ def html_page() -> str:
       }
       .resume-body,
       .advice-grid,
-      .annotation-workspace {
+      .annotation-workspace,
+      .resume-review-workspace {
         grid-template-columns: 1fr;
       }
+      .resume-toolbar-row { flex-wrap: wrap; gap: 6px; }
+      .resume-control-group .resume-file-name { max-width: 120px; }
+      .resume-review-document { height: min(62vh, 680px); min-height: 300px; padding: 24px; }
+      .resume-review-workspace > .comment-list { position: static; height: min(62vh, 680px); min-height: 300px; }
+      .review-summary { align-items: flex-start; flex-wrap: wrap; }
+      .review-summary > button { margin-left: 0; }
       .job-cell .job-title { max-width: 30ch; }
       .jd-grid { grid-template-columns: 1fr; }
       .jd-panel-header { flex-direction: column; }
@@ -1265,21 +1380,52 @@ def html_page() -> str:
         </div>
       </div>
       <div class="resume-body">
-        <aside class="resume-sidebar">
-          <div class="resume-actions">
-            <button id="refreshCategoriesButton" type="button">刷新</button>
-          </div>
-          <div id="categoryList" class="category-list"></div>
-        </aside>
         <section class="resume-main">
           <div class="resume-file-panel">
             <input id="resumeFile" type="file" accept=".txt,.md,text/plain,text/markdown">
-            <p id="resumeFileName" class="resume-file-name">未选择文件</p>
-            <div class="resume-toolbar">
-              <button id="uploadResumeButton" type="button">上传</button>
+            <div class="resume-toolbar-row">
+              <div class="resume-control-group">
+                <label for="resumeCategorySelect" class="resume-control-label">投递岗位</label>
+                <select id="resumeCategorySelect" class="resume-category-select" aria-label="选择投递岗位"></select>
+                <button id="refreshCategoriesButton" type="button" title="刷新岗位分类" aria-label="刷新岗位分类">↻</button>
+              </div>
+              <div class="resume-control-group">
+                <span class="resume-control-label">简历</span>
+                <span id="resumeFileName" class="resume-file-name" title="未选择简历">未选择简历</span>
+                <button id="uploadResumeButton" type="button">上传</button>
+              </div>
+              <div class="resume-toolbar">
+                <button id="editResumeMarkdownButton" type="button">编辑 md</button>
+                <button id="exportResumeMarkdownButton" type="button">导出</button>
+              </div>
+              <div class="analysis-mode-control">
+                <button id="analysisModeSummary" class="analysis-mode-toggle" type="button" aria-expanded="false" aria-controls="analysisModePopover">分析模式 · 默认策略</button>
+                <div id="analysisModePopover" class="analysis-mode-popover" hidden>
+                  <div class="skill-controls">
+                    <label>自定义 Skill（可多选）<select id="resumeSkillSelect" multiple size="3" hidden></select></label>
+                    <span id="resumeSkillDefault" class="skill-default-label">使用内置默认策略</span>
+                  </div>
+                  <details class="skill-manager">
+                    <summary>管理自定义评审 Skill</summary>
+                    <button id="importSkillButton" type="button">导入 Markdown Skill</button>
+                    <input id="skillFile" type="file" accept=".md,text/markdown,text/plain" hidden>
+                    <p id="resumeSkillHelp" class="resume-file-name">支持单个 Markdown 文件，不包含 references 目录；只读取规则文本，不执行其中代码或命令。</p>
+                    <div id="resumeSkillList" class="skill-list"></div>
+                  </details>
+                </div>
+              </div>
               <button id="generateAdviceButton" type="button">简历分析</button>
               <button id="deleteResumeButton" type="button">重置</button>
             </div>
+          </div>
+          <div id="resumeSourceEditor" class="resume-source-editor" hidden>
+            <label for="resumeSourceTextarea">简历 Markdown 原文</label>
+            <textarea id="resumeSourceTextarea" spellcheck="false"></textarea>
+            <div class="resume-source-editor-actions">
+              <button id="saveResumeMarkdownButton" type="button">保存当前文本</button>
+              <button id="cancelResumeMarkdownButton" type="button">取消</button>
+            </div>
+            <small>保存会更新当前页面的简历内容；已有修改将过期，需要重新分析！</small>
           </div>
           <div id="adviceOutput" class="advice-sections"></div>
         </section>
@@ -1328,23 +1474,40 @@ def html_page() -> str:
     const tablePageNumbers = document.querySelector("#tablePageNumbers");
     const refreshCategoriesButton = document.querySelector("#refreshCategoriesButton");
     const resumeCategoryCount = document.querySelector("#resumeCategoryCount");
-    const categoryList = document.querySelector("#categoryList");
+    const resumeCategorySelect = document.querySelector("#resumeCategorySelect");
+    const analysisModeSummary = document.querySelector("#analysisModeSummary");
+    const analysisModePopover = document.querySelector("#analysisModePopover");
     const resumeFile = document.querySelector("#resumeFile");
     const resumeFileName = document.querySelector("#resumeFileName");
     const uploadResumeButton = document.querySelector("#uploadResumeButton");
     const generateAdviceButton = document.querySelector("#generateAdviceButton");
     const deleteResumeButton = document.querySelector("#deleteResumeButton");
+    const editResumeMarkdownButton = document.querySelector("#editResumeMarkdownButton");
+    const exportResumeMarkdownButton = document.querySelector("#exportResumeMarkdownButton");
+    const resumeSourceEditor = document.querySelector("#resumeSourceEditor");
+    const resumeSourceTextarea = document.querySelector("#resumeSourceTextarea");
+    const saveResumeMarkdownButton = document.querySelector("#saveResumeMarkdownButton");
+    const cancelResumeMarkdownButton = document.querySelector("#cancelResumeMarkdownButton");
     const adviceOutput = document.querySelector("#adviceOutput");
+    const resumeSkillSelect = document.querySelector("#resumeSkillSelect");
+    const resumeSkillDefault = document.querySelector("#resumeSkillDefault");
+    const importSkillButton = document.querySelector("#importSkillButton");
+    const skillFile = document.querySelector("#skillFile");
+    const resumeSkillList = document.querySelector("#resumeSkillList");
+    const resumeSkillHelp = document.querySelector("#resumeSkillHelp");
     let jdMatches = [];
     let opportunities = [];
     let companyRows = [];
     let jdCategories = [];
     let activeCategoryId = "";
-    let expandedCategoryId = "";
     let activeAnchorId = "";
     let activeCommentId = "";
     let uploadedResumeText = "";
+    let currentResumeMarkdown = "";
     let adviceCache = {};
+    let currentResumeByAnchor = {};
+    let resumeSkills = [];
+    let resumeUndo = [];
     let activeIndustry = "待投";
     let lastSyncAt = "";
     let opportunityPage = 1;
@@ -1505,7 +1668,7 @@ def html_page() -> str:
       }
       const categoryId = activeCategoryId;
       const category = jdCategories.find(item => item.id === categoryId);
-      const text = uploadedResumeText.trim();
+      const text = currentResumeMarkdown;
       if (!text) {
         setStatus("请先上传简历文件", "待上传", "is-warning");
         return;
@@ -1517,12 +1680,13 @@ def html_page() -> str:
         const response = await fetch("/api/resume/category-advice", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ category_id: categoryId, resume_text: text }),
+          body: JSON.stringify({ category_id: categoryId, resume_text: text, skill_ids: Array.from(resumeSkillSelect.selectedOptions, option => option.value) }),
         });
         const result = await response.json();
         if (!result.ok) throw new Error(result.error || "建议生成失败");
         result.advice.category_id = categoryId;
         result.advice.category_label = category?.label || "";
+        syncAdviceWithCurrentResume(result.advice);
         adviceCache[categoryId] = {
           category_id: categoryId,
           category_label: category?.label || "",
@@ -1548,35 +1712,28 @@ def html_page() -> str:
     }
 
     function renderCategories() {
-      categoryList.replaceChildren();
+      const previousId = activeCategoryId;
+      resumeCategorySelect.replaceChildren();
       if (!jdCategories.length) {
-        categoryList.appendChild(renderAdviceEmpty("还没有岗位分类，点击刷新分类。"));
-        return;
+        const option = new Option("先刷新岗位", ""); option.disabled = true; option.selected = true;
+        resumeCategorySelect.add(option); resumeCategorySelect.disabled = true;
+        adviceOutput.replaceChildren(); return;
       }
+      resumeCategorySelect.disabled = false;
       for (const category of jdCategories) {
-        const item = document.createElement("article");
-        item.className = "category-item";
-        item.setAttribute("aria-selected", String(category.id === activeCategoryId));
-        item.tabIndex = 0;
-        item.addEventListener("click", () => {
-          activeCategoryId = category.id;
-          expandedCategoryId = expandedCategoryId === category.id ? "" : category.id;
-          activeAnchorId = "";
-          activeCommentId = "";
-          renderCategories();
-          renderCachedAdvice();
-        });
-        const title = document.createElement("h3");
-        title.textContent = category.label;
-        item.appendChild(title);
-        if (expandedCategoryId === category.id) {
-          const summary = document.createElement("p");
-          summary.textContent = category.summary || "暂无描述";
-          item.appendChild(summary);
-        }
-        categoryList.appendChild(item);
+        const option = new Option(category.label, category.id);
+        option.title = category.summary || category.label;
+        resumeCategorySelect.add(option);
       }
+      activeCategoryId = jdCategories.some(item => item.id === previousId) ? previousId : jdCategories[0].id;
+      resumeCategorySelect.value = activeCategoryId;
       renderCachedAdvice();
+    }
+
+    function updateAnalysisModeLabel() {
+      const count = resumeSkillSelect.selectedOptions.length;
+      analysisModeSummary.textContent = count ? `分析模式 · ${count} 个 Skill` : "分析模式 · 默认策略";
+      resumeSkillDefault.hidden = count > 0;
     }
 
     function renderCachedAdvice() {
@@ -1590,47 +1747,208 @@ def html_page() -> str:
 
     function renderAdvice(advice) {
       adviceOutput.replaceChildren();
-      if (!advice) {
-        adviceOutput.appendChild(renderAdviceEmpty("没有生成建议。"));
+      if (!advice) { adviceOutput.appendChild(renderAdviceEmpty("没有生成建议。")); return; }
+      if (typeof advice.source_markdown === "string") currentResumeMarkdown = advice.source_markdown;
+      const decision = advice.delivery_decision || {};
+      const overview = document.createElement("article"); overview.className = "review-summary";
+      const pill = document.createElement("span"); pill.className = `decision-pill ${decision.decision === "recommend_apply" ? "recommend" : "revise"}`; pill.textContent = decision.label || "建议修改"; overview.appendChild(pill);
+      const copy = document.createElement("div"); copy.className = "review-summary-copy";
+      const summaryText = advice.review_summary || cleanSuggestedName(advice.resume_version?.suggested_name || "简历评审");
+      const summaryPoints = summaryText.split(/[。；;]+/).map(value => value.trim()).filter(Boolean);
+      const summaryLine = advice.resume_version?.reason || decision.reason || advice.resume_version?.positioning || summaryPoints.shift() || "整体建议";
+      const title = document.createElement("h3"); title.textContent = summaryLine; copy.appendChild(title);
+      if (summaryPoints.length) {
+        const points = document.createElement("ul"); points.className = "review-summary-points";
+        summaryPoints.forEach(value => { const item = document.createElement("li"); item.textContent = value; points.appendChild(item); });
+        copy.appendChild(points);
+      }
+      overview.appendChild(copy);
+      adviceOutput.appendChild(overview);
+      const workspace = document.createElement("section"); workspace.className = "resume-review-workspace";
+      const documentView = document.createElement("div"); documentView.className = "resume-review-document";
+      const documentSection = document.createElement("article"); documentSection.className = "resume-review-section"; documentSection.id = "resume-markdown-document";
+      const content = renderResumeMarkdown(currentResumeMarkdown, advice.comments || []); content.classList.add("resume-section-content"); documentSection.appendChild(content);
+      documentView.appendChild(documentSection);
+      workspace.appendChild(documentView);
+      const proposals = document.createElement("div"); proposals.className = "comment-list"; proposals.id = "resumeProposals";
+      refreshProposalList(advice, proposals); workspace.appendChild(proposals); adviceOutput.appendChild(workspace);
+    }
+
+    function findOccurrences(text, quote) {
+      if (!quote) return [];
+      const result = []; let from = 0;
+      while (from <= text.length - quote.length) { const at = text.indexOf(quote, from); if (at < 0) break; result.push(at); from = at + quote.length; }
+      return result;
+    }
+
+    function proposalQuote(comment) {
+      if (comment.status === "accepted" && comment.applied_text) return comment.applied_text;
+      return comment.rewrite?.original || comment.target_quote || "";
+    }
+
+    function selectProposal(comment, occurrence = null, source = "proposal") {
+      activeAnchorId = comment.anchor_id;
+      activeCommentId = comment.id;
+      const matches = findOccurrences(currentResumeMarkdown, proposalQuote(comment));
+      if (occurrence !== null) comment.selected_occurrence = occurrence;
+      else if (matches.length === 1) comment.selected_occurrence = 0;
+      document.querySelectorAll(".proposal-card").forEach(card => card.classList.toggle("is-selected", card.id === `proposal-${comment.id}`));
+      document.querySelectorAll(".quote-highlight").forEach(mark => {
+        const isSelected = mark.dataset.commentId === comment.id && Number(mark.dataset.occurrence) === comment.selected_occurrence;
+        mark.classList.toggle("is-selected", isSelected);
+      });
+      const proposalList = document.querySelector("#resumeProposals");
+      const proposalCard = document.getElementById(`proposal-${comment.id}`);
+      if (source === "highlight") {
+        if (proposalList && proposalCard) scrollWithin(proposalList, proposalCard, "nearest");
+      } else if (Number.isInteger(comment.selected_occurrence)) {
+        const documentScroller = document.querySelector(".resume-review-document");
+        const mark = document.getElementById(`quote-${comment.id}-${comment.selected_occurrence}`);
+        if (documentScroller && mark) scrollWithin(documentScroller, mark, "center");
+      }
+    }
+
+    function scrollWithin(container, target, alignment = "nearest") {
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const visibleTop = containerRect.top + container.clientTop;
+      const visibleBottom = visibleTop + container.clientHeight;
+      let offset = 0;
+      if (alignment === "center") offset = targetRect.top - visibleTop - (container.clientHeight - targetRect.height) / 2;
+      else if (targetRect.top < visibleTop) offset = targetRect.top - visibleTop;
+      else if (targetRect.bottom > visibleBottom) offset = targetRect.bottom - visibleBottom;
+      if (offset) container.scrollBy({ top: offset, behavior: "smooth" });
+    }
+
+    function renderResumeSection(section, content, tools, editing, advice) {
+      content.replaceChildren(); tools.replaceChildren();
+      const current = section.current_text ?? section.raw_text ?? "";
+      if (!editing) {
+        const rendered = renderResumeMarkdown(resumeDisplayText(section, current), advice.comments.filter(item => item.anchor_id === section.anchor_id));
+        rendered.classList.add("resume-section-content");
+        content.appendChild(rendered);
+        tools.appendChild(renderSmallButton("编辑段落", () => renderResumeSection(section, content, tools, true, advice), `编辑${section.title}`));
         return;
       }
-      const sections = advice.sections || [];
-      const comments = advice.comments || [];
-      const visibleComments = comments.filter(comment => !isHiddenResumeSection(sections.find(section => section.anchor_id === comment.anchor_id)));
-      const annotatedSections = sections.filter(section =>
-        !isHiddenResumeSection(section) && visibleComments.some(comment => comment.anchor_id === section.anchor_id)
-      );
-      if (!annotatedSections.some(section => section.anchor_id === activeAnchorId)) {
-        activeAnchorId = annotatedSections[0]?.anchor_id || "";
-        activeCommentId = "";
-      }
-      if (activeCommentId && !visibleComments.some(comment => comment.id === activeCommentId && comment.anchor_id === activeAnchorId)) {
-        activeCommentId = "";
-      }
+      const form = document.createElement("div"); form.className = "resume-section-edit";
+      const editor = document.createElement("textarea"); editor.value = current; editor.setAttribute("aria-label", `${section.title} 当前简历内容`); form.appendChild(editor);
+      const actions = document.createElement("div"); actions.className = "resume-section-edit-actions";
+      const save = renderSmallButton("保存修改", () => {
+        const updated = editor.value;
+        section.current_text = updated;
+        currentResumeByAnchor[section.anchor_id] = updated;
+        for (const cached of Object.values(adviceCache)) {
+          const matching = cached.advice.sections.find(item => item.anchor_id === section.anchor_id);
+          if (matching) matching.current_text = updated;
+          for (const proposal of cached.advice.comments.filter(item => item.anchor_id === section.anchor_id && item.status === "pending")) {
+            if (updated !== (matching?.baseline_text ?? matching?.raw_text ?? "") || (proposal.rewrite?.original && !updated.includes(proposal.rewrite.original))) proposal.status = "stale";
+          }
+        }
+        renderAdvice(advice);
+      }, "保存当前简历段落");
+      const cancel = renderSmallButton("取消", () => renderResumeSection(section, content, tools, false, advice), "取消本次编辑");
+      actions.append(save, cancel); form.appendChild(actions); content.appendChild(form);
+      editor.focus();
+    }
 
-      const decision = advice.delivery_decision || {};
-      const overview = document.createElement("article");
-      overview.className = "advice-item";
-      const pill = document.createElement("span");
-      pill.className = `decision-pill ${decision.decision === "recommend_apply" ? "recommend" : "revise"}`;
-      pill.textContent = decision.label || "建议修改";
-      overview.appendChild(pill);
-      const title = document.createElement("h3");
-      title.textContent = cleanSuggestedName(advice.resume_version?.suggested_name || "方向简历建议");
-      overview.appendChild(title);
-      appendParagraph(overview, advice.resume_version?.reason || decision.reason || advice.resume_version?.positioning || "");
-      adviceOutput.appendChild(overview);
+    function refreshProposalList(advice, list) {
+      list.replaceChildren();
+      const all = advice.comments || [];
+      const active = all.filter(comment => !["rejected", "ignored"].includes(comment.status));
+      active.slice(0, 5).forEach(comment => renderProposalCard(advice, comment, list));
+      const overflow = active.slice(5);
+      if (overflow.length) {
+        const details = document.createElement("details"); details.className = "proposal-history";
+        const summary = document.createElement("summary"); summary.textContent = `其余建议（${overflow.length}）`; details.appendChild(summary);
+        overflow.forEach(comment => renderProposalCard(advice, comment, details)); list.appendChild(details);
+      }
+      const processed = all.filter(comment => ["rejected", "ignored"].includes(comment.status));
+      if (processed.length) {
+        const details = document.createElement("details"); details.className = "proposal-history";
+        const summary = document.createElement("summary"); summary.textContent = `已处理（${processed.length}）`; details.appendChild(summary);
+        processed.forEach(comment => renderProposalCard(advice, comment, details, true)); list.appendChild(details);
+      }
+    }
 
-      const pageIndex = Math.max(0, annotatedSections.findIndex(section => section.anchor_id === activeAnchorId));
-      const layout = document.createElement("section");
-      layout.className = "annotation-layout";
-      layout.appendChild(renderPageNav(advice, annotatedSections, pageIndex));
-      const workspace = document.createElement("section");
-      workspace.className = "annotation-workspace";
-      workspace.appendChild(renderResumePaper(annotatedSections, visibleComments, pageIndex));
-      workspace.appendChild(renderCommentPanel(advice, annotatedSections, visibleComments));
-      layout.appendChild(workspace);
-      adviceOutput.appendChild(layout);
+    function renderProposalCard(advice, comment, list, processed = false) {
+      const index = (advice.comments || []).indexOf(comment);
+      const card = document.createElement("article"); card.className = "comment-card proposal-card"; card.id = `proposal-${comment.id}`;
+      if (comment.status === "stale") card.classList.add("is-stale"); if (comment.status === "accepted") card.classList.add("is-accepted");
+      if (comment.id === activeCommentId) card.classList.add("is-selected");
+      card.addEventListener("click", event => { if (!event.target.closest("button")) selectProposal(comment); });
+      const heading = document.createElement("h3"); heading.textContent = `${index + 1}. ${comment.title || "修改建议"}`; card.appendChild(heading);
+      const quote = proposalQuote(comment); const matches = findOccurrences(currentResumeMarkdown, quote);
+      const stale = comment.status === "stale" || (!!quote && matches.length === 0);
+      if (stale && !["accepted", "rejected", "ignored"].includes(comment.status)) comment.status = "stale";
+      appendParagraphWithClass(card, `${priorityLabel(comment.priority)} · ${comment.summary || ""}`, "comment-summary");
+      if (comment.rewrite?.original || comment.rewrite?.suggested) {
+        appendLabel(card, "原文"); const old = document.createElement("pre"); old.textContent = comment.rewrite.original || "未提供可精确替换的原句"; card.appendChild(old);
+        appendLabel(card, "建议文本"); const next = document.createElement("pre"); next.textContent = comment.rewrite.suggested || "无改写提案"; card.appendChild(next);
+      }
+      appendLabel(card, "修改理由"); appendParagraphWithClass(card, comment.reason || comment.summary || "", "comment-detail");
+      for (const [label, values] of [["JD 依据", comment.details?.jd_evidence], ["简历事实依据", comment.details?.resume_evidence], ["待补证据", comment.missing_evidence], ["面试追问", comment.interview_questions]]) if (values?.length) { appendLabel(card, label); card.appendChild(renderBulletList(values)); }
+      if (comment.details?.risk) { appendLabel(card, "事实风险"); appendParagraphWithClass(card, comment.details.risk, "comment-detail"); }
+      const selected = Number.isInteger(comment.selected_occurrence) ? comment.selected_occurrence : -1;
+      if (matches.length > 1 && selected < 0) {
+        appendParagraphWithClass(card, `原文出现 ${matches.length} 次，请选择要修改的位置。`, "comment-detail");
+        const locations = document.createElement("div"); locations.className = "proposal-location-list";
+        matches.forEach((at, matchIndex) => {
+          const context = currentResumeMarkdown.slice(Math.max(0, at - 24), Math.min(currentResumeMarkdown.length, at + quote.length + 24)).replace(/\s+/g, " ");
+          locations.appendChild(renderSmallButton(`位置 ${matchIndex + 1}：${context}`, () => selectProposal(comment, matchIndex)));
+        }); card.appendChild(locations);
+      }
+      const labels = { accepted: "已应用", rejected: "已忽略", ignored: "已忽略", stale: "已过期" };
+      const status = document.createElement("p"); status.className = "comment-detail";
+      status.textContent = stale ? "提案已过期：对应原文已变化，请重新分析。" : (labels[comment.status] || (matches.length > 1 && selected < 0 ? "待选择位置" : "待处理")); card.appendChild(status);
+      const actions = document.createElement("div"); actions.className = "comment-actions";
+      if (comment.status === "accepted") {
+        const undo = renderSmallButton("↶", undoResumeEdit, "撤销此条修改"); undo.classList.add("icon-action", "proposal-undo-button"); undo.disabled = resumeUndo.length === 0 || resumeUndo.at(-1)?.comment !== comment; actions.appendChild(undo);
+      } else if (processed) {
+        actions.appendChild(renderSmallButton("恢复建议", () => { comment.status = matches.length ? "pending" : "stale"; renderAdvice(advice); }));
+      } else {
+        const apply = renderSmallButton("应用改写", () => acceptProposal(advice, comment), "先核对原文与建议文本，再应用到当前简历");
+        apply.disabled = stale || comment.status !== "pending" || !comment.rewrite?.original || !comment.rewrite?.suggested || (matches.length > 1 && selected < 0);
+        const ignore = renderSmallButton("忽略", () => { comment.status = "ignored"; if (activeCommentId === comment.id) activeCommentId = ""; renderAdvice(advice); }); ignore.disabled = comment.status !== "pending";
+        actions.append(apply, ignore);
+      }
+      card.appendChild(actions); list.appendChild(card);
+    }
+
+    function acceptProposal(advice, comment) {
+      const original = comment.rewrite?.original || ""; const matches = findOccurrences(currentResumeMarkdown, original);
+      if (!original || !comment.rewrite?.suggested || !matches.length) { comment.status = "stale"; renderAdvice(advice); return; }
+      if (matches.length > 1 && !Number.isInteger(comment.selected_occurrence)) { selectProposal(comment); return; }
+      const index = matches.length > 1 ? comment.selected_occurrence : 0; const start = matches[index];
+      const updated = currentResumeMarkdown.slice(0, start) + comment.rewrite.suggested + currentResumeMarkdown.slice(start + original.length);
+      resumeUndo.push({ original_text: currentResumeMarkdown, applied_text: updated, comment });
+      currentResumeMarkdown = uploadedResumeText = updated; advice.source_markdown = updated; comment.status = "accepted"; comment.applied_text = comment.rewrite.suggested;
+      comment.selected_occurrence = findOccurrences(updated, comment.applied_text).findIndex(position => position === start);
+      for (const item of advice.comments.filter(item => item.id !== comment.id && item.status === "pending")) { item.selected_occurrence = undefined; const q = proposalQuote(item); if (q && !updated.includes(q)) item.status = "stale"; }
+      for (const cached of Object.values(adviceCache)) {
+        cached.advice.source_markdown = updated;
+        for (const item of cached.advice.comments.filter(item => item.status === "pending")) { item.selected_occurrence = undefined; const q = proposalQuote(item); if (q && !updated.includes(q)) item.status = "stale"; }
+      }
+      activeCommentId = comment.id; renderAdvice(advice); document.getElementById(`quote-${comment.id}-${Math.max(0, comment.selected_occurrence)}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function undoResumeEdit() {
+      const edit = resumeUndo.at(-1); if (!edit) return;
+      if (currentResumeMarkdown !== edit.applied_text) { setStatus("接受后的文本已变化，无法安全撤销。请重新分析。", "需确认", "is-warning"); return; }
+      resumeUndo.pop();
+      currentResumeMarkdown = uploadedResumeText = edit.original_text; edit.comment.status = "pending"; edit.comment.selected_occurrence = undefined; delete edit.comment.applied_text;
+      for (const cached of Object.values(adviceCache)) {
+        cached.advice.source_markdown = currentResumeMarkdown;
+        for (const comment of cached.advice.comments.filter(x => x.status === "stale")) if (proposalQuote(comment) && currentResumeMarkdown.includes(proposalQuote(comment))) comment.status = "pending";
+      }
+      const cached = adviceCache[activeCategoryId]; if (cached) renderAdvice(cached.advice);
+    }
+
+    function syncAdviceWithCurrentResume(advice) {
+      advice.source_markdown = currentResumeMarkdown;
+      for (const comment of (advice.comments || []).filter(item => item.status === "pending")) {
+        const quote = proposalQuote(comment);
+        if (quote && !currentResumeMarkdown.includes(quote)) comment.status = "stale";
+      }
     }
 
     function renderResumePaper(annotatedSections, comments, pageIndex) {
@@ -1870,10 +2188,29 @@ def html_page() -> str:
 
     function sectionDisplayTitle(section) {
       const title = String(section?.title || "未命名段落");
-      if (section?.kind === "internship_project" || section?.kind === "internship") {
-        return title.split(/\\s+-\\s+/)[0] || title;
+      if (section?.kind === "basic") return section.subtitle || title;
+      if (section?.kind === "internship_project") {
+        return title.split(/\\s+-\\s+/, 2)[1] || title;
       }
       return title;
+    }
+
+    function sectionDisplaySubtitle(section) {
+      if (section?.kind === "basic") return section.title || "";
+      if (section?.kind === "internship_project") return [section.title.split(/\\s+-\\s+/, 2)[0], section.subtitle].filter(Boolean).join(" · ");
+      return section?.subtitle || "";
+    }
+
+    function resumeDisplayText(section, text) {
+      if (!["internship_project", "project"].includes(section?.kind)) return text;
+      const expected = section.kind === "internship_project" ? section.title.split(/\\s+-\\s+/, 2)[1] : section.title;
+      const lines = String(text || "").split("\\n");
+      const first = lines.findIndex(line => line.trim());
+      if (first < 0) return text;
+      const match = lines[first].trim().match(/^\\*\\*(.+?)\\*\\*$/);
+      const found = match?.[1].replace(/^\\d+[、.]\\s*/, "").trim();
+      if (found && found === expected) lines.splice(first, 1);
+      return lines.join("\\n").trim();
     }
 
     function isHiddenResumeSection(section) {
@@ -1912,7 +2249,8 @@ def html_page() -> str:
       const normalizedComments = (comments || []).map(comment => ({
         ...comment,
         target_quote: unescapeMarkdown(comment.target_quote || ""),
-      }));
+      })).filter(comment => !["ignored", "rejected"].includes(comment.status) || comment.id === activeCommentId);
+      const quoteCounters = new Map();
       const lines = normalized.split(/\\r?\\n/);
       let list = null;
       let listType = "";
@@ -1933,7 +2271,7 @@ def html_page() -> str:
         if (heading) {
           closeList();
           const h = document.createElement("h4");
-          h.appendChild(renderHighlightedText(heading[1], normalizedComments));
+          h.appendChild(renderHighlightedText(heading[1], normalizedComments, quoteCounters));
           container.appendChild(h);
           continue;
         }
@@ -1945,7 +2283,7 @@ def html_page() -> str:
             listType = "ul";
           }
           const li = document.createElement("li");
-          li.appendChild(renderHighlightedText(bullet[1], normalizedComments));
+          li.appendChild(renderHighlightedText(bullet[1], normalizedComments, quoteCounters));
           list.appendChild(li);
           continue;
         }
@@ -1957,13 +2295,13 @@ def html_page() -> str:
             listType = "ol";
           }
           const li = document.createElement("li");
-          li.appendChild(renderHighlightedText(ordered[1], normalizedComments));
+          li.appendChild(renderHighlightedText(ordered[1], normalizedComments, quoteCounters));
           list.appendChild(li);
           continue;
         }
         closeList();
         const p = document.createElement("p");
-        p.appendChild(renderHighlightedText(trimmed, normalizedComments));
+        p.appendChild(renderHighlightedText(trimmed, normalizedComments, quoteCounters));
         container.appendChild(p);
       }
       closeList();
@@ -1975,19 +2313,62 @@ def html_page() -> str:
       return String(text || "").replace(/\\\\([\\-*_[\\]()`])/g, "$1");
     }
 
-    function renderHighlightedText(text, comments) {
+    function markdownSearchText(text) {
+      const source = String(text || "");
+      let visible = "";
+      const offsets = [];
+      let bold = false;
+      let code = false;
+      for (let i = 0; i < source.length;) {
+        const link = source.slice(i).match(/^\\[([^\\]]+)\\]\\(https?:\\/\\/[^)]+\\)/);
+        if (link) {
+          for (let j = 0; j < link[1].length; j++) { visible += link[1][j]; offsets.push(i + 1 + j); }
+          i += link[0].length;
+          continue;
+        }
+        if (source[i] === "\\\\" && i + 1 < source.length) {
+          visible += source[i + 1]; offsets.push(i + 1); i += 2; continue;
+        }
+        if (source[i] === "`" && (code || source.indexOf("`", i + 1) >= 0)) { code = !code; i++; continue; }
+        if (!code && source.startsWith("**", i) && (bold || source.indexOf("**", i + 2) >= 0)) { bold = !bold; i += 2; continue; }
+        visible += source[i]; offsets.push(i); i++;
+      }
+      return { text: visible, offsets };
+    }
+
+    function renderHighlightedText(text, comments, quoteCounters = new Map()) {
       const fragment = document.createDocumentFragment();
-      const quotes = [...new Set((comments || []).map(comment => comment.target_quote).filter(Boolean))]
-        .filter(quote => text.includes(quote))
-        .sort((a, b) => text.indexOf(a) - text.indexOf(b));
+      const hits = [];
+      const searchable = markdownSearchText(text);
+      for (const comment of comments || []) {
+        const quote = proposalQuote(comment) || comment.target_quote;
+        if (!quote) continue;
+        const searchableQuote = markdownSearchText(quote).text;
+        if (!searchableQuote) continue;
+        let from = 0;
+        while (from <= searchable.text.length - searchableQuote.length) {
+          const visibleStart = searchable.text.indexOf(searchableQuote, from); if (visibleStart < 0) break;
+          const visibleEnd = visibleStart + searchableQuote.length;
+          const start = searchable.offsets[visibleStart];
+          const end = searchable.offsets[visibleEnd - 1] + 1;
+          const occurrence = quoteCounters.get(comment.id) || 0;
+          quoteCounters.set(comment.id, occurrence + 1);
+          hits.push({ comment, quote, start, end, occurrence });
+          from = visibleEnd;
+        }
+      }
+      hits.sort((a, b) => a.start - b.start || b.end - a.end);
       let cursor = 0;
-      for (const quote of quotes) {
-        const matchIndex = text.indexOf(quote, cursor);
-        if (matchIndex < 0) continue;
-        const bounds = expandHighlightBounds(text, matchIndex, matchIndex + quote.length);
+      for (const hit of hits) {
+        if (hit.start < cursor) continue;
+        const bounds = expandHighlightBounds(text, hit.start, hit.end);
         appendInlineMarkdown(fragment, text.slice(cursor, bounds.start));
         const mark = document.createElement("span");
-        mark.className = "quote-highlight";
+        mark.className = `quote-highlight${hit.comment.id === activeCommentId && Number(hit.comment.selected_occurrence) === hit.occurrence ? " is-selected" : ""}`;
+        mark.id = `quote-${hit.comment.id}-${hit.occurrence}`;
+        mark.dataset.commentId = hit.comment.id; mark.dataset.occurrence = String(hit.occurrence);
+        mark.tabIndex = 0; mark.setAttribute("role", "button"); mark.setAttribute("aria-label", `定位到批注：${hit.comment.title || "修改建议"}`);
+        mark.addEventListener("click", event => { event.stopPropagation(); selectProposal(hit.comment, hit.occurrence, "highlight"); });
         appendInlineMarkdown(mark, text.slice(bounds.start, bounds.end));
         fragment.appendChild(mark);
         cursor = bounds.end;
@@ -1997,36 +2378,48 @@ def html_page() -> str:
     }
 
     function expandHighlightBounds(text, start, end) {
-      const open = text.lastIndexOf("**", start);
-      const close = text.indexOf("**", end);
-      if (open < 0 || close < 0) return { start, end };
-      const delimitersBeforeOpen = (text.slice(0, open).match(/\\*\\*/g) || []).length;
-      if (delimitersBeforeOpen % 2 !== 0) return { start, end };
-      const delimitersInside = (text.slice(open + 2, close).match(/\\*\\*/g) || []).length;
-      if (delimitersInside !== 0) return { start, end };
-      return { start: open, end: close + 2 };
+      let expandedStart = start;
+      let expandedEnd = end;
+      const delimiters = [];
+      for (let index = 0; index < text.length - 1; index++) {
+        if (text.startsWith("**", index)) { delimiters.push(index); index++; }
+      }
+      for (let index = 0; index + 1 < delimiters.length; index += 2) {
+        const open = delimiters[index];
+        const close = delimiters[index + 1];
+        const contentStart = open + 2;
+        if (expandedStart < close && expandedEnd > contentStart) {
+          expandedStart = Math.min(expandedStart, open);
+          expandedEnd = Math.max(expandedEnd, close + 2);
+        }
+      }
+      return { start: expandedStart, end: expandedEnd };
     }
 
     function appendInlineMarkdown(parent, text) {
       let cursor = 0;
       while (cursor < text.length) {
-        const start = text.indexOf("**", cursor);
-        if (start < 0) {
+        const tokenPattern = /\\*\\*|`|\\[[^\\]]+\\]\\(https?:\\/\\/[^)]+\\)/g;
+        tokenPattern.lastIndex = cursor;
+        const token = tokenPattern.exec(text);
+        if (!token) {
           parent.appendChild(document.createTextNode(text.slice(cursor)));
           return;
         }
-        const end = text.indexOf("**", start + 2);
-        if (end < 0) {
-          parent.appendChild(document.createTextNode(text.slice(cursor)));
-          return;
+        const start = token.index;
+        if (start > cursor) parent.appendChild(document.createTextNode(text.slice(cursor, start)));
+        if (token[0] === "**") {
+          const end = text.indexOf("**", start + 2);
+          if (end < 0) { parent.appendChild(document.createTextNode(text.slice(start))); return; }
+          const strong = document.createElement("strong"); strong.textContent = text.slice(start + 2, end); parent.appendChild(strong); cursor = end + 2;
+        } else if (token[0] === "`") {
+          const end = text.indexOf("`", start + 1);
+          if (end < 0) { parent.appendChild(document.createTextNode(text.slice(start))); return; }
+          const code = document.createElement("code"); code.textContent = text.slice(start + 1, end); parent.appendChild(code); cursor = end + 1;
+        } else {
+          const match = token[0].match(/^\\[([^\\]]+)\\]\\((https?:\\/\\/[^)]+)\\)$/);
+          const link = document.createElement("a"); link.textContent = match[1]; link.href = match[2]; link.target = "_blank"; link.rel = "noopener noreferrer"; parent.appendChild(link); cursor = start + token[0].length;
         }
-        if (start > cursor) {
-          parent.appendChild(document.createTextNode(text.slice(cursor, start)));
-        }
-        const strong = document.createElement("strong");
-        strong.textContent = text.slice(start + 2, end);
-        parent.appendChild(strong);
-        cursor = end + 2;
       }
     }
 
@@ -3017,18 +3410,73 @@ def html_page() -> str:
       renderTable(currentTable);
     });
     refreshCategoriesButton.addEventListener("click", refreshCategories);
+    async function loadResumeSkills() {
+      const response = await fetch("/api/resume/skills"); const result = await response.json();
+      const selectedSkillIds = new Set(Array.from(resumeSkillSelect.selectedOptions, option => option.value));
+      resumeSkills = result.skills || []; resumeSkillSelect.replaceChildren();
+      resumeSkillSelect.hidden = resumeSkills.length === 0;
+      resumeSkillSelect.closest("label").hidden = resumeSkills.length === 0;
+      resumeSkillDefault.hidden = false;
+      if (resumeSkills.length) resumeSkillSelect.size = Math.min(4, Math.max(1, resumeSkills.length));
+      for (const skill of resumeSkills) resumeSkillSelect.add(new Option(skill.name, skill.id));
+      for (const option of resumeSkillSelect.options) option.selected = selectedSkillIds.has(option.value);
+      updateAnalysisModeLabel();
+      resumeSkillList.replaceChildren();
+      for (const skill of resumeSkills) {
+        const row = document.createElement("div"); row.className = "skill-item";
+        const label = document.createElement("span"); label.textContent = `${skill.name} · Markdown`; row.appendChild(label);
+        const view = renderSmallButton("查看", () => { resumeSkillHelp.textContent = skill.content; }); row.appendChild(view);
+        const remove = renderSmallButton("移除", async () => { const r = await fetch("/api/resume/skills/delete", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:skill.id})}); const d = await r.json(); if (!d.ok) throw new Error(d.error); await loadResumeSkills(); }); row.appendChild(remove);
+        resumeSkillList.appendChild(row);
+      }
+    }
+    importSkillButton.addEventListener("click", () => skillFile.click());
+    skillFile.addEventListener("change", async () => {
+      const file = skillFile.files?.[0]; if (!file) return;
+      const content = await file.text(); const name = file.name.replace(/\.md$/i, "");
+      const result = await fetch("/api/resume/skills", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,content})}).then(r=>r.json());
+      if (!result.ok) { setStatus(result.error, "失败", "is-error"); return; }
+      await loadResumeSkills(); resumeSkillHelp.textContent = "Skill 已保存。本次上传只保存规则文本，没有发送简历内容。";
+      setStatus("Skill 已导入", "已保存", "is-success"); skillFile.value = "";
+    });
     syncJobCatalogButton.addEventListener("click", syncJobCatalog);
+    resumeCategorySelect.addEventListener("change", () => {
+      activeCategoryId = resumeCategorySelect.value;
+      activeAnchorId = ""; activeCommentId = "";
+      renderCachedAdvice();
+    });
+    resumeSkillSelect.addEventListener("change", updateAnalysisModeLabel);
+    analysisModeSummary.addEventListener("click", () => {
+      const expanded = analysisModeSummary.getAttribute("aria-expanded") === "true";
+      analysisModeSummary.setAttribute("aria-expanded", String(!expanded));
+      analysisModePopover.hidden = expanded;
+    });
+    document.addEventListener("click", event => {
+      if (!event.target.closest(".analysis-mode-control")) {
+        analysisModeSummary.setAttribute("aria-expanded", "false");
+        analysisModePopover.hidden = true;
+      }
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        analysisModeSummary.setAttribute("aria-expanded", "false");
+        analysisModePopover.hidden = true;
+      }
+    });
     uploadResumeButton.addEventListener("click", () => {
       resumeFile.click();
     });
     generateAdviceButton.addEventListener("click", generateAdvice);
     deleteResumeButton.addEventListener("click", () => {
       uploadedResumeText = "";
+      currentResumeMarkdown = "";
+      currentResumeByAnchor = {};
+      resumeUndo = [];
+      adviceCache = {};
       resumeFile.value = "";
       resumeFileName.textContent = "未选择文件";
-      if (activeCategoryId) {
-        delete adviceCache[activeCategoryId];
-      }
+      resumeFileName.title = "未选择简历";
+      resumeSourceEditor.hidden = true;
       adviceOutput.replaceChildren();
       setStatus("已删除", "已删除", "is-success");
     });
@@ -3036,10 +3484,45 @@ def html_page() -> str:
       const file = resumeFile.files && resumeFile.files[0];
       if (!file) return;
       uploadedResumeText = await file.text();
+      currentResumeMarkdown = uploadedResumeText;
+      currentResumeByAnchor = {};
+      resumeUndo = [];
+      adviceCache = {};
+      adviceOutput.replaceChildren();
       resumeFileName.textContent = file.name;
+      resumeFileName.title = file.name;
       setStatus("上传完成", "已读取", "is-success");
     });
+    editResumeMarkdownButton.addEventListener("click", () => {
+      if (!currentResumeMarkdown && uploadedResumeText) currentResumeMarkdown = uploadedResumeText;
+      resumeSourceTextarea.value = currentResumeMarkdown;
+      resumeSourceEditor.hidden = false;
+      resumeSourceTextarea.focus();
+    });
+    cancelResumeMarkdownButton.addEventListener("click", () => { resumeSourceEditor.hidden = true; });
+    saveResumeMarkdownButton.addEventListener("click", () => {
+      const updated = resumeSourceTextarea.value;
+      if (updated === currentResumeMarkdown) { resumeSourceEditor.hidden = true; return; }
+      currentResumeMarkdown = uploadedResumeText = updated;
+      resumeUndo = [];
+      for (const cached of Object.values(adviceCache)) {
+        cached.advice.source_markdown = updated;
+        for (const comment of cached.advice.comments || []) if (comment.status === "pending") comment.status = "stale";
+      }
+      resumeSourceEditor.hidden = true;
+      const cached = adviceCache[activeCategoryId]; if (cached) renderAdvice(cached.advice);
+      setStatus("简历文本已更新，请重新分析后再应用建议。", "需重新分析", "is-warning");
+    });
+    exportResumeMarkdownButton.addEventListener("click", () => {
+      if (!currentResumeMarkdown) { setStatus("请先上传简历。", "待上传", "is-warning"); return; }
+      const blob = new Blob([currentResumeMarkdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob); const link = document.createElement("a");
+      link.href = url; link.download = `${(resumeFileName.textContent || "简历").replace(/\.[^.]+$/, "")}.md`;
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+      setStatus("Markdown 已导出到本地。", "已导出", "is-success");
+    });
     clearLegacyAdviceCache();
+    loadResumeSkills().catch(error => setStatus(error.message, "失败", "is-error"));
     loadDashboard().catch(error => {
       setStatus(error.message, "失败", "is-error");
     });

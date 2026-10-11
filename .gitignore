@@ -4,6 +4,9 @@ config/diagnostics/
 config/job_catalog_snapshot.json
 config/job_catalog_marks.json
 config/job_catalog_capture_report.json
+config/resume_skills/
+.pytest-tmp-codex-final-20261011/*
+.pytest-tmp-codex-20261011/*
 .logs/
 applications-db-inspection.txt
 config/captures/*.json

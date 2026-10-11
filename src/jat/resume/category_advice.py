@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -22,6 +23,7 @@ def generate_category_advice(
     categories_path: Path,
     llm_config_path: Path | None = None,
     llm: AdviceLlm | None = None,
+    custom_skill: str = "",
 ) -> dict[str, object]:
     categories = read_jd_categories(categories_path)
     category = next((item for item in categories if item.id == category_id), None)
@@ -40,11 +42,16 @@ def generate_category_advice(
         category_data,
         job_data,
         resume_sections,
+        resume_markdown=resume_text,
         llm_config_path=llm_config_path,
+        custom_skill=custom_skill,
     )
     return {
         "parsed_resume": resume_data,
-        "advice": normalize_category_advice(raw_advice, category, category_jobs, resume_sections),
+        "advice": {
+            **normalize_category_advice(raw_advice, category, category_jobs, resume_sections, resume_markdown=resume_text),
+            "source_markdown": resume_text,
+        },
     }
 
 
@@ -53,6 +60,8 @@ def normalize_category_advice(
     category: JdCategory,
     jobs: list[JobDigest],
     resume_sections: list[dict[str, str]],
+    *,
+    resume_markdown: str = "",
 ) -> dict[str, object]:
     decision = _dict(data.get("delivery_decision"))
     decision_code = _text(decision.get("decision"))
@@ -63,9 +72,13 @@ def normalize_category_advice(
     version = _dict(data.get("resume_version"))
     known_anchor_ids = {section["anchor_id"] for section in resume_sections}
     resume_sections_by_id = {section["anchor_id"]: section for section in resume_sections}
-    comments = _normalize_comments(data.get("comments"), known_anchor_ids, resume_sections_by_id)
+    raw_comments = data.get("comments", [])
+    if not isinstance(raw_comments, list):
+        raise ValueError("大模型返回的提案格式无效，请重新分析。")
+    comments = _normalize_comments(raw_comments, known_anchor_ids, resume_sections_by_id, resume_markdown)
     comment_counts = _comment_counts(comments)
     return {
+        "review_summary": _limit(_text(data.get("review_summary")), 240),
         "delivery_decision": {
             "decision": decision_code,
             "label": label,
@@ -160,6 +173,14 @@ def build_resume_sections(resume_data: dict[str, object]) -> list[dict[str, str]
             }
         )
 
+    for other_index, other in enumerate(_list(resume_data.get("other_sections")), start=1):
+        if isinstance(other, dict) and _text(other.get("raw_text")):
+            sections.append({
+                "anchor_id": f"other:{other_index}", "kind": "other",
+                "title": _text(other.get("title")) or f"其他经历 {other_index}",
+                "subtitle": "", "raw_text": _text(other.get("raw_text")),
+            })
+
     skills = _list(resume_data.get("skills"))
     if skills:
         sections.append(
@@ -184,6 +205,8 @@ def _generate_with_llm(
     resume_sections: list[dict[str, str]],
     *,
     llm_config_path: Path | None,
+    resume_markdown: str = "",
+    custom_skill: str = "",
 ) -> dict[str, object]:
     return complete_json(
         system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT,
@@ -191,8 +214,11 @@ def _generate_with_llm(
             category_json=json.dumps(category_data, ensure_ascii=False, indent=2),
             jobs_json=json.dumps(job_data, ensure_ascii=False, indent=2),
             resume_sections_json=json.dumps(resume_sections, ensure_ascii=False, indent=2),
+            resume_markdown_json=json.dumps(resume_markdown, ensure_ascii=False),
+            custom_skill_json=json.dumps(custom_skill[:20000], ensure_ascii=False),
         ),
         config_path=llm_config_path,
+        diagnostic_operation="category_advice",
     )
 
 
@@ -209,33 +235,72 @@ def _normalize_comments(
     value: object,
     known_anchor_ids: set[str],
     resume_sections_by_id: dict[str, dict[str, str]],
+    resume_markdown: str,
 ) -> list[dict[str, object]]:
     if not isinstance(value, list):
         return []
     comments: list[dict[str, object]] = []
     for index, item in enumerate(value, start=1):
         if not isinstance(item, dict):
-            continue
+            raise ValueError("大模型返回的提案格式无效，请重新分析。")
         anchor_id = _text(item.get("anchor_id"))
         if anchor_id not in known_anchor_ids:
-            continue
-        comment_type = _text(item.get("type"))
-        if comment_type not in {"edit", "confirm", "strategy"}:
-            comment_type = "edit"
-        priority = _text(item.get("priority"))
-        if priority not in {"must", "should", "optional"}:
-            priority = "should"
-        rewrite = _dict(item.get("rewrite"))
+            raise ValueError("大模型提案引用了当前简历中不存在的段落，请重新分析。")
+        for key in ("target_quote", "type", "priority", "title", "summary", "reason"):
+            if key in item and not isinstance(item[key], str):
+                raise ValueError("大模型返回的提案字段格式无效，请重新分析。")
+        if "rewrite" in item and not isinstance(item["rewrite"], dict):
+            raise ValueError("大模型返回的改写字段格式无效，请重新分析。")
+        if "details" in item and not isinstance(item["details"], dict):
+            raise ValueError("大模型返回的依据字段格式无效，请重新分析。")
+        for key in ("actions", "missing_evidence", "interview_questions"):
+            if key in item and (not isinstance(item[key], list) or any(not isinstance(value, str) for value in item[key])):
+                raise ValueError("大模型返回的提案列表格式无效，请重新分析。")
         details = _dict(item.get("details"))
+        for key in ("jd_evidence", "resume_evidence"):
+            if key in details and (not isinstance(details[key], list) or any(not isinstance(value, str) for value in details[key])):
+                raise ValueError("大模型返回的依据列表格式无效，请重新分析。")
+        comment_type = _text(item.get("type"))
+        if comment_type and comment_type not in {"edit", "confirm", "strategy"}:
+            raise ValueError("大模型返回的提案类型无效，请重新分析。")
+        comment_type = comment_type or "edit"
+        priority = _text(item.get("priority"))
+        if priority and priority not in {"must", "should", "optional"}:
+            raise ValueError("大模型返回的提案优先级无效，请重新分析。")
+        priority = priority or "should"
+        rewrite = _dict(item.get("rewrite"))
+        for key in ("original", "suggested"):
+            if key in rewrite and not isinstance(rewrite[key], str):
+                raise ValueError("大模型返回的改写文本格式无效，请重新分析。")
+        target_quote = _text(item.get("target_quote"))
+        section_text = resume_sections_by_id[anchor_id]["raw_text"]
+        original = _text(rewrite.get("original"))
+        suggested = _text(rewrite.get("suggested"))
+        if target_quote and (
+            (resume_markdown and target_quote not in resume_markdown)
+            or not _quote_belongs_to_section(target_quote, section_text)
+        ):
+            raise ValueError("大模型提案中的定位原文与当前简历不符，请重新分析。")
+        if suggested and (
+            not original
+            or (resume_markdown and original not in resume_markdown)
+            or not _quote_belongs_to_section(original, section_text)
+        ):
+            raise ValueError("大模型改写提案中的原文与当前简历不符，请重新分析。")
+        if not target_quote and original:
+            target_quote = original
+        if not target_quote:
+            raise ValueError("大模型提案缺少可定位的简历原文，请重新分析。")
         comments.append(
             {
-                "id": _text(item.get("id")) or f"c{index}",
+                "id": f"c{index}",
                 "anchor_id": anchor_id,
-                "target_quote": _valid_quote(_text(item.get("target_quote")), anchor_id, resume_sections_by_id),
+                "target_quote": target_quote,
                 "type": comment_type,
                 "priority": priority,
                 "title": _limit(_text(item.get("title")), 16),
                 "summary": _limit(_text(item.get("summary")), 60),
+                "reason": _limit(_text(item.get("reason")) or _text(item.get("summary")), 160),
                 "actions": [_limit(text, 30) for text in _string_list(item.get("actions"))[:4]],
                 "rewrite": {
                     "original": _text(rewrite.get("original")),
@@ -246,6 +311,9 @@ def _normalize_comments(
                     "resume_evidence": _string_list(details.get("resume_evidence"))[:2],
                     "risk": _limit(_text(details.get("risk")), 60),
                 },
+                "missing_evidence": _string_list(item.get("missing_evidence"))[:4],
+                "interview_questions": _string_list(item.get("interview_questions"))[:4],
+                "status": "pending",
             }
         )
     return comments
@@ -264,6 +332,23 @@ def _valid_quote(quote: str, anchor_id: str, resume_sections_by_id: dict[str, di
         return ""
     raw_text = resume_sections_by_id.get(anchor_id, {}).get("raw_text", "")
     return quote if quote in raw_text else ""
+
+
+def _quote_belongs_to_section(quote: str, section_text: str) -> bool:
+    """Match a literal source quote to a parsed section without requiring parser formatting."""
+    normalized_quote = _normalize_quote_for_section(quote)
+    normalized_section = _normalize_quote_for_section(section_text)
+    return bool(normalized_quote and normalized_quote in normalized_section)
+
+
+def _normalize_quote_for_section(text: str) -> str:
+    text = text.replace("\ufeff", "").replace("\u00a0", " ")
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+    text = re.sub(r"(?m)^\s*(?:[-•]|\d+[、.]|#+)\s*", "", text)
+    text = re.sub(r"[ \t\r\n]+", " ", text)
+    return text.replace("：", ":").strip()
 
 
 def _dict(value: object) -> dict[str, object]:

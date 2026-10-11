@@ -24,6 +24,7 @@ from jat.jd.categories import category_payload, regenerate_jd_categories
 from jat.resume.category_advice import generate_category_advice
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
+from jat.resume.skills import delete_skill, list_skills, save_skill
 from jat.storage import applications_as_matches, archive_application, job_application_companies, job_application_links, link_job_application
 
 
@@ -150,6 +151,9 @@ def _build_handler(
             if route == "/api/config":
                 self._send_json(200, {"ok": True, "database": str(database_path.resolve())})
                 return
+            if route == "/api/resume/skills":
+                self._send_json(200, {"ok": True, "skills": list_skills(Path("config/resume_skills"))})
+                return
             if route == "/api/capture-preview":
                 try:
                     self._send_json(200, {"ok": True, "captures": preview_capture_directory(captures_dir)})
@@ -172,7 +176,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/applied"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/applied"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -319,19 +323,39 @@ def _build_handler(
                 try:
                     payload = self._read_json_body()
                     category_id = str(payload.get("category_id") or "").strip()
-                    resume_text = str(payload.get("resume_text") or "").strip()
+                    resume_text = str(payload.get("resume_text") or "")
                     if not category_id:
                         self._send_json(400, {"ok": False, "error": "请选择岗位分类。"})
                         return
-                    if not resume_text:
+                    if not resume_text.strip():
                         self._send_json(400, {"ok": False, "error": "请粘贴简历内容。"})
                         return
+                    skill_content = ""
+                    selected_skills = payload.get("skill_ids")
+                    if not isinstance(selected_skills, list):
+                        selected_skills = [payload.get("skill_id") or "builtin"]
+                    available_skills = {item["id"]: item for item in list_skills(Path("config/resume_skills"))}
+                    chosen_skills: list[str] = []
+                    for raw_id in selected_skills:
+                        skill_id = str(raw_id or "").strip()
+                        if not skill_id or skill_id == "builtin":
+                            continue
+                        skill = available_skills.get(skill_id)
+                        if skill is None:
+                            self._send_json(400, {"ok": False, "error": "所选 Skill 不存在。"})
+                            return
+                        chosen_skills.append(skill["content"])
+                    if sum(map(len, chosen_skills)) > 20_000:
+                        self._send_json(400, {"ok": False, "error": "已选 Skill 总长度不能超过 20000 个字符。"})
+                        return
+                    skill_content = "\n\n--- 用户选择的下一条评审偏好 ---\n\n".join(chosen_skills)
                     result = generate_category_advice(
                         category_id=category_id,
                         resume_text=resume_text,
                         jd_matches_path=database_path,
                         categories_path=jd_categories_path,
                         llm_config_path=llm_config_path,
+                        custom_skill=skill_content,
                     )
                     self._send_json(200, {"ok": True, **result})
                 except ResumeLlmError as exc:
@@ -340,6 +364,24 @@ def _build_handler(
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/resume/skills":
+                try:
+                    payload = self._read_json_body()
+                    skill = save_skill(Path("config/resume_skills"), str(payload.get("name") or ""), str(payload.get("content") or ""))
+                    self._send_json(200, {"ok": True, "skill": skill, "skills": list_skills(Path("config/resume_skills"))})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/resume/skills/delete":
+                try:
+                    payload = self._read_json_body()
+                    delete_skill(Path("config/resume_skills"), str(payload.get("id") or ""))
+                    self._send_json(200, {"ok": True, "skills": list_skills(Path("config/resume_skills"))})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 return
 
             with sync_jobs_lock:
