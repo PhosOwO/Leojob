@@ -51,10 +51,12 @@ async function onPrimaryClick() {
     setStatus("捕获中，请进入投递进度页");
     render();
     try {
-      await chrome.runtime.sendMessage({ type: "startCapture", tabId: currentTab.id });
-    } catch {
-      captureState = { recording: false, requests: [] };
-      setStatus("启动失败，请重试", true);
+      const result = await chrome.runtime.sendMessage({ type: "startCapture", tabId: currentTab.id });
+      if (!result?.ok) throw new Error(result?.error || "启动失败，请重试");
+      captureState = await readStoredCaptureState(currentTab.id);
+    } catch (error) {
+      captureState = await readStoredCaptureState(currentTab.id).catch(() => ({ recording: false, requests: [] }));
+      setStatus(error?.message || "启动失败，请重试", true);
       render();
     }
     return;
@@ -122,7 +124,15 @@ async function applyImportResult(result) {
   } else {
     captureState = await readStoredCaptureState(currentTab.id);
   }
-  setStatus(result?.message || "捕获/导入链路不可用，请启动本地助手并重新捕获", result?.isWarning ?? true);
+  const state = result?.state;
+  const statusMessage = state === "success" || result?.ok === true
+    ? "已记录"
+    : state === "awaiting"
+      ? "官网暂无记录，待确认"
+      : captureState.requests.length > 0
+        ? "失败，点击重新保存"
+        : "失败，请重新捕获";
+  setStatus(statusMessage, state !== "awaiting" && state !== "success" && result?.ok !== true, state === "awaiting");
   if (currentTab?.id) {
     await clearImportState(currentTab.id);
   }
@@ -168,8 +178,8 @@ function importKey(tabId) {
   return `import:${tabId}`;
 }
 
-function setStatus(text, isError = false) {
+function setStatus(text, isError = false, isPending = false) {
   const status = document.getElementById("status");
   status.textContent = text;
-  status.style.color = isError ? "#9f1239" : "#166534";
+  status.style.color = isError ? "#b42318" : isPending ? "#9a6700" : "#15803d";
 }

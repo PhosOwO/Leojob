@@ -3,10 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from jat.dashboard.data import (
@@ -19,13 +20,14 @@ from jat.dashboard.data import (
 )
 from jat.capture.preview import preview_capture_directory
 from jat.dashboard.page import html_page
-from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_mark
+from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_industry_mappings, update_mark
+from jat.company import default_catalog, normalize_company_key
 from jat.jd.categories import category_payload, regenerate_jd_categories
 from jat.resume.category_advice import generate_category_advice
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
 from jat.resume.skills import delete_skill, list_skills, save_skill
-from jat.storage import applications_as_matches, archive_application, job_application_companies, job_application_links, link_job_application
+from jat.storage import application_change_event_cursor, application_change_events_after, applications_as_matches, archive_application, create_job_application_intent, job_application_companies, job_application_links, job_intent_states, link_job_application, update_job_application_intent
 
 
 def run_dashboard_from_args(args: argparse.Namespace) -> None:
@@ -47,6 +49,7 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
         job_marks_path=Path("config") / "job_catalog_marks.json",
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
+    server.daemon_threads = True
 
     print("Dashboard running")
     print(f"URL: http://{args.host}:{args.port}")
@@ -108,6 +111,7 @@ def _build_handler(
 
     class DashboardHandler(BaseHTTPRequestHandler):
         server_version = "JobApplicationTrackerDashboard/0.1"
+        protocol_version = "HTTP/1.1"
 
         def do_GET(self) -> None:
             route = urlparse(self.path).path
@@ -138,12 +142,55 @@ def _build_handler(
                 )
                 return
             if route == "/api/job-catalog":
-                self._send_json(200, {"ok": True, "catalog": read_catalog(
+                # Initialize the event table before recording the cursor; all
+                # application reads after this point are covered by the stream.
+                job_application_companies(database_path)
+                event_cursor = application_change_event_cursor(database_path)
+                application_links = job_application_links(database_path)
+                application_companies = job_application_companies(database_path)
+                intent_states = job_intent_states(database_path)
+                catalog = read_catalog(
                     job_catalog_path,
                     job_marks_path,
-                    job_application_links(database_path),
-                    job_application_companies(database_path),
-                )})
+                    application_links,
+                    application_companies,
+                    intent_states,
+                )
+                self._send_json(200, {"ok": True, "catalog": catalog, "event_cursor": event_cursor})
+                return
+            if route == "/api/job-catalog/events":
+                query = parse_qs(urlparse(self.path).query)
+                last_event_id = self.headers.get("Last-Event-ID")
+                try:
+                    cursor = int(last_event_id or query.get("after", ["0"])[0])
+                except ValueError:
+                    cursor = 0
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache, no-transform")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                def write_sse(data: bytes) -> None:
+                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
+                    self.wfile.flush()
+
+                write_sse(b"retry: 1500\n\n")
+                last_heartbeat = time.monotonic()
+                try:
+                    while True:
+                        event_ids = application_change_events_after(database_path, cursor)
+                        if event_ids:
+                            for event_id in event_ids:
+                                write_sse(f"id: {event_id}\nevent: applications-changed\ndata: {{}}\n\n".encode("utf-8"))
+                                cursor = event_id
+                            last_heartbeat = time.monotonic()
+                        elif time.monotonic() - last_heartbeat >= 15:
+                            write_sse(b": keepalive\n\n")
+                            last_heartbeat = time.monotonic()
+                        time.sleep(1)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
                 return
             if route == "/api/jd/categories":
                 self._send_json(200, {"ok": True, "categories": read_categories(database_path, jd_categories_path)})
@@ -176,7 +223,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/applied"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -228,6 +275,19 @@ def _build_handler(
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 return
+            if route == "/api/job-catalog/industry-mappings":
+                try:
+                    payload = self._read_json_body()
+                    mappings = payload.get("mappings")
+                    if not isinstance(mappings, list):
+                        raise ValueError("行业分类格式无效")
+                    update_industry_mappings(job_marks_path, mappings)
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "保存行业分类失败。"})
+                return
             if route == "/api/job-catalog/applied":
                 try:
                     payload = self._read_json_body()
@@ -237,6 +297,31 @@ def _build_handler(
                     self._send_json(409, {"ok": False, "error": str(exc)})
                 except Exception:
                     self._send_json(500, {"ok": False, "error": "关联投递记录失败。"})
+                return
+            if route == "/api/job-catalog/intents":
+                try:
+                    payload = self._read_json_body()
+                    job_id, company, job = str(payload.get("job_id") or ""), str(payload.get("company") or ""), str(payload.get("job") or "")
+                    catalog_row = next((row for row in read_catalog(job_catalog_path, job_marks_path).get("rows", []) if str(row.get("id")) == job_id), None)
+                    if not catalog_row or catalog_row.get("company") != company or catalog_row.get("job") != job:
+                        raise ValueError("岗位机会已变化，请刷新后重试。")
+                    result = create_job_application_intent(database_path, job_id, company, job)
+                    company_key = default_catalog().resolve_company_key(company) or normalize_company_key(company)
+                    self._send_json(200, {"ok": True, **result, "company_key": company_key})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "无法保存本次投递跟踪状态。"})
+                return
+            if route == "/api/job-catalog/intents/update":
+                try:
+                    payload = self._read_json_body()
+                    result = update_job_application_intent(database_path, str(payload.get("intent_id") or ""), str(payload.get("status") or "需要处理"), str(payload.get("detail") or ""), payload.get("tab_id") if isinstance(payload.get("tab_id"), int) else None)
+                    self._send_json(200, {"ok": True, **result})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "无法更新本次投递跟踪状态。"})
                 return
 
             if route == "/api/table/company":

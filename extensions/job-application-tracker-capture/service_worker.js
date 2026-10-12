@@ -3,6 +3,7 @@ importScripts("lib/company_detection.js");
 const MAX_REQUESTS_PER_TAB = 80;
 const AUTO_CAPTURE_IDLE_MS = 5000;
 const AUTO_CAPTURE_RETRY_MS = 10000;
+const AUTO_CAPTURE_TIMEOUT_MINUTES = 10;
 const DEFAULT_HELPER_URL = "http://127.0.0.1:8765";
 const recentRequestsByTab = new Map();
 const captureRevisionByTab = new Map();
@@ -169,12 +170,29 @@ chrome.tabs.onRemoved.addListener(tabId => {
   const sessionTimer = autoSessionTimers.get(tabId);
   if (sessionTimer) clearTimeout(sessionTimer);
   autoSessionTimers.delete(tabId);
-  chrome.storage.session.remove([autoCaptureKey(tabId), autoSessionKey(tabId), autoDashboardKey(tabId), recordingKey(tabId), requestsKey(tabId)]);
+  chrome.alarms.clear(intentTimeoutAlarm(tabId));
+  chrome.storage.session.get(`autoIntent:${tabId}`).then(values => {
+    const intentId = values[`autoIntent:${tabId}`];
+    if (intentId) notifyDashboard(tabId, { ok: false, uploaded: false, intentId, status: "需要处理", message: "官网标签页已关闭，投递意图仍已保存；可重新打开个人投递记录页后用插件手动捕获。" });
+  }).catch(() => {});
+  chrome.storage.session.remove([autoCaptureKey(tabId), autoSessionKey(tabId), autoDashboardKey(tabId), recordingKey(tabId), requestsKey(tabId), `autoIntent:${tabId}`]);
   chrome.scripting.unregisterContentScripts({ ids: [autoCaptureScriptId(tabId)] }).catch(() => {});
 });
 
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (!alarm.name.startsWith("jat-intent-timeout:")) return;
+  const tabId = Number(alarm.name.slice("jat-intent-timeout:".length));
+  if (!Number.isInteger(tabId)) return;
+  isAutoCapture(tabId).then(active => {
+    if (active) notifyDashboard(tabId, { ok: false, uploaded: false, status: "需要处理", message: "暂未检测到个人投递记录接口响应。请继续进入官网个人投递记录页，或使用扩展弹窗手动捕获；本次跟踪仍在运行。" });
+  }).catch(() => {});
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "complete") refreshAutoSession(tabId).catch(() => {});
+  if (changeInfo.status === "complete") {
+    refreshAutoSession(tabId).catch(() => {});
+    injectAutoCaptureForNavigation(tabId).catch(() => {});
+  }
 });
 
 chrome.cookies.onChanged.addListener(changeInfo => {
@@ -204,9 +222,10 @@ async function openSiteAndCapture(message, sender) {
   }
 
   const siteUrl = new URL(String(message.siteUrl || ""));
-  const companyKey = String(message.company || "").trim().toLowerCase();
+  const requestedCompanyKey = String(message.company || "").trim().toLowerCase();
   const catalog = await loadCatalog();
   const detectedCompany = detectCompany(siteUrl, catalog);
+  const companyKey = requestedCompanyKey || detectedCompany?.company || companyFromHost(siteUrl).company;
   const catalogCompany = (catalog.companies || []).find(company => company.key === companyKey);
   if (siteUrl.protocol !== "https:" || !companyKey || (detectedCompany?.company && detectedCompany.company !== companyKey)) {
     throw new Error("招聘网站信息无法确认");
@@ -233,9 +252,11 @@ async function openSiteAndCapture(message, sender) {
       siteUrl: siteUrl.origin
     },
     [autoDashboardKey(tabId)]: sender.tab.id,
+    [`autoIntent:${tabId}`]: String(message.intentId || ""),
     [recordingKey(tabId)]: true,
     [requestsKey(tabId)]: []
   });
+  if (message.intentId) chrome.alarms.create(intentTimeoutAlarm(tabId), { delayInMinutes: AUTO_CAPTURE_TIMEOUT_MINUTES });
   recentRequestsByTab.set(tabId, []);
   captureRevisionByTab.set(tabId, 0);
   const scriptId = autoCaptureScriptId(tabId);
@@ -246,7 +267,7 @@ async function openSiteAndCapture(message, sender) {
   try {
     await chrome.scripting.registerContentScripts([{
       id: scriptId,
-      matches: [`${siteUrl.protocol}//${siteUrl.host}/*`],
+      matches: captureMatchesForCompany(companyKey, catalog, siteUrl.hostname),
       js: ["content_script.js"],
       runAt: "document_start",
       allFrames: true,
@@ -258,6 +279,37 @@ async function openSiteAndCapture(message, sender) {
   }
   await chrome.tabs.update(tabId, { url: siteUrl.href });
   return { ok: true, tabId, captureReady };
+}
+
+function captureMatchesForCompany(companyKey, catalog, initialHost) {
+  const company = (catalog.companies || []).find(item => item.key === companyKey);
+  const domains = new Set(company?.domains || []);
+  if (initialHost) domains.add(initialHost);
+  const provider = (catalog.providers || []).find(item => item.key === company?.provider);
+  for (const domain of provider?.domains || []) domains.add(domain);
+  return [...domains].map(domain => `https://*.${domain}/*`).concat([...domains].map(domain => `https://${domain}/*`));
+}
+
+async function injectAutoCaptureForNavigation(tabId) {
+  if (!(await isAutoCapture(tabId))) return;
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.url) return;
+  let url;
+  try { url = new URL(tab.url); } catch { return; }
+  if (url.protocol !== "https:") return;
+  const values = await chrome.storage.session.get(autoSessionKey(tabId));
+  const session = values[autoSessionKey(tabId)];
+  if (!session?.company) return;
+  const catalog = await loadCatalog();
+  const detected = detectCompany(url, catalog);
+  const expectedCompany = (catalog.companies || []).find(item => item.key === session.company);
+  if (detected?.company && detected.company !== session.company) return;
+  const originalHost = (() => { try { return new URL(session.siteUrl).hostname; } catch { return ""; } })();
+  const knownDomain = (expectedCompany?.domains || []).some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`));
+  const providerDomain = (catalog.providers || []).find(item => item.key === expectedCompany?.provider)?.domains || [];
+  const knownProvider = providerDomain.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`));
+  if (!detected && !knownDomain && !knownProvider && url.hostname !== originalHost) return;
+  try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["content_script.js"] }); } catch {}
 }
 
 async function refreshAutoSession(tabId) {
@@ -358,6 +410,7 @@ async function handlePageCapturedRequest(tabId, payload) {
     return;
   }
   if (await isAutoCapture(tabId) && isRelevantAutoCaptureResponse(payload)) {
+    notifyDashboard(tabId, { ok: true, uploaded: false, status: "待确认", message: "已捕获个人投递接口响应，正在验证记录并尝试写入本地数据库。" }).catch(() => {});
     scheduleAutoCaptureImport(tabId);
   }
 }
@@ -433,6 +486,14 @@ async function autoImportCapture(tabId) {
       automatic: true
     });
     await notifyDashboard(tabId, result);
+    if (result.ok) {
+      chrome.alarms.clear(intentTimeoutAlarm(tabId));
+      const timer = autoCaptureTimers.get(tabId);
+      if (timer) clearTimeout(timer);
+      autoCaptureTimers.delete(tabId);
+      await chrome.storage.session.remove([autoCaptureKey(tabId), autoSessionKey(tabId), recordingKey(tabId), requestsKey(tabId), `autoIntent:${tabId}`]);
+      await chrome.scripting.unregisterContentScripts({ ids: [autoCaptureScriptId(tabId)] }).catch(() => {});
+    }
     if (await isAutoCapture(tabId)) {
       const remaining = await getCaptureRequests(tabId);
       if (remaining.some(request => !attempted.has(captureRequestIdentity(request)))) {
@@ -444,6 +505,7 @@ async function autoImportCapture(tabId) {
       await notifyDashboard(tabId, {
         ok: false,
         uploaded: false,
+        status: "需要处理",
         message: "自动采集暂时无法提交，请确认本地助手是否运行。"
       });
       scheduleAutoCaptureImport(tabId, AUTO_CAPTURE_RETRY_MS);
@@ -466,6 +528,9 @@ async function notifyDashboard(tabId, result) {
         type: "autoCaptureFinished",
         uploaded: result.uploaded === true,
         ok: result.ok === true,
+        intentId: result.intentId || (await chrome.storage.session.get(`autoIntent:${tabId}`))[`autoIntent:${tabId}`] || "",
+        status: result.status || (result.ok ? "已记录" : result.uploaded ? "需要处理" : "待确认"),
+        tabId,
         message: result.message || "正在尝试更新投递进度"
       });
     } catch {
@@ -540,10 +605,16 @@ async function importCapture(message) {
     const accepted = response.ok && result.ok;
     const ok = accepted && isSuccessfulImportStatus(result.summary?.status)
       && result.summary?.database_written === true
-      && !["partial", "failed"].includes(result.summary?.diagnostics_status);
-    const messageText = accepted
-      ? `${result.summary?.message || (ok ? "数据库已更新" : "本地已接收，但数据库或会话处理未成功")}${result.summary?.diagnostics_saved === false ? "（诊断日志未能保存）" : ""}`
-      : response.status === 401 ? "请重新连接本地助手" : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行";
+      && !["partial", "failed"].includes(result.summary?.diagnostics_status)
+      && (!result.summary?.intent_status || result.summary.intent_status === "已记录");
+    const emptyVerified = accepted && result.summary?.status === "empty";
+    const applicationsFound = Number(result.summary?.applications_found || 0);
+    const databaseRowsWritten = Number(result.summary?.database_rows_written || 0);
+    const messageText = result.summary?.intent_detail || (accepted
+      ? applicationsFound > 0
+        ? `解析出 ${applicationsFound} 条候选记录；数据库确认写入 ${databaseRowsWritten} 条。${result.summary?.message || ""}${result.summary?.diagnostics_saved === false ? "（诊断日志未能保存）" : ""}`
+        : `${result.summary?.message || (ok ? "数据库已更新" : "本地已接收，但数据库或会话处理未成功")}${result.summary?.diagnostics_saved === false ? "（诊断日志未能保存）" : ""}`
+      : response.status === 401 ? "请重新连接本地助手" : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行");
     const isWarning = !ok || result.summary?.diagnostics_saved === false
       || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
     if (ok) {
@@ -555,15 +626,21 @@ async function importCapture(message) {
     }
     if (accepted) await acknowledgeDiagnostics(capture.diagnostics || []);
     const state = {
-      state: ok ? "success" : "error",
-      message: messageText,
-      isWarning,
+      state: ok ? "success" : emptyVerified ? "awaiting" : "error",
+      message: emptyVerified ? "已验证官网个人投递接口返回空记录；历史保持不变，可稍后重试同步。" : messageText,
+      isWarning: isWarning && !emptyVerified,
       uploaded: accepted,
+      status: result.summary?.intent_status || (ok ? "已记录" : emptyVerified ? "待确认" : "需要处理"),
       automatic: message.automatic === true,
       finishedAt: new Date().toISOString()
     };
     await setImportState(tabId, state);
     if (!message.automatic) await notifyDashboard(tabId, state);
+    if (ok && !message.automatic && await isAutoCapture(tabId)) {
+      chrome.alarms.clear(intentTimeoutAlarm(tabId));
+      await chrome.storage.session.remove([autoCaptureKey(tabId), autoSessionKey(tabId), autoIntentKey(tabId), recordingKey(tabId), requestsKey(tabId)]);
+      await chrome.scripting.unregisterContentScripts({ ids: [autoCaptureScriptId(tabId)] }).catch(() => {});
+    }
     return { ok, ...state };
   } catch (error) {
     const explicitCompatibilityError = error?.message?.includes("旧版")
@@ -649,6 +726,7 @@ async function buildCapture(tabId, pageUrl) {
   const cookies = await chrome.cookies.getAll({ domain: tabUrl.hostname });
   const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
   const requests = await getCaptureRequests(tabId);
+  const intentValues = await chrome.storage.session.get(autoIntentKey(tabId));
   await diagnosticQueue;
   const diagnostics = (await chrome.storage.local.get("pendingDiagnostics")).pendingDiagnostics || [];
 
@@ -657,6 +735,7 @@ async function buildCapture(tabId, pageUrl) {
     companyLabel: companyInfo.label,
     provider: companyInfo.provider || null,
     mode: companyInfo.mode || "capture",
+    intent_id: intentValues[autoIntentKey(tabId)] || "",
     pageUrl,
     capturedAt: new Date().toISOString(),
     diagnostics,
@@ -769,6 +848,14 @@ function importKey(tabId) {
 
 function autoCaptureKey(tabId) {
   return `autoCapture:${tabId}`;
+}
+
+function autoIntentKey(tabId) {
+  return `autoIntent:${tabId}`;
+}
+
+function intentTimeoutAlarm(tabId) {
+  return `jat-intent-timeout:${tabId}`;
 }
 
 function autoSessionKey(tabId) {

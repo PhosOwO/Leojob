@@ -55,6 +55,29 @@ def connect_database(path: Path) -> sqlite3.Connection:
         )"""
     )
     connection.execute(
+        """CREATE TABLE IF NOT EXISTS application_change_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"""
+    )
+    connection.executescript(
+        """CREATE TRIGGER IF NOT EXISTS applications_changed_insert
+            AFTER INSERT ON applications BEGIN
+                INSERT INTO application_change_events(created_at) VALUES(datetime('now'));
+                DELETE FROM application_change_events WHERE id <= (SELECT MAX(id)-5000 FROM application_change_events);
+            END;
+        CREATE TRIGGER IF NOT EXISTS applications_changed_update
+            AFTER UPDATE ON applications BEGIN
+                INSERT INTO application_change_events(created_at) VALUES(datetime('now'));
+                DELETE FROM application_change_events WHERE id <= (SELECT MAX(id)-5000 FROM application_change_events);
+            END;
+        CREATE TRIGGER IF NOT EXISTS applications_changed_delete
+            AFTER DELETE ON applications BEGIN
+                INSERT INTO application_change_events(created_at) VALUES(datetime('now'));
+                DELETE FROM application_change_events WHERE id <= (SELECT MAX(id)-5000 FROM application_change_events);
+            END;"""
+    )
+    connection.execute(
         """CREATE TABLE IF NOT EXISTS archived_applications (
             record_uuid TEXT PRIMARY KEY,
             company_key TEXT NOT NULL,
@@ -64,6 +87,10 @@ def connect_database(path: Path) -> sqlite3.Connection:
         )"""
     )
     connection.execute("CREATE TABLE IF NOT EXISTS job_catalog_application_links (job_id TEXT PRIMARY KEY, record_uuid TEXT NOT NULL REFERENCES applications(record_uuid) ON DELETE RESTRICT, linked_at TEXT NOT NULL)")
+    connection.execute("""CREATE TABLE IF NOT EXISTS job_application_intents (
+        intent_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL,
+        status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', tab_id INTEGER, created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL)""")
     connection.execute("DROP INDEX IF EXISTS idx_applications_one_current_per_company")
     _restore_consolidated_applications(connection)
     _archive_duplicate_applications(connection)
@@ -145,6 +172,85 @@ def job_application_companies(path: Path) -> set[str]:
     with database_session(path) as connection:
         rows = connection.execute("SELECT DISTINCT company FROM applications WHERE company IS NOT NULL AND TRIM(company)<>''").fetchall()
     return {str(row[0]) for row in rows if str(row[0]).strip()}
+
+
+def application_change_event_cursor(path: Path) -> int:
+    connection = sqlite3.connect(path, timeout=30)
+    try:
+        row = connection.execute("SELECT COALESCE(MAX(id),0) FROM application_change_events").fetchone()
+        return int(row[0])
+    finally:
+        connection.close()
+
+
+def application_change_events_after(path: Path, cursor: int) -> list[int]:
+    connection = sqlite3.connect(path, timeout=30)
+    try:
+        rows = connection.execute(
+            "SELECT id FROM application_change_events WHERE id>? ORDER BY id LIMIT 100", (cursor,)
+        ).fetchall()
+        return [int(row[0]) for row in rows]
+    finally:
+        connection.close()
+
+
+def job_intent_states(path: Path) -> dict[str, dict[str, str]]:
+    with database_session(path) as connection:
+        rows = connection.execute("SELECT job_id,status,detail FROM job_application_intents ORDER BY updated_at DESC").fetchall()
+    states: dict[str, dict[str, str]] = {}
+    for row in rows:
+        states.setdefault(str(row["job_id"]), {"status": str(row["status"]), "detail": str(row["detail"])})
+    return states
+
+
+def create_job_application_intent(path: Path, job_id: str, company: str, title: str) -> dict[str, Any]:
+    from uuid import uuid4
+    if not all(value.strip() for value in (job_id, company, title)):
+        raise ValueError("岗位机会信息不完整，无法开始跟踪。")
+    now = datetime.now().isoformat(timespec="seconds")
+    intent_id = str(uuid4())
+    with database_session(path) as connection:
+        existing = connection.execute("SELECT intent_id FROM job_application_intents WHERE job_id=? ORDER BY updated_at DESC, created_at DESC LIMIT 1", (job_id,)).fetchone()
+        if existing:
+            intent_id = str(existing[0])
+            connection.execute("UPDATE job_application_intents SET company=?,job_title=?,status='待确认',detail='已重新打开官网，等待个人投递记录',tab_id=NULL,updated_at=? WHERE intent_id=?",
+                               (company, title, now, intent_id))
+            return {"intent_id": intent_id, "status": "待确认"}
+        connection.execute("INSERT INTO job_application_intents VALUES(?,?,?,?,?,?,?,?,?)",
+                           (intent_id, job_id, company, title, "待确认", "已打开官网，等待个人投递记录", None, now, now))
+    return {"intent_id": intent_id, "status": "待确认"}
+
+
+def update_job_application_intent(path: Path, intent_id: str, status: str, detail: str = "", tab_id: int | None = None) -> dict[str, str]:
+    if status not in {"待确认", "已记录", "需要处理"}:
+        raise ValueError("无效的投递意图状态")
+    with database_session(path) as connection:
+        intent = connection.execute("SELECT job_id,company,job_title FROM job_application_intents WHERE intent_id=?", (intent_id,)).fetchone()
+        if intent is None:
+            raise ValueError("投递意图不存在，请重新从岗位机会启动。")
+        if status == "已记录":
+            from jat.company import default_catalog, normalize_company_key
+            company_label = str(intent["company"])
+            company_key = default_catalog().resolve_company_key(company_label) or normalize_company_key(company_label) or company_label.strip()
+            matches = connection.execute("SELECT record_uuid FROM applications WHERE lower(job_title)=lower(?) AND (lower(company)=lower(?) OR lower(company_key)=lower(?))", (intent["job_title"], intent["company"], company_key)).fetchall()
+            if not matches:
+                status = "需要处理"
+                detail = "官网记录已写入数据库，但未找到与该岗位机会完全匹配的公司和岗位；请在投递表核对后关联。"
+            elif len(matches) > 1:
+                status = "需要处理"
+                detail = "官网记录已写入数据库，但该公司岗位存在多条候选记录；请在投递表处理关联。"
+            else:
+                existing = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (intent["job_id"],)).fetchone()
+                if existing and str(existing[0]) != str(matches[0][0]):
+                    status = "需要处理"
+                    detail = "该岗位机会已关联到另一条投递记录，请在投递表核对。"
+                else:
+                    connection.execute("INSERT OR IGNORE INTO job_catalog_application_links VALUES(?,?,?)", (intent["job_id"], str(matches[0][0]), datetime.now().isoformat(timespec="seconds")))
+        cursor = connection.execute("UPDATE job_application_intents SET status=?,detail=?,tab_id=COALESCE(?,tab_id),updated_at=? WHERE intent_id=?",
+                                    (status, detail[:300], tab_id, datetime.now().isoformat(timespec="seconds"), intent_id))
+        if cursor.rowcount != 1:
+            raise ValueError("投递意图不存在，请重新从岗位机会启动。")
+    return {"status": status, "detail": detail[:300]}
 
 
 def _archive_duplicate_applications(connection: sqlite3.Connection) -> None:
@@ -352,7 +458,7 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
     ]
     connection.execute(
         """INSERT INTO applications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(record_uuid) DO UPDATE SET company_key=excluded.company_key, company=excluded.company,
+        ON CONFLICT(record_uuid) DO UPDATE SET company=excluded.company,
         job_title=excluded.job_title, application_status=COALESCE(excluded.application_status,applications.application_status),
         official_progress=COALESCE(excluded.official_progress,applications.official_progress),
         sync_status=COALESCE(excluded.sync_status,applications.sync_status),

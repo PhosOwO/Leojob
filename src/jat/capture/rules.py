@@ -246,8 +246,9 @@ def empty_rule(capture: dict[str, object], company: str, rules: list[CaptureRule
             continue
         # A known URL alone is not enough: the rule must match this response shape and
         # the endpoint must have an application-list identity in its URL.
-        path = urlparse(str(request.get("url") or "")).path.lower()
-        if not any(token in path for token in ("apply", "application", "deliver", "record")):
+        parsed_url = urlparse(str(request.get("url") or ""))
+        route = f"{parsed_url.path}?{parsed_url.query}".lower()
+        if not any(token in route for token in ("apply", "application", "deliver", "delivery", "record")):
             continue
         if _get_path(data, rule.items_path) == []:
             record_step("builtin 规则确认个人投递接口返回空列表", evidence={"items_path": rule.items_path,

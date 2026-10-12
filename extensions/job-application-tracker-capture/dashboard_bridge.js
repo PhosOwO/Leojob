@@ -10,7 +10,10 @@
       type: "jat:auto-capture-finished",
       uploaded: message.uploaded === true,
       ok: message.ok === true,
-      message: message.message || ""
+      message: message.message || "",
+      intentId: message.intentId || "",
+      status: message.status || "待确认",
+      tabId: message.tabId
     }, window.location.origin);
   });
 
@@ -26,7 +29,7 @@
     }
     if (request?.source !== "job-application-tracker-dashboard" || request.type !== REQUEST_TYPE) return;
 
-    const postResult = (ok, captureReady, error) => {
+    const postResult = (ok, captureReady, error, tabId, siteIdentityStatus, siteIdentityMessage) => {
       try {
         window.postMessage({
           source: "job-application-tracker-capture-extension",
@@ -35,6 +38,9 @@
           ok,
           captureReady,
           error,
+          tabId,
+          siteIdentityStatus,
+          siteIdentityMessage,
         }, window.location.origin);
       } catch {}
     };
@@ -45,11 +51,14 @@
         requestId: request.requestId,
         siteUrl: request.siteUrl,
         company: request.company,
+        companyLabel: request.companyLabel || "",
+        intentId: request.intentId || "",
       }, response => {
         try {
           const error = chrome.runtime.lastError;
           postResult(!error && response?.ok === true, response?.captureReady !== false,
-            error?.message || response?.error || "");
+            error?.message || response?.error || "", response?.tabId,
+            response?.siteIdentityStatus || "", response?.siteIdentityMessage || "");
         } catch {
           postResult(false, false, "扩展已重新加载，请刷新 Dashboard 页面后重试。");
         }

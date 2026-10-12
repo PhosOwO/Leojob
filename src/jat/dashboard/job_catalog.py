@@ -61,6 +61,12 @@ def company_group_display_name(value: Any) -> str:
     return name or _clean(value)
 
 
+def industry_key(value: Any) -> str:
+    text = unicodedata.normalize("NFKC", _clean(value)).casefold()
+    parts = [re.sub(r"\s+", "", part) for part in re.split(r"[,，、/|]+", text)]
+    return "、".join(sorted({part for part in parts if part}))
+
+
 _APPLICATION_COMPANY_ALIASES = {"bilibili": "哔哩哔哩"}
 
 
@@ -75,6 +81,14 @@ def _application_company_matches(application_companies: set[str], catalog_keys: 
         # Match only the same normalized company group. A parent brand such as
         # 网易 must not imply an application to 网易互娱 or 网易雷火.
         candidates = exact
+        if not candidates and len(source_key) >= 4:
+            # Short distinctive identifiers (for example, numeric company
+            # brands) are too short for fuzzy matching. Allow a unique catalog
+            # name that extends the full application company key, while leaving
+            # ambiguous prefixes unmatched.
+            prefix_matches = {key for key in catalog_keys if key.startswith(source_key)}
+            if len(prefix_matches) == 1:
+                candidates = prefix_matches
         if not candidates and len(source_key) >= 5:
             ranked = sorted(
                 ((difflib.SequenceMatcher(None, source_key, candidate).ratio(), candidate) for candidate in catalog_keys),
@@ -204,9 +218,11 @@ def read_catalog(
     marks_path: Path,
     application_links: dict[str, str] | None = None,
     application_companies: set[str] | None = None,
+    intent_states: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     snapshot = _read_json(path, {"rows": [], "synced_at": "", "sync_count": 0})
     marks = _read_json(marks_path, {})
+    industry_mappings = {key.removeprefix("industry:"): value for key, value in marks.items() if key.startswith("industry:") and isinstance(value, str)}
     links = application_links or {}
     applied_companies = application_companies or set()
     active_company_keys = {
@@ -233,6 +249,13 @@ def read_catalog(
         normalized_name = _split_jobs(str(item.get("job") or ""))
         if len(normalized_name) == 1:
             item["job"] = normalized_name[0]
+        source_industry = _clean(item.get("industry"))
+        source_industry_key = industry_key(source_industry)
+        mapped_industry = industry_mappings.get(source_industry_key, "")
+        item["industry_source"] = source_industry
+        item["industry_mapping"] = mapped_industry
+        item["industry"] = mapped_industry or source_industry
+        item["industry_key"] = industry_key(item["industry"])
         source_id = _clean((item.get("raw") or {}).get("recordId") or (item.get("raw") or {}).get("record_id"))
         group_key = company_group_key(item.get("company"))
         mark = marks.get(f"company:{group_key}", legacy_company_marks.get(group_key, ""))
@@ -247,6 +270,7 @@ def read_catalog(
             "application_linked": linked,
             "application_company_matches": sorted(company_matches.get(group_key, set())),
             "application_id": links.get(item["id"]),
+            "intent": (intent_states or {}).get(str(item["id"])),
         })
         rows.append(item)
     return {**snapshot, "rows": rows, "configured": True}
@@ -264,6 +288,26 @@ def update_mark(marks_path: Path, keys: str | list[str], mark: str) -> None:
     marks = _read_json(marks_path, {})
     for key in item_keys:
         marks[f"company:{key}"] = mark
+    _atomic_json(marks_path, marks)
+
+
+def update_industry_mappings(marks_path: Path, mappings: list[dict[str, Any]]) -> None:
+    if len(mappings) > 500:
+        raise ValueError("一次最多整理 500 个行业分类")
+    marks = _read_json(marks_path, {})
+    for item in mappings:
+        if not isinstance(item, dict):
+            raise ValueError("行业分类格式无效")
+        source = _clean(item.get("source"))
+        target = _clean(item.get("target"))
+        source_key = industry_key(source)
+        if not source_key or len(target) > 80:
+            raise ValueError("行业名称不能为空且不能超过 80 个字符")
+        map_key = f"industry:{source_key}"
+        if target and industry_key(target) != source_key:
+            marks[map_key] = target
+        else:
+            marks.pop(map_key, None)
     _atomic_json(marks_path, marks)
 
 
@@ -601,13 +645,33 @@ def _raw_text(value: Any) -> str:
 
 
 def _split_jobs(value: str) -> list[str]:
-    separators = r"[、，,；;\r\n]+"
+    source = value.strip()
+    separators = r"[、，,；;|｜\r\n]+"
     parts = []
-    for part in re.split(separators, value):
+    for part in re.split(separators, source):
         cleaned = re.sub(r"^[、，,；;\s]+|[、，,；;\s]+$", "", part).strip()
         if cleaned:
             parts.append(cleaned)
-    return parts or [""]
+
+    if not parts:
+        return [""]
+    if len(parts) == 1:
+        return parts
+
+    # Only split compact lists of plausible job names. Category descriptions,
+    # numbered sections, salary notes and prose are not reliable job records;
+    # keep those source rows as a single overview instead of inventing choices.
+    category_or_summary = re.search(
+        r"(?:类|类别|方向|领域|职能)\s*[:：]|涵盖.{0,24}(?:方向|类别|岗位)|共\s*\d+\s*个(?:细分)?(?:职位|岗位)",
+        source,
+    )
+    prose_markers = re.search(r"(?:……|\.\.\.|[。！？!?]|\b\d+[.、)])", source)
+    too_many_parts = len(parts) > 12
+    too_long = any(len(part) > 48 for part in parts)
+    has_salary_or_description = re.search(r"\d\s*(?:万|k|K|w|W|元)|等[。；;]?$", source)
+    if category_or_summary or prose_markers or too_many_parts or too_long or has_salary_or_description:
+        return ["概览"]
+    return parts
 
 
 def _norm(value: str) -> str:

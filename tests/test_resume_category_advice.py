@@ -5,7 +5,20 @@ from pathlib import Path
 
 import pytest
 
-from jat.resume.category_advice import generate_category_advice
+from jat.resume.category_advice import _quote_belongs_to_section, generate_category_advice
+
+
+def test_quote_validation_accepts_markdown_formatting_differences() -> None:
+    resume_markdown = """## 项目经历
+::: start
+- **项目说明：** 使用 `Python` 开发并交付。
+::: end
+"""
+    parsed_section = "项目说明： 使用 Python 开发并交付。"
+
+    assert _quote_belongs_to_section("项目说明：使用 Python 开发并交付。", resume_markdown)
+    assert _quote_belongs_to_section("项目说明：使用 Python 开发并交付。", parsed_section)
+    assert not _quote_belongs_to_section("项目说明：使用 Java 开发并交付。", resume_markdown)
 
 
 def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> None:
@@ -101,6 +114,15 @@ def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> 
     assert advice["comments"][0]["target_quote"] == "**1、运营平台 Agent｜基于 Dify 的 B 端运营助手**"
     assert advice["comments"][0]["rewrite"]["suggested"].startswith("基于 Dify")
     assert advice["source_markdown"] == resume_markdown
+
+    with pytest.raises(ValueError, match="未返回批注列表"):
+        generate_category_advice(
+            category_id="ai_agent",
+            resume_text=resume_markdown,
+            jd_matches_path=jd_matches,
+            categories_path=categories_path,
+            llm=lambda category, jobs, resume: {"delivery_decision": {"decision": "revise_first"}},
+        )
 
 
 def test_generate_category_advice_rejects_unknown_category(tmp_path: Path) -> None:

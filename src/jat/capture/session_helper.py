@@ -10,6 +10,7 @@ from pathlib import Path
 from jat.capture.importer import import_capture_payload, session_payload_from_capture
 from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
+from jat.storage import update_job_application_intent
 from jat.executor import operation, record_exception, stage
 from jat.executor.diagnostics.store import default_directory
 from jat.capture.diagnostics import ISSUES
@@ -133,13 +134,28 @@ def _build_handler(
                             database_path=application_database,
                             llm_config_path=llm_config_path,
                         )
+                        summary_payload = summary.to_payload()
+                        intent_id = str(payload.get("intent_id") or "").strip()
+                        if intent_id:
+                            if summary.status == "empty":
+                                intent_status, intent_detail = "待确认", "官网个人投递接口返回空记录；原有投递历史已保留。"
+                            elif summary.status == "synced" and summary.database_written:
+                                intent_status, intent_detail = "已记录", f"解析出 {summary.applications_found} 条候选记录，数据库写入 {summary.database_rows_written} 条。"
+                            else:
+                                intent_status, intent_detail = "需要处理", summary.message
+                            try:
+                                intent_result = update_job_application_intent(application_database, intent_id, intent_status, intent_detail)
+                            except Exception:
+                                intent_result = {"status": "需要处理", "detail": "抓包已处理，但投递意图状态无法写入；请在 Dashboard 重试同步。"}
+                            summary_payload["intent_status"] = intent_result["status"]
+                            summary_payload["intent_detail"] = intent_result["detail"]
                         self._send_json(
                             200,
                             {
                                 "ok": True,
                                 "capture": str(capture_path),
                                 "sessions": str(sessions_path),
-                                "summary": summary.to_payload(),
+                                "summary": summary_payload,
                             },
                         )
                     else:

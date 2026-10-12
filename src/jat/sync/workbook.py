@@ -128,6 +128,7 @@ def sync_workbook(
             row_uuid_col=row_uuid_col, record_uuid=record_uuid, sessions=sessions,
             sessions_by_label=sessions_by_label, catalog=catalog, registry=registry,
             applications_cache=applications_cache, adapter_errors=adapter_errors,
+            site_statuses=site_statuses, queried_at=now,
             progress_callback=progress_callback,
         )
 
@@ -386,6 +387,7 @@ def _prefetch_active_queries(
     record_uuid: str | None, sessions: dict[str, SessionConfig],
     sessions_by_label: dict[str, str], catalog: object, registry: AdapterRegistry,
     applications_cache: dict[str, list[RawApplication]], adapter_errors: dict[str, SyncIssue],
+    site_statuses: dict[str, dict[str, str]], queried_at: str,
     progress_callback: Callable[[int, int, str], None] | None,
 ) -> None:
     plans: dict[str, tuple[SessionConfig, bool]] = {}
@@ -413,6 +415,7 @@ def _prefetch_active_queries(
             plans.setdefault(key, (session, registry.resolve(key) is not None))
         elif session and session.mode == "manual_query":
             applications_cache.setdefault(key, [])
+            site_statuses[key] = {"status": "manual_required", "queried_at": ""}
 
     total = len(companies)
     completed = total - len(plans)
@@ -431,10 +434,20 @@ def _prefetch_active_queries(
             with stage("official_query", company=company):
                 try:
                     applications_cache[company] = future.result()
+                    site_statuses[company] = {"status": "queryable", "queried_at": queried_at}
                     record_step("公司查询完成", evidence={"applications_found": len(applications_cache[company])})
                 except Exception as exc:
                     issue = query_exception(exc, company=company)
                     adapter_errors[company] = SyncIssue(issue.code, issue.message)
+                    status = (
+                        "reauth_required" if issue.code == "progress.SESSION_EXPIRED"
+                        else "not_integrated" if issue.code == "progress.ENDPOINT_UNCONFIGURED"
+                        else "query_failed"
+                    )
+                    site_statuses[company] = {
+                        "status": status,
+                        "queried_at": "" if status == "not_integrated" else queried_at,
+                    }
             completed += 1
             if progress_callback:
                 progress_callback(completed, total, company_labels.get(company, company))

@@ -78,7 +78,7 @@ with operation(feature="resume", name="analyze", directory=Path(".logs")) as run
 
 Dashboard 不存储或展示诊断详情，也没有 `/api/diagnostics` 读取接口；同步响应只包含批次 ID 和保存状态，不包含诊断事件。同步完成提示会附带最多三条去重后的安全错误摘要，不含诊断证据或异常原文。抓包检查页通过只读 `/api/capture-preview` 展示本地结构摘要：方法、URL 路径、HTTP 状态、JSON 顶层键、候选数组路径/条数、规则命中及字段覆盖/解析计数；不返回请求头、请求体、响应字段值或诊断事件，也不导入或保存解析结果。其他同步与导入调用方可读取 `diagnostics_id`、`diagnostics_saved` 状态，并按上述路径从本机查看日志。
 
-Dashboard 的站点同步状态和最近查询时间与岗位投递记录一起存放在 `assets/applications.sqlite3` 的 `applications` 表。界面只显示「未接入」「可查询」「查询失败」：没有已启用的查询配置时为「未接入」；查询成功时为「可查询」；其他查询异常（包括认证拒绝、网络错误和解析失败）为「查询失败」。只有官网结构化响应明确表示登录或会话过期时，诊断分类才是 `SESSION_EXPIRED`；HTTP 401 / `AUTH_REJECTED` 不会被当作过期。旧数据库状态 `reauth_required` 在界面仍折叠显示为「查询失败」。底层错误码、脱敏证据和 `diagnostics_id` 留在本地诊断日志，不在 Dashboard 展开。
+Dashboard 的站点同步状态和最近查询时间与岗位投递记录一起存放在 `assets/applications.sqlite3` 的 `applications` 表。界面显示「不可查询」「可查询」「需手动更新」：没有已启用的查询配置，或查询遇到认证拒绝、网络错误、解析失败等异常时为「不可查询」；查询成功时为「可查询」；手动查询站点为「需手动更新」。只有官网结构化响应明确表示登录或会话过期时，诊断分类才是 `SESSION_EXPIRED`；HTTP 401 / `AUTH_REJECTED` 不会被当作过期。旧数据库状态 `not_integrated`、`query_failed` 和 `reauth_required` 均显示为「不可查询」。底层错误码、脱敏证据和 `diagnostics_id` 留在本地诊断日志，不在 Dashboard 展开。
 
 ## 统一业务数据库
 
@@ -89,7 +89,7 @@ Dashboard 的站点同步状态和最近查询时间与岗位投递记录一起�
 | 入口 | 读取 | 写入 | 结果判定 |
 | --- | --- | --- | --- |
 | Dashboard「同步已配置站点」`POST /api/sync` | 指定 SQLite、`sessions.toml`、已保存抓包 | 每条投递和站点状态写回同一 SQLite | `success` 表示本批数据库提交完成且无未恢复失败；`partial` 表示有失败也有成功提交；`failed` 表示没有成功提交。HTTP 500 表示数据库/操作级错误。 |
-| Dashboard 行内「查状态」`POST /api/table/query` | 指定 SQLite 中的记录 UUID、会话配置、抓包 | 查询记录和所属公司的状态写回同一 SQLite | 先以 UUID 确认记录；接口失败保留旧投递进度，状态失败写为「查询失败」；数据库写入失败返回 HTTP 500。 |
+| Dashboard 行内「查状态」`POST /api/table/query` | 指定 SQLite 中的记录 UUID、会话配置、抓包 | 查询记录和所属公司的状态写回同一 SQLite | 先以 UUID 确认记录；接口失败保留旧投递进度，状态显示为「不可查询」；数据库写入失败返回 HTTP 500。 |
 | CLI 默认同步命令 | 同上 | 同一 SQLite | `UPDATED / PARTIAL / FAILED` 与批次诊断状态一致；`--dry-run` 不写业务数据库。 |
 | 扩展 + helper 自动导入，或 CLI `ingest-capture` | 本次抓包、已验证解析规则、现有 SQLite 记录 | 原始抓包 JSON、会话配置，以及按公司 key + 岗位名 upsert 的 SQLite 记录 | 插件成功要求 `status=synced`、至少一条数据库记录确实写入、诊断批次没有失败。部分岗位失败会保留其它成功岗位并报告部分结果。 |
 | `session-helper --no-auto-ingest` | 本次抓包 | 抓包文件和可选会话配置 | 只代表抓包/会话保存成功；明确标示数据库未更新，插件不会显示同步成功。 |

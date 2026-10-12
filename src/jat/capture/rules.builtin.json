@@ -227,6 +227,31 @@
       "status_map": {},
       "kind": "list",
       "source": "builtin"
+    },
+    {
+      "company": "hr-4399om-com",
+      "method": "GET",
+      "url_contains": "r=userCenter/myDelivery",
+      "items_path": "data.campusCandidate",
+      "job_title_path": "jobName",
+      "status_path": "statusName",
+      "id_path": "inboxID",
+      "applied_at_path": "addTime",
+      "job_title_paths": [
+        "jobName"
+      ],
+      "status_paths": [
+        "statusName"
+      ],
+      "id_paths": [
+        "inboxID"
+      ],
+      "applied_at_paths": [
+        "addTime"
+      ],
+      "status_map": {},
+      "kind": "list",
+      "source": "builtin"
     }
   ]
 }

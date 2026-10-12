@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from openpyxl import load_workbook
 
-from jat.company import default_catalog, normalize_company_key
+from jat.company import default_catalog
 from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
 from jat.sync import SyncSummary, sync_workbook
@@ -35,7 +35,22 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         company_key = str(record.get("company_key") or "")
         company = str(record.get("company") or "")
         session = _session_for_company(company_key, company, sessions, catalog)
-        sync_status = "manual_required" if session is not None and getattr(session, "mode", "auto") == "manual_query" else str(record.get("sync_status") or "not_integrated")
+        configured = bool(
+            session is not None and getattr(session, "enabled", False)
+            and getattr(session, "mode", "auto") != "manual_query"
+            and getattr(session, "applications", None) is not None
+        )
+        stored_status = str(record.get("sync_status") or "")
+        if session is not None and getattr(session, "mode", "auto") == "manual_query":
+            sync_status = "manual_required"
+        elif configured and stored_status in {"", "not_integrated"}:
+            # A newly imported session can make a formerly unavailable company queryable
+            # before its first successful sync refreshes the persisted status.
+            sync_status = "queryable"
+        elif not configured and stored_status in {"", "queryable"}:
+            sync_status = "not_integrated"
+        else:
+            sync_status = stored_status or "not_integrated"
         rows.append([
             company, str(record.get("job_title") or ""), str(record.get("official_progress") or ""),
             str(record.get("last_queried_at") or ""), UI_STATUS.get(sync_status, sync_status),
@@ -43,11 +58,7 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         company_keys.append(company_key)
         row_uuids.append(str(record.get("record_uuid") or ""))
         site_urls.append(_site_url(company_key, "", company))
-        query_enabled.append(bool(
-            session is not None and getattr(session, "enabled", False)
-            and getattr(session, "mode", "auto") != "manual_query"
-            and getattr(session, "applications", None) is not None
-        ))
+        query_enabled.append(configured)
     return {
         "exists": True, "sheet": "applications", "headers": headers, "rows": rows,
         "site_urls": site_urls, "company_keys": company_keys, "row_uuids": row_uuids,
@@ -91,7 +102,6 @@ def sync_database(
                             row_id = str(values[index["__row_uuid"]] or "")
                             if not row_id:
                                 continue
-                            company_key = str(values[index["__company_key"]] or "")
                             company = str(values[index["公司"]] or "")
                             title = str(values[index["岗位"]] or "") if "岗位" in index else ""
                             raw_status = values[index["官网进度"]] if "官网进度" in index else None
@@ -100,8 +110,8 @@ def sync_database(
                             try:
                                 connection.execute("SAVEPOINT jat_record_write")
                                 cursor = connection.execute(
-                                    "UPDATE applications SET company_key=?,company=?,job_title=?,official_progress=COALESCE(?,official_progress),last_queried_at=COALESCE(?,last_queried_at),sync_status=COALESCE(?,sync_status),updated_at=datetime('now') WHERE record_uuid=?",
-                                    (company_key, company, title, raw_status, synced_at, status, row_id),
+                                    "UPDATE applications SET company=?,job_title=?,official_progress=COALESCE(?,official_progress),last_queried_at=COALESCE(?,last_queried_at),sync_status=COALESCE(?,sync_status),updated_at=datetime('now') WHERE record_uuid=?",
+                                    (company, title, raw_status, synced_at, status, row_id),
                                 )
                                 if cursor.rowcount != 1:
                                     raise ValueError("投递记录在同步期间已不存在")
@@ -144,9 +154,8 @@ def update_database_company_label(database_path: Path, row_index: int, company_l
     records = list_applications(database_path)
     if row_index < 0 or row_index >= len(records):
         raise ValueError("行号无效")
-    key = _resolve_company_key(label) or label.lower()
     with database_session(database_path) as connection:
-        connection.execute("UPDATE applications SET company=?,company_key=?,updated_at=datetime('now') WHERE record_uuid=?", (label, key, records[row_index]["record_uuid"]))
+        connection.execute("UPDATE applications SET company=?,updated_at=datetime('now') WHERE record_uuid=?", (label, records[row_index]["record_uuid"]))
 
 
 def _session_for_company(company_key: str, company_label: str, sessions: dict[str, object], catalog: object) -> object | None:
@@ -289,18 +298,6 @@ def _cell_value(value: object) -> str:
     return str(value)
 
 
-def _resolve_company_key(value: str) -> str | None:
-    catalog = default_catalog()
-    resolved = catalog.resolve_company_key(value)
-    if resolved:
-        return resolved
-
-    host = value.strip().lower()
-    if host:
-        rule = catalog.company_for_host(host)
-        if rule is not None:
-            return rule.key
-    return None
 
 
 def _find_opportunity_headers(sheet: object) -> tuple[int | None, list[str]]:

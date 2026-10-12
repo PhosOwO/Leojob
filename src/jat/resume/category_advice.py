@@ -72,7 +72,9 @@ def normalize_category_advice(
     version = _dict(data.get("resume_version"))
     known_anchor_ids = {section["anchor_id"] for section in resume_sections}
     resume_sections_by_id = {section["anchor_id"]: section for section in resume_sections}
-    raw_comments = data.get("comments", [])
+    if "comments" not in data:
+        raise ValueError("大模型未返回批注列表，无法显示定位和高亮；请重新分析。")
+    raw_comments = data.get("comments")
     if not isinstance(raw_comments, list):
         raise ValueError("大模型返回的提案格式无效，请重新分析。")
     comments = _normalize_comments(raw_comments, known_anchor_ids, resume_sections_by_id, resume_markdown)
@@ -277,13 +279,13 @@ def _normalize_comments(
         original = _text(rewrite.get("original"))
         suggested = _text(rewrite.get("suggested"))
         if target_quote and (
-            (resume_markdown and target_quote not in resume_markdown)
+            (resume_markdown and not _quote_belongs_to_section(target_quote, resume_markdown))
             or not _quote_belongs_to_section(target_quote, section_text)
         ):
             raise ValueError("大模型提案中的定位原文与当前简历不符，请重新分析。")
         if suggested and (
             not original
-            or (resume_markdown and original not in resume_markdown)
+            or (resume_markdown and not _quote_belongs_to_section(original, resume_markdown))
             or not _quote_belongs_to_section(original, section_text)
         ):
             raise ValueError("大模型改写提案中的原文与当前简历不符，请重新分析。")
@@ -343,11 +345,17 @@ def _quote_belongs_to_section(quote: str, section_text: str) -> bool:
 
 def _normalize_quote_for_section(text: str) -> str:
     text = text.replace("\ufeff", "").replace("\u00a0", " ")
+    text = re.sub(r"icon:[\w-]+", "", text)
+    text = re.sub(r"(?m)^\s*:::\s*(?:start|end)?\s*$", "", text)
+    text = re.sub(r"\\([\\`*_{}\[\]()#+.!>|~-])", r"\1", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
     text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+    text = re.sub(r"__(.*?)__", r"\1", text)
+    text = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", text)
     text = re.sub(r"(?m)^\s*(?:[-•]|\d+[、.]|#+)\s*", "", text)
     text = re.sub(r"[ \t\r\n]+", " ", text)
+    text = re.sub(r"\s*[:：]\s*", ":", text)
     return text.replace("：", ":").strip()
 
 
