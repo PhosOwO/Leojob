@@ -266,7 +266,7 @@ def read_catalog(
             "company_display_name": company_group_display_name(item.get("company")),
             "mark": mark,
             "mark_inherited": False,
-            "applied": linked or company_applied,
+            "applied": linked or company_applied or mark == "已投",
             "application_linked": linked,
             "application_company_matches": sorted(company_matches.get(group_key, set())),
             "application_id": links.get(item["id"]),
@@ -277,7 +277,7 @@ def read_catalog(
 
 
 def update_mark(marks_path: Path, keys: str | list[str], mark: str) -> None:
-    if mark not in {"", "收藏", "不投"}:
+    if mark not in {"", "收藏", "已投", "不投"}:
         raise ValueError("无效的岗位标记")
     item_keys = [keys] if isinstance(keys, str) else keys
     item_keys = list(dict.fromkeys(key.strip() for key in item_keys if isinstance(key, str) and key.strip()))

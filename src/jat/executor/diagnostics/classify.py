@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import socket
 from urllib.error import HTTPError, URLError
 
@@ -32,10 +33,17 @@ def exception_kind(exc: Exception) -> str:
 
 def exception_evidence(exc: Exception) -> dict[str, object]:
     evidence: dict[str, object] = {"exception_type": type(exc).__name__}
+    if isinstance(exc, sqlite3.Error):
+        evidence.update(
+            exception_message=str(exc),
+            sqlite_errorname=getattr(exc, "sqlite_errorname", None),
+            sqlite_errorcode=getattr(exc, "sqlite_errorcode", None),
+        )
     if isinstance(exc, DiagnosticError):
         evidence.update(exc.evidence)
     if isinstance(exc, HTTPError):
         evidence.update(http_status=exc.code, url=exc.url)
+        evidence.update(getattr(exc, "jat_response_evidence", {}))
     if isinstance(exc, json.JSONDecodeError):
         evidence.update(line=exc.lineno, column=exc.colno)
     return evidence

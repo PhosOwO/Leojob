@@ -150,14 +150,14 @@
       "url_contains": "/api/campus/deliverRecord/getDeliverRecordList",
       "items_path": "data",
       "job_title_path": "positionName",
-      "status_path": "recordOriginName",
+      "status_path": "stageName",
       "id_path": "deliverRecordId",
       "applied_at_path": "ctime",
       "job_title_paths": [
         "positionName"
       ],
       "status_paths": [
-        "recordOriginName"
+        "stageName"
       ],
       "id_paths": [
         "deliverRecordId"

@@ -54,6 +54,6 @@ Dashboard 与 helper 必须使用同一个数据库；从同一个项目目录�
 
 ## 本机数据安全
 
-捕获文件可能包含 Cookie、手机号或 token，会保存在项目的 `config/captures/`；会话配置保存在 `config/sessions.toml`。只在本机使用，不要提交或分享这些文件。helper 默认只监听本机地址；不用时在 helper 窗口按 `Ctrl+C` 停止。
+捕获文件保存在项目的 `config/captures/`，其中会保留解析投递记录所需的官网 JSON 响应和必要请求字段；字段名表明是密码、验证码、令牌或会话标识的值会脱敏。扩展不读取浏览器 Cookie 库，也不会把页面 Cookie 复制到其他请求；仅对 HTTPS 个人投递接口，记录该实际请求携带的 Cookie，并且只有在它与页面请求唯一匹配后才用于同一官网的 Session。Authorization/CSRF 请求头也仅来自该配对请求。`config/sessions.toml` 保存同步所需的认证配置。旧版或手动导入的捕获仍可能含有敏感字段，只在本机使用，不要提交或分享这些文件。helper 默认只监听本机地址；不用时在 helper 窗口按 `Ctrl+C` 停止。
 
 更多日常操作见项目[主 README](../../../README.md)。

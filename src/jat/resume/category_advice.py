@@ -27,11 +27,13 @@ def generate_category_advice(
 ) -> dict[str, object]:
     categories = read_jd_categories(categories_path)
     category = next((item for item in categories if item.id == category_id), None)
+    if category is None and category_id == "none" and not categories:
+        category = JdCategory(id="none", label="无", summary="没有提供目标岗位或 JD；请仅根据简历内容给出通用建议。")
     if category is None:
         raise ValueError("岗位分类不存在，请先刷新岗位分类。")
     jobs = read_job_digests(jd_matches_path)
     category_jobs = _jobs_for_category(category, jobs)
-    if not category_jobs:
+    if not category_jobs and category_id != "none":
         raise ValueError("该分类下没有可分析的 JD。")
     parsed_resume = parse_resume_text(resume_text)
     category_data = category.to_dict()

@@ -55,6 +55,15 @@ def connect_database(path: Path) -> sqlite3.Connection:
         )"""
     )
     connection.execute(
+        """CREATE TABLE IF NOT EXISTS user_capture_rules (
+            rule_id TEXT NOT NULL, company_key TEXT NOT NULL, version INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('active','disabled')),
+            rule_json TEXT NOT NULL, source_capture_uuid TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY(rule_id, version)
+        )"""
+    )
+    connection.execute(
         """CREATE TABLE IF NOT EXISTS application_change_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -92,9 +101,9 @@ def connect_database(path: Path) -> sqlite3.Connection:
         status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', tab_id INTEGER, created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL)""")
     connection.execute("DROP INDEX IF EXISTS idx_applications_one_current_per_company")
-    _restore_consolidated_applications(connection)
-    _archive_duplicate_applications(connection)
-    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_one_current_per_company_title ON applications(company_key, job_title)")
+    # A company can have several simultaneous applications for the same title.
+    # Keep the title index non-unique; identity is source_id when available.
+    connection.execute("DROP INDEX IF EXISTS idx_applications_one_current_per_company_title")
     connection.commit()
     return connection
 
@@ -232,25 +241,95 @@ def update_job_application_intent(path: Path, intent_id: str, status: str, detai
             from jat.company import default_catalog, normalize_company_key
             company_label = str(intent["company"])
             company_key = default_catalog().resolve_company_key(company_label) or normalize_company_key(company_label) or company_label.strip()
-            matches = connection.execute("SELECT record_uuid FROM applications WHERE lower(job_title)=lower(?) AND (lower(company)=lower(?) OR lower(company_key)=lower(?))", (intent["job_title"], intent["company"], company_key)).fetchall()
+            matches = connection.execute(
+                "SELECT record_uuid FROM applications WHERE lower(company)=lower(?) OR lower(company_key)=lower(?)",
+                (intent["company"], company_key),
+            ).fetchall()
             if not matches:
                 status = "需要处理"
-                detail = "官网记录已写入数据库，但未找到与该岗位机会完全匹配的公司和岗位；请在投递表核对后关联。"
-            elif len(matches) > 1:
-                status = "需要处理"
-                detail = "官网记录已写入数据库，但该公司岗位存在多条候选记录；请在投递表处理关联。"
+                detail = "官网记录已写入数据库，但尚未找到该公司的投递记录；请在投递表核对。"
             else:
-                existing = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (intent["job_id"],)).fetchone()
-                if existing and str(existing[0]) != str(matches[0][0]):
-                    status = "需要处理"
-                    detail = "该岗位机会已关联到另一条投递记录，请在投递表核对。"
-                else:
-                    connection.execute("INSERT OR IGNORE INTO job_catalog_application_links VALUES(?,?,?)", (intent["job_id"], str(matches[0][0]), datetime.now().isoformat(timespec="seconds")))
+                # Company identity is enough to confirm the capture. Create a
+                # job-to-record link only when there is exactly one possible
+                # application; never guess between multiple roles at one company.
+                detail = "已找到该公司的官网投递记录。"
+                if len(matches) == 1:
+                    existing = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (intent["job_id"],)).fetchone()
+                    if existing is None or str(existing[0]) == str(matches[0][0]):
+                        connection.execute(
+                            "INSERT OR IGNORE INTO job_catalog_application_links VALUES(?,?,?)",
+                            (intent["job_id"], str(matches[0][0]), datetime.now().isoformat(timespec="seconds")),
+                        )
+                elif len(matches) > 1:
+                    detail = "已找到该公司的官网投递记录。公司内有多条记录，未指定具体岗位关联。"
         cursor = connection.execute("UPDATE job_application_intents SET status=?,detail=?,tab_id=COALESCE(?,tab_id),updated_at=? WHERE intent_id=?",
                                     (status, detail[:300], tab_id, datetime.now().isoformat(timespec="seconds"), intent_id))
         if cursor.rowcount != 1:
             raise ValueError("投递意图不存在，请重新从岗位机会启动。")
     return {"status": status, "detail": detail[:300]}
+
+
+def load_user_capture_rules(path: Path, company_key: str) -> list[Any]:
+    from jat.capture.rules import CaptureRule
+
+    with database_session(path) as connection:
+        rows = connection.execute(
+            "SELECT rule_json FROM user_capture_rules WHERE company_key=? AND status='active' ORDER BY version DESC",
+            (company_key,),
+        ).fetchall()
+    rules = []
+    for row in rows:
+        try:
+            item = json.loads(row[0])
+            rules.append(CaptureRule(**item))
+        except (ValueError, TypeError):
+            continue
+    return rules
+
+
+def save_user_capture_rule(path: Path, rule: Any, *, rule_id: str, source_capture_uuid: str) -> int:
+    """Store a validated declarative rule locally, versioning rather than overwriting it."""
+    now = datetime.now().isoformat(timespec="seconds")
+    with database_session(path) as connection:
+        row = connection.execute(
+            "SELECT COALESCE(MAX(version),0) FROM user_capture_rules WHERE rule_id=?", (rule_id,)
+        ).fetchone()
+        version = int(row[0])
+        existing = connection.execute(
+            "SELECT version,rule_json FROM user_capture_rules WHERE rule_id=? AND status='active' ORDER BY version DESC LIMIT 1",
+            (rule_id,),
+        ).fetchone()
+        rule_json = json.dumps({
+            "company": rule.company, "method": rule.method, "url_contains": rule.url_contains,
+            "items_path": rule.items_path, "job_title_path": rule.job_title_path,
+            "status_path": rule.status_path, "id_path": rule.id_path,
+            "applied_at_path": rule.applied_at_path, "job_title_paths": list(rule.job_title_paths),
+            "status_paths": list(rule.status_paths), "id_paths": list(rule.id_paths),
+            "applied_at_paths": list(rule.applied_at_paths), "status_map": rule.status_map or {},
+            "kind": rule.kind, "source": "user",
+        }, ensure_ascii=False)
+        if existing and existing[1] == rule_json:
+            return int(existing[0])
+        if existing:
+            connection.execute("UPDATE user_capture_rules SET status='disabled',updated_at=? WHERE rule_id=? AND status='active'",
+                               (now, rule_id))
+        version += 1
+        connection.execute(
+            "INSERT INTO user_capture_rules VALUES(?,?,?,?,?,?,?,?)",
+            (rule_id, rule.company, version, "active", rule_json, source_capture_uuid, now, now),
+        )
+    return version
+
+
+def set_user_capture_rule_status(path: Path, rule_id: str, version: int, status: str) -> None:
+    if status not in {"active", "disabled"}:
+        raise ValueError("invalid user rule status")
+    with database_session(path) as connection:
+        if status == "active":
+            connection.execute("UPDATE user_capture_rules SET status='disabled',updated_at=? WHERE rule_id=?",
+                               (datetime.now().isoformat(timespec="seconds"), rule_id))
+        connection.execute("UPDATE user_capture_rules SET status=?,updated_at=? WHERE rule_id=? AND version=?",
+                           (status, datetime.now().isoformat(timespec="seconds"), rule_id, version))
 
 
 def _archive_duplicate_applications(connection: sqlite3.Connection) -> None:
@@ -363,10 +442,23 @@ def upsert_capture_applications(
             row = None
             record_id = ""
             try:
-                row = connection.execute(
-                    "SELECT * FROM applications WHERE company_key=? AND job_title=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-                    (company_key, title),
-                ).fetchone()
+                source_id = _text(getattr(app, "source_id", None))
+                candidates = connection.execute(
+                    "SELECT * FROM applications WHERE company_key=? ORDER BY updated_at DESC, rowid DESC", (company_key,)
+                ).fetchall()
+                by_source_id = [candidate for candidate in candidates
+                                if source_id and _json_object(candidate["extra_data"]).get("source_id") == source_id]
+                if len(by_source_id) > 1:
+                    raise ValueError("官网申请 ID 对应多条本地记录，已跳过以避免重绑身份")
+                if by_source_id:
+                    row = by_source_id[0]
+                else:
+                    same_title = [candidate for candidate in candidates
+                                  if candidate["job_title"].casefold() == title.casefold()
+                                  and not _json_object(candidate["extra_data"]).get("source_id")]
+                    if len(same_title) > 1:
+                        raise ValueError("同公司同岗位存在多条记录且官网未提供可验证申请 ID，已跳过")
+                    row = same_title[0] if same_title else None
                 title_changed = bool(row and row["job_title"] != title)
                 extra = _json_object(row["extra_data"]) if row else {}
                 app_extra = getattr(app, "extra", {})
@@ -381,6 +473,8 @@ def upsert_capture_applications(
                     "official_progress": _text(getattr(app, "raw_status", None)),
                     "sync_status": None, "last_queried_at": None, "extra_data": extra,
                 })
+                if company_label:
+                    connection.execute("UPDATE applications SET company=? WHERE company_key=?", (company_label, company_key))
                 if title_changed:
                     connection.execute(
                         "UPDATE applications SET jd_source=NULL,jd_description=NULL,jd_responsibilities=NULL,jd_requirements=NULL,jd_bonus=NULL,jd_location=NULL,jd_project=NULL,jd_data='{}' WHERE record_uuid=?",
@@ -418,7 +512,10 @@ def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
         extra = getattr(app, "extra", {})
         applied_at = extra.get("applied_at") if isinstance(extra, dict) else None
         timestamp = _timestamp(applied_at)
-        key = (company_key, _text(getattr(app, "job_title", None)))
+        source_id = _text(getattr(app, "source_id", None))
+        # Stable application IDs keep same-title records separate. Legacy records
+        # without an ID retain the conservative company/title fallback.
+        key = (company_key, f"id:{source_id}" if source_id else f"title:{_text(getattr(app, 'job_title', None)).casefold()}")
         previous = selected_times.get(key)
         if key not in selected or (timestamp is not None and (previous is None or timestamp > previous)):
             selected[key] = app

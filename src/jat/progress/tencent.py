@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 from jat.progress.base import CompanyAdapter
 from jat.capture import tencent_application_from_process
 from jat.core.models import RawApplication, SessionConfig
-from jat.progress.diagnostics import raise_if_login_invalid
+from jat.progress.diagnostics import read_verified_json_response
 
 
 class TencentAdapter(CompanyAdapter):
@@ -30,8 +30,7 @@ class TencentAdapter(CompanyAdapter):
 
         request = urllib.request.Request(url, data=payload, headers=headers, method=method)
         with urllib.request.urlopen(request, timeout=30) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        raise_if_login_invalid(data)
+            data = read_verified_json_response(response)
 
         process = _get_path(data, endpoint.items_path)
         if isinstance(process, dict) and _get_path(process, "positionInfo.applyPositionTxt") is not None:

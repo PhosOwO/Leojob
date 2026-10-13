@@ -11,6 +11,7 @@ EVIDENCE_KEYS = {
     "requests_seen", "json_responses", "applications_found", "rows_updated", "skipped",
     "candidate_count", "capture_uuid", "raw_status", "source", "failure_kind", "score",
     "confidence", "status_mapped", "fallback", "parsed_count", "stage_name", "recovered_count",
+    "content_type", "response_keys", "data_type", "response_type", "response_classification", "request_id", "required_field", "exception_message", "sqlite_errorname", "sqlite_errorcode",
 }
 
 
@@ -39,5 +40,13 @@ def sanitize_evidence(evidence: dict[str, object]) -> dict[str, object]:
             value = str(value)
             if not re.fullmatch(r"[\w.+-]{1,64}", value, flags=re.ASCII):
                 value = "[已隐藏]"
+        if key == "required_field":
+            value = str(value)
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", value):
+                value = "[已隐藏]"
+        if key == "request_id" and not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", str(value)):
+            value = "[已隐藏]"
+        if key == "response_classification" and not re.fullmatch(r"[a-z_]{1,40}", str(value)):
+            value = "unknown"
         result[key] = value if isinstance(value, (int, float, bool)) else safe_text(value)
     return result

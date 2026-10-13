@@ -5,6 +5,7 @@ import json
 import re
 
 from jat.executor import IssueSpec, record_exception, record_issue
+from jat.core.response import classify_response
 
 
 ISSUES = {
@@ -21,6 +22,12 @@ ISSUES = {
         ("APPLICATION_ENDPOINT_NOT_FOUND", "未识别到个人投递接口", "查看候选接口和字段结构", "error"),
         ("ENDPOINT_CONFLICT", "候选接口的投递结果存在冲突", "核对候选接口的流程与状态", "error"),
         ("ITEMS_PATH_MISMATCH", "规则的数据路径与响应结构不符", "重新识别或修正规则路径", "error"),
+        ("REQUEST_FIELD_MISSING", "官网接口要求的请求字段缺失", "检查捕获请求中的字段并更新本地会话配置", "error"),
+        ("RESPONSE_REJECTED", "官网接口明确拒绝本次请求", "检查官网响应和捕获请求配置", "error"),
+        ("HTTP_ERROR", "官网接口返回 HTTP 错误", "查看状态码并重新捕获成功响应", "error"),
+        ("LOGIN_INVALID", "响应明确提示登录或会话失效", "根据官网提示重新登录并重新查询", "error"),
+        ("PERMISSION_DENIED", "官网接口拒绝当前权限", "确认当前账号是否有权查看投递记录", "error"),
+        ("RESPONSE_UNDETERMINED", "无法确认官网响应是否成功", "保留已有记录并检查响应结构", "warning"),
         ("BUILTIN_RULES_INVALID", "本地已验证规则无法读取", "检查本地规则文件并重新识别", "error"),
         ("JOB_FIELD_MISSING", "投递记录缺少可识别的岗位名称", "检查岗位字段路径", "warning"),
         ("APPLICATION_ID_MISSING", "记录缺少可验证的个人申请 ID", "确认接口返回个人投递记录并检查 ID 字段路径", "warning"),
@@ -52,18 +59,44 @@ def inspect_responses(payload: dict[str, object]) -> None:
         record_issue(ISSUES["NO_REQUESTS"])
         return
     for index, request in enumerate(requests):
-        if not isinstance(request, dict) or request.get("responseJson") is not None:
+        if not isinstance(request, dict):
+            continue
+        classification = classify_response(request)
+        kind = classification.get("kind")
+        if kind == "valid":
             continue
         if not re.search(r"apply|applic|deliver|resume|process|interview", str(request.get("url") or ""), re.I):
             continue
         evidence = {"request_index": index, "url": request.get("url"), "method": request.get("method"),
-                    "http_status": request.get("responseStatus")}
+                    "http_status": classification.get("http_status"), "request_id": request.get("requestId") or request.get("captureId"),
+                    "response_classification": kind, "business_code": classification.get("business_code"),
+                    "required_field": classification.get("required_field")}
+        response = request.get("responseJson")
+        evidence["response_type"] = ("json_object" if isinstance(response, dict) else "json_array" if isinstance(response, list)
+                                      else "json_null" if response is None and request.get("responseParseStatus") == "json"
+                                      else "unknown")
+        if isinstance(response, dict):
+            evidence["response_keys"] = ",".join(sorted(
+                str(key)[:40] for key in list(response)[:20] if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", str(key))))
+        if kind in {"http_error", "login_invalid", "permission_denied", "required_field_missing", "business_rejected", "undetermined"}:
+            issue_name = {"http_error": "HTTP_ERROR", "login_invalid": "LOGIN_INVALID",
+                          "permission_denied": "PERMISSION_DENIED", "required_field_missing": "REQUEST_FIELD_MISSING",
+                          "business_rejected": "RESPONSE_REJECTED", "undetermined": "RESPONSE_UNDETERMINED"}[kind]
+            record_issue(ISSUES[issue_name], evidence=evidence)
+            continue
+        if kind in {"invalid_json", "non_json"}:
+            record_issue(ISSUES["JSON_INVALID" if kind == "invalid_json" else "RESPONSE_NOT_JSON"], evidence=evidence)
+            continue
+        if kind == "missing_response":
+            evidence.pop("response_classification", None)
         text = request.get("responseText")
         if not isinstance(text, str) or not text.strip():
             record_issue(ISSUES["RESPONSE_BODY_MISSING"], evidence=evidence)
         elif text.lstrip().startswith(("{", "[")):
             try:
                 request["responseJson"] = json.loads(text)
+                request["responseBodyCaptured"] = True
+                request["responseParseStatus"] = "json"
             except json.JSONDecodeError as exc:
                 record_exception(exc, issue=ISSUES["JSON_INVALID"], evidence=evidence)
         else:

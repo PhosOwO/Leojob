@@ -28,7 +28,8 @@ async function refresh() {
   document.getElementById("page-state").textContent = "就绪";
 
   captureState = await readStoredCaptureState(currentTab.id);
-  await applyImportState(await readStoredImportState(currentTab.id));
+  const importState = await readStoredImportState(currentTab.id);
+  await applyImportState(importState);
   render();
 }
 
@@ -42,11 +43,6 @@ async function onPrimaryClick() {
   }
 
   if (!captureState.recording) {
-    if ((captureState.requests || []).length > 0) {
-      await saveCapture();
-      return;
-    }
-
     captureState = { recording: true, requests: [] };
     setStatus("捕获中，请进入投递进度页");
     render();
@@ -77,9 +73,10 @@ async function saveCapture() {
       pageUrl: currentTab.url
     });
     await applyImportResult(result);
-  } catch {
+  } catch (error) {
     isProcessing = false;
-    setStatus("捕获/导入链路不可用，请启动本地助手并重新捕获", true);
+    captureState = await readStoredCaptureState(currentTab.id).catch(() => captureState);
+    setStatus(safeFailureMessage(error?.message || "捕获导入失败"), true);
     render();
   }
 }
@@ -122,21 +119,41 @@ async function applyImportResult(result) {
   if (result?.state === "success" || result?.ok === true) {
     captureState = { recording: false, requests: [] };
   } else {
-    captureState = await readStoredCaptureState(currentTab.id);
+    await clearStoredCaptureState(currentTab.id);
+    captureState = { recording: false, requests: [] };
   }
   const state = result?.state;
-  const statusMessage = state === "success" || result?.ok === true
+  let statusMessage = state === "success" || result?.ok === true
     ? "已记录"
     : state === "awaiting"
       ? "官网暂无记录，待确认"
-      : captureState.requests.length > 0
-        ? "失败，点击重新保存"
-        : "失败，请重新捕获";
+      : safeFailureMessage(result?.message || "捕获导入失败");
   setStatus(statusMessage, state !== "awaiting" && state !== "success" && result?.ok !== true, state === "awaiting");
   if (currentTab?.id) {
     await clearImportState(currentTab.id);
   }
   render();
+}
+
+async function clearStoredCaptureState(tabId) {
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "clearCapture", tabId });
+    if (result?.ok) return;
+  } catch {
+    // Fall back to session storage if the service worker has restarted.
+  }
+  try {
+    await chrome.storage.session.remove([recordingKey(tabId), requestsKey(tabId)]);
+  } catch {
+    // The tab may have closed while the result was being displayed.
+  }
+}
+
+function safeFailureMessage(value) {
+  let message = String(value || "捕获导入失败").slice(0, 240);
+  message = message.replace(/(cookie|authorization|token|password|secret|session)\s*[:=：]\s*[^\s,;]+/gi, "$1=[已隐藏]");
+  message = message.replace(/\b1[3-9]\d{9}\b|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[已隐藏]");
+  return message;
 }
 
 function render() {
@@ -163,7 +180,7 @@ function render() {
   pageState.textContent = captureState.recording ? "捕获中" : "就绪";
   primary.textContent = captureState.recording
     ? "停止并保存"
-    : count > 0 ? "重新保存" : "开始捕获";
+    : "开始捕获";
 }
 
 function recordingKey(tabId) {

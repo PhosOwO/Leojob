@@ -9,15 +9,17 @@ from urllib.parse import urlparse
 from jat.capture import applications_from_capture
 from jat.capture.discovery import discover_candidates
 from jat.capture.importer import import_capture_payload, normalize_capture_payload, session_payload_from_capture
-from jat.capture.llm_discovery import RuleProposalLlm, propose_rule_with_llm
-from jat.capture.rules import CaptureRule, applications_from_rules, empty_rule, load_all_rules, save_builtin_rule, validate_rule
+from jat.capture.llm_discovery import RuleProposalLlm
+from jat.capture.rules import CaptureRule, applications_from_rules, applications_from_rule, empty_rule, load_all_rules, validate_rule
 from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.models import RawApplication
-from jat.resume.llm import ResumeLlmError
 from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_stage, record_step, recover_issues, stage
-from jat.capture.diagnostics import ISSUES, display_status, inspect_responses, model_failure_kind
+from jat.capture.diagnostics import ISSUES, inspect_responses
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
-from jat.storage import database_session, upsert_capture_applications
+from jat.storage import database_session, load_user_capture_rules, save_user_capture_rule, upsert_capture_applications
+import hashlib
+import re
+from jat.core.response import classify_response
 
 
 SUMMARY_MESSAGES = {
@@ -61,6 +63,10 @@ class CaptureIngestSummary:
     database_status: str = "not_started"
     sync_state_status: str = "not_applicable"
     database_written: bool = False
+    rule_status: str = "not_attempted"
+    workflow_status: str = ""
+    validation_status: str = "not_started"
+    workflow_events: tuple[str, ...] = ()
 
     def to_payload(self) -> dict[str, object]:
         return asdict(self)
@@ -104,6 +110,7 @@ def ingest_capture_payload(
             builtin_rules_path=builtin_rules_path,
             llm_config_path=llm_config_path,
             llm=llm,
+            database_path=database_path,
         )
     if query_session_payload is not None:
         try:
@@ -172,6 +179,28 @@ def ingest_capture_payload(
         return capture_path, CaptureIngestSummary(status="database_write_failed", message=summary_message("database_write_failed"),
             requests_seen=requests_seen, json_responses=json_responses, applications_found=len(applications),
             database_rows_written=0, parse_status=parse_status, session_status=session_status, database_status="failed")
+    rule_status = "not_attempted"
+    if any(isinstance(item.extra, dict) and isinstance(item.extra.get("_capture_evidence"), dict) for item in applications):
+        rule_status = _save_replayed_user_rule(payload, company, applications, database_path)
+        if rule_status == "enabled" and not session_imported:
+            request_index = _application_request_index(applications)
+            requests = payload.get("requests")
+            sample_request = requests[request_index] if isinstance(requests, list) and isinstance(request_index, int) and 0 <= request_index < len(requests) else None
+            sample_url = str(sample_request.get("url") or "") if isinstance(sample_request, dict) else ""
+            sample_method = str(sample_request.get("method") or "GET").upper() if isinstance(sample_request, dict) else ""
+            active_rule = next((item for item in load_user_capture_rules(database_path, company)
+                                if item.source == "user" and item.method == sample_method and item.url_contains in sample_url), None)
+            generated_session = _session_payload_from_rule(payload, active_rule, request_index=request_index) if active_rule else None
+            if generated_session is not None:
+                try:
+                    with stage("session_save", company=company):
+                        import_session_payload_to_sessions(payload=generated_session, sessions_path=sessions_path)
+                    session_imported = True
+                    session_status = "saved"
+                    record_step("通用解析规则已接入本地站点查询配置")
+                except Exception as exc:
+                    session_status = "failed"
+                    record_exception(exc, issue=ISSUES["SESSION_IMPORT_FAILED"])
     sync_state_status = "not_applicable"
     result_status = (failure_status if failure_status == "session_import_failed" else
                      "database_write_partial" if write_failures else
@@ -204,6 +233,11 @@ def ingest_capture_payload(
         database_status="partial" if write_failures else "written",
         sync_state_status=sync_state_status,
         database_written=updated > 0,
+        rule_status=rule_status,
+        workflow_status="recorded" if updated > 0 else "write_failed",
+        validation_status="passed" if updated > 0 else "failed",
+        workflow_events=("captured", "candidate_parsed", "validated", "database_written",
+                         *(("rule_draft_created", "rule_replay_verified", "rule_enabled") if rule_status == "enabled" else ("rule_not_enabled",))),
     )
 
 
@@ -215,9 +249,11 @@ def _extract_applications(
     builtin_rules_path: Path | None,
     llm_config_path: Path | None,
     llm: RuleProposalLlm | None,
+    database_path: Path,
 ) -> tuple[list[RawApplication], str, dict[str, object] | None]:
     try:
         rules = load_all_rules(builtin_path=builtin_rules_path)
+        rules.extend(load_user_capture_rules(database_path, company))
     except Exception as exc:
         record_exception(exc, issue=ISSUES["BUILTIN_RULES_INVALID"])
         rules = []
@@ -229,9 +265,34 @@ def _extract_applications(
         record_exception(exc, issue=ISSUES["ENDPOINT_CONFLICT"] if isinstance(exc, DiagnosticError) else None)
         applications, rule = [], None
     if applications and rule is not None:
+        try:
+            generic = applications_from_capture(payload, company=company, provider=provider)
+        except DiagnosticError:
+            generic = []
+        rule_request_index = _application_request_index(applications)
+        rule_by_id = {item.source_id: item for item in applications if item.source_id}
+        for item in generic:
+            evidence = item.extra.get("_capture_evidence") if isinstance(item.extra, dict) else None
+            generic_request_index = evidence.get("request_index") if isinstance(evidence, dict) else None
+            # The generic parser may infer a different set of fields from the exact
+            # same response (for example atsPositionId/stageId instead of the
+            # verified positionName/stageName). That is parser disagreement, not an
+            # independent endpoint contradiction; the validated rule is authoritative.
+            if rule_request_index is not None and generic_request_index == rule_request_index:
+                continue
+            prior = rule_by_id.get(item.source_id) if item.source_id else None
+            if prior and (prior.job_title != item.job_title or (item.raw_status != "UNKNOWN" and prior.raw_status != item.raw_status)):
+                record_issue(ISSUES["ENDPOINT_CONFLICT"], company=company,
+                             evidence={"source_id": item.source_id, "rule_title": prior.job_title,
+                                       "generic_title": item.job_title, "rule_status": prior.raw_status,
+                                       "generic_status": item.raw_status})
+                return [], "endpoint_conflict", None
         record_step("builtin 规则命中", evidence={"items_path": rule.items_path, "job_title_path": rule.job_title_path,
                     "status_path": rule.status_path, "applications_found": len(applications)})
-        return applications, "", _session_payload_from_rule(payload, rule)
+        source_evidence = next((item.extra.get("_capture_evidence") for item in applications
+                                if isinstance(item.extra, dict) and isinstance(item.extra.get("_capture_evidence"), dict)), {})
+        return applications, "", _session_payload_from_rule(payload, rule,
+            request_index=source_evidence.get("request_index") if isinstance(source_evidence, dict) else None)
     record_step("builtin 规则未能解析，尝试通用解析")
     known_empty = empty_rule(payload, company, rules)
     if known_empty is not None:
@@ -240,7 +301,7 @@ def _extract_applications(
                         "capture.APPLICATION_ID_MISSING", "capture.ENDPOINT_CONFLICT"},
                        stage_name="builtin_rule_parse", evidence={"fallback": "known_empty_result"}, company=company)
         record_step("已验证的个人投递接口返回空列表，保留历史数据")
-        return [], "empty", _session_payload_from_rule(payload, known_empty)
+        return [], "empty", _session_payload_from_rule(payload, known_empty, require_empty=True)
 
     try:
         with stage("generic_parse", company=company):
@@ -258,7 +319,10 @@ def _extract_applications(
                         "capture.BUILTIN_RULES_INVALID"},
                        stage_name="builtin_rule_parse", evidence={"fallback": "generic_parse"}, company=company)
         record_step("通用解析回退成功，前序规则失败已恢复", evidence={"applications_found": len(applications)})
-        return applications, "", session_payload_from_capture(payload)
+        source_evidence = next((item.extra.get("_capture_evidence") for item in applications
+                                if isinstance(item.extra, dict) and isinstance(item.extra.get("_capture_evidence"), dict)), {})
+        return applications, "", session_payload_from_capture(payload,
+            request_index=source_evidence.get("request_index") if isinstance(source_evidence, dict) else None)
 
     candidates = discover_candidates(payload)
     record_step("候选接口筛选完成，进入规则发现回退", evidence={"candidate_count": len(candidates), "fallback": "rule_discovery"})
@@ -267,40 +331,134 @@ def _extract_applications(
                     "items_path": candidate.array_path, "request_index": candidate.request_index,
                     "score": candidate.score, "confidence": "high" if candidate.score >= 90 else "medium" if candidate.score >= 60 else "low"})
     if not candidates:
+        confirmed_failure = _matching_failed_response(payload, company, rules)
+        if confirmed_failure:
+            return [], confirmed_failure, None
         record_issue(ISSUES["APPLICATION_ENDPOINT_NOT_FOUND"])
         return [], "no_applications", None
 
+    record_issue(ISSUES["APPLICATION_ENDPOINT_NOT_FOUND"], evidence={"candidate_count": len(candidates)})
+    return [], "no_applications", None
+
+
+def _matching_failed_response(payload: dict[str, object], company: str, rules: list[CaptureRule]) -> str:
+    requests = payload.get("requests")
+    if not isinstance(requests, list):
+        return ""
+    for rule in rules:
+        if rule.company != company:
+            continue
+        for request in requests:
+            if not isinstance(request, dict):
+                continue
+            if str(request.get("method") or "GET").upper() != rule.method or rule.url_contains not in str(request.get("url") or ""):
+                continue
+            kind = classify_response(request).get("kind")
+            status = {"required_field_missing": "request_field_missing", "login_invalid": "login_invalid",
+                      "permission_denied": "permission_denied", "http_error": "http_error",
+                      "business_rejected": "response_rejected", "undetermined": "response_undetermined",
+                      "invalid_json": "json_invalid", "non_json": "response_not_json"}.get(str(kind), "")
+            if status:
+                return status
+    return ""
+
+
+def _application_request_index(applications: list[RawApplication]) -> int | None:
+    for application in applications:
+        evidence = application.extra.get("_capture_evidence") if isinstance(application.extra, dict) else None
+        index = evidence.get("request_index") if isinstance(evidence, dict) else None
+        if isinstance(index, int):
+            return index
+    return None
+
+
+def _save_replayed_user_rule(
+    capture: dict[str, object], company: str, applications: list[RawApplication], database_path: Path,
+) -> str:
+    """Derive a narrowly scoped local rule from parser evidence and enable it only after replay."""
     try:
-        proposed = propose_rule_with_llm(
-            company=company,
-            candidates=candidates,
-            config_path=llm_config_path,
-            llm=llm,
+        evidence = next((app.extra.get("_capture_evidence") for app in applications
+                         if isinstance(app.extra, dict) and isinstance(app.extra.get("_capture_evidence"), dict)), None)
+        if not isinstance(evidence, dict):
+            return "rejected_insufficient_evidence"
+        request_index = evidence.get("request_index")
+        requests = capture.get("requests")
+        if not isinstance(requests, list) or not isinstance(request_index, int) or not 0 <= request_index < len(requests):
+            return "rejected_missing_request"
+        request = requests[request_index]
+        if not isinstance(request, dict):
+            return "rejected_missing_request"
+        url = str(request.get("url") or "")
+        parsed = urlparse(url)
+        path = parsed.path
+        paths = [str(evidence.get(name) or "") for name in ("array_path", "job_title_path", "status_path", "id_path")]
+        if (not parsed.hostname or not path or not all(paths[1:])
+                or (paths[0] and not _safe_rule_path(paths[0]))
+                or any(not _safe_rule_path(value) for value in paths[1:])):
+            return "rejected_unsafe_or_broad"
+        path_parts = [part for part in path.lower().split("/") if part]
+        personal_collection_route = (
+            path_parts[-1:] in (["my"], ["mine"])
+            and any(part in {"apply", "application", "process", "delivery", "record"} for part in path_parts[-3:])
         )
-    except ResumeLlmError as exc:
-        record_exception(exc, issue=ISSUES["RULE_DISCOVERY_FAILED"], evidence={"failure_kind": model_failure_kind(exc)})
-        return [], "llm_failed", None
-
-    try:
-        applications = validate_rule(payload, proposed)
-    except ValueError as exc:
-        record_exception(exc, issue=ISSUES["RULE_VALIDATION_FAILED"], evidence={"items_path": proposed.items_path,
-                         "job_title_path": proposed.job_title_path, "status_path": proposed.status_path})
-        return [], "rule_failed", None
-
-    try:
-        save_builtin_rule(proposed, builtin_rules_path)
+        if len(path_parts) < 2 or (len(path_parts[-1]) < 3 and not personal_collection_route):
+            return "rejected_broad_match"
+        # Generic parsing deliberately preserves numeric workflow codes as UNKNOWN.
+        # Give the replay rule the same interpretation so an otherwise valid record
+        # does not fail verification just because its site uses an unmapped code.
+        response_items = _capture_value_at_path(request.get("responseJson"), paths[0])
+        status_map: dict[str, str] = {}
+        if isinstance(response_items, list):
+            for item in response_items:
+                if not isinstance(item, dict):
+                    continue
+                raw_status = _capture_value_at_path(item, paths[2])
+                if raw_status is not None and re.fullmatch(r"\d+", str(raw_status).strip()):
+                    code = str(raw_status).strip()
+                    status_map[code] = "已投递" if code == "0" else "UNKNOWN"
+        rule = CaptureRule(
+            company=company, method=str(request.get("method") or "GET").upper(), url_contains=parsed.hostname + path,
+            items_path=paths[0], job_title_path=paths[1], status_path=paths[2], id_path=paths[3],
+            applied_at_path=str(evidence.get("applied_at_path") or "") or None,
+            status_map=status_map or None, source="user",
+        )
+        record_step("本地规则已由捕获字段路径生成", evidence={"host": parsed.hostname, "path": path,
+                    "items_path": rule.items_path, "job_title_path": rule.job_title_path,
+                    "status_path": rule.status_path, "id_path": rule.id_path})
+        replayed = applications_from_rule(capture, rule, diagnostics=False, request_index=request_index)
+        expected = {(item.source_id, item.job_title, item.raw_status) for item in applications}
+        actual = {(item.source_id, item.job_title, item.raw_status) for item in replayed}
+        if not replayed or not expected.issubset(actual):
+            record_step("规则样本回放未能重现已验证记录，草案已丢弃")
+            return "replay_failed"
+        digest = hashlib.sha256(f"{company}|{parsed.hostname}|{rule.method}|{path}".encode()).hexdigest()[:24]
+        version = save_user_capture_rule(database_path, rule, rule_id=digest, source_capture_uuid=_capture_uuid(capture))
+        record_step("用户级解析规则已通过同样本回放并启用", evidence={"rule_id": digest, "version": version,
+                    "host": parsed.hostname, "path": path, "items_path": rule.items_path,
+                    "job_title_path": rule.job_title_path, "status_path": rule.status_path, "id_path": rule.id_path})
+        return "enabled"
     except Exception as exc:
-        record_exception(exc, issue=ISSUES["RULE_SAVE_FAILED"],
-                         evidence={"items_path": proposed.items_path, "job_title_path": proposed.job_title_path,
-                                   "status_path": proposed.status_path})
-        return applications, "", _session_payload_from_rule(payload, proposed)
-    recover_issues({"capture.BUILTIN_RULES_INVALID", "executor.UNEXPECTED_ERROR"},
-                   stage_name="generic_parse", evidence={"fallback": "validated_discovered_rule"}, company=company)
-    record_step("规则发现回退成功，前序解析失败已恢复", evidence={"items_path": proposed.items_path,
-                "job_title_path": proposed.job_title_path, "status_path": proposed.status_path,
-                "applications_found": len(applications)})
-    return applications, "", _session_payload_from_rule(payload, proposed)
+        record_exception(exc, issue=ISSUES["RULE_SAVE_FAILED"])
+        return "failed"
+
+
+def _safe_rule_path(value: str) -> bool:
+    if len(value) > 240 or not re.fullmatch(r"[\w\u4e00-\u9fff.$\[\]-]+", value):
+        return False
+    return not any(word in value.lower() for word in ("cookie", "token", "password", "passwd", "secret", "authorization", "email", "phone", "mobile"))
+
+
+def _capture_value_at_path(value: object, path: str) -> object:
+    current = value
+    parts = re.findall(r"[^.\[\]]+", path)
+    for part in parts:
+        if isinstance(current, dict):
+            current = current.get(part)
+        elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
+            current = current[int(part)]
+        else:
+            return None
+    return current
 
 
 def summary_message(status: str) -> str:
@@ -320,11 +478,28 @@ def _diagnostic_failure_status() -> str:
         return "items_path_mismatch"
     if "capture.NO_REQUESTS" in codes:
         return "no_applications"
+    if "capture.REQUEST_FIELD_MISSING" in codes:
+        return "request_field_missing"
+    if "capture.RESPONSE_REJECTED" in codes:
+        return "response_rejected"
+    if "capture.HTTP_ERROR" in codes:
+        return "http_error"
+    if "capture.LOGIN_INVALID" in codes:
+        return "login_invalid"
+    if "capture.PERMISSION_DENIED" in codes:
+        return "permission_denied"
+    if "capture.RESPONSE_UNDETERMINED" in codes:
+        return "response_undetermined"
     return ""
 
 
-def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:
-    request = _request_for_rule(capture, rule)
+def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule, *, request_index: int | None = None,
+                               require_empty: bool = False) -> dict[str, object] | None:
+    requests = capture.get("requests")
+    request = (requests[request_index] if isinstance(requests, list) and isinstance(request_index, int)
+               and 0 <= request_index < len(requests) else None) if request_index is not None else None
+    if request is None:
+        request = _request_for_rule(capture, rule, require_empty=require_empty)
     if request is None:
         return None
 
@@ -357,7 +532,7 @@ def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule) ->
         applications["status_map"] = rule.status_map
 
     request_body = request.get("requestBody")
-    if isinstance(request_body, dict):
+    if (request.get("requestBodyCaptured") is True or "requestBody" in request) and isinstance(request_body, dict):
         applications["payload"] = request_body
 
     session_payload: dict[str, object] = {
@@ -378,14 +553,20 @@ def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule) ->
 
     headers = request.get("requestHeaders")
     if isinstance(headers, dict):
-        clean_headers = {str(key).lower(): str(value) for key, value in headers.items() if str(value).strip()}
-        if _has_auth_header(clean_headers):
-            session_payload["headers"] = clean_headers
+        allowed_headers = {"cookie", "authorization", "ajsessionid", "csrftoken", "x-csrf-token", "x-xsrf-token", "content-type", "accept", "accept-language", "origin", "referer", "user-agent", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "x-appkey", "x-channel", "x-csrf", "x-usertype", "x-requested-with"}
+        clean_headers = {str(key).lower(): str(value) for key, value in headers.items()
+                         if str(key).lower() in allowed_headers and str(value).strip()}
+        if not _has_auth_header(clean_headers):
+            return None
+        session_payload["headers"] = clean_headers
+        session_payload["headers_complete"] = request.get("requestHeadersComplete") is True
+    else:
+        return None
 
     return session_payload
 
 
-def _request_for_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:
+def _request_for_rule(capture: dict[str, object], rule: CaptureRule, *, require_empty: bool = False) -> dict[str, object] | None:
     requests = capture.get("requests")
     if not isinstance(requests, list):
         return None
@@ -394,7 +575,9 @@ def _request_for_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str
             continue
         method = str(request.get("method") or "GET").upper()
         url = str(request.get("url") or "")
-        if method == rule.method and rule.url_contains in url:
+        if method == rule.method and rule.url_contains in url and classify_response(request).get("kind") == "valid":
+            if require_empty and _capture_value_at_path(request.get("responseJson"), rule.items_path) != []:
+                continue
             return request
     return None
 
@@ -402,7 +585,7 @@ def _request_for_rule(capture: dict[str, object], rule: CaptureRule) -> dict[str
 def _has_auth_header(headers: dict[str, str]) -> bool:
     return any(
         str(headers.get(name) or "").strip()
-        for name in ["cookie", "authorization", "csrftoken", "x-csrf-token", "x-xsrf-token"]
+        for name in ["cookie", "authorization", "csrftoken", "x-csrf", "x-csrf-token", "x-xsrf-token", "ajsessionid"]
     )
 
 
@@ -410,7 +593,8 @@ def _capture_counts(payload: dict[str, object]) -> tuple[int, int]:
     requests = payload.get("requests")
     if not isinstance(requests, list):
         return 0, 0
-    json_responses = sum(1 for item in requests if isinstance(item, dict) and item.get("responseJson") is not None)
+    json_responses = sum(1 for item in requests if isinstance(item, dict) and (
+        item.get("responseParseStatus") == "json" or item.get("responseJson") is not None))
     return len(requests), json_responses
 
 
@@ -454,3 +638,11 @@ def _capture_host(payload: dict[str, object]) -> str:
         if host:
             return host
     return ""
+
+
+def _capture_urls(payload: dict[str, object]) -> list[str]:
+    urls = [str(payload.get("pageUrl") or "")]
+    requests = payload.get("requests")
+    if isinstance(requests, list):
+        urls.extend(str(request.get("url") or "") for request in requests if isinstance(request, dict))
+    return urls

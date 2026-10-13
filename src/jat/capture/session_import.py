@@ -48,16 +48,21 @@ def import_session_payload_to_sessions(
 
     headers = payload.get("headers")
     if isinstance(headers, dict):
-        existing_headers = dict(company_config.get("headers") or {})
-        existing_headers.update(
-            {
-                str(key).lower(): str(value)
-                for key, value in headers.items()
-                if str(value).strip()
-            }
-        )
-        company_config["headers"] = existing_headers
-        _require_auth_header(existing_headers)
+        captured_headers = {
+            str(key).lower(): str(value)
+            for key, value in headers.items()
+            if str(value).strip()
+        }
+        if payload.get("headers_complete") is True:
+            # A paired webRequest record represents the actual outgoing header set.
+            # Replacing it prevents old auth or browser headers from leaking into
+            # a newly generated Session.
+            saved_headers = captured_headers
+        else:
+            saved_headers = dict(company_config.get("headers") or {})
+            saved_headers.update(captured_headers)
+        company_config["headers"] = saved_headers
+        _require_auth_header(saved_headers)
 
     applications = payload.get("applications")
     if isinstance(applications, dict):
@@ -71,9 +76,11 @@ def _require_auth_header(headers: dict[object, object]) -> None:
     cookie = str(headers.get("cookie") or "").strip()
     authorization = str(headers.get("authorization") or "").strip()
     csrftoken = str(headers.get("csrftoken") or "").strip()
+    x_csrf = str(headers.get("x-csrf") or "").strip()
     x_csrf_token = str(headers.get("x-csrf-token") or "").strip()
     x_xsrf_token = str(headers.get("x-xsrf-token") or "").strip()
-    if not any([cookie, authorization, csrftoken, x_csrf_token, x_xsrf_token]):
+    aj_session_id = str(headers.get("ajsessionid") or headers.get("ajSessionId") or "").strip()
+    if not any([cookie, authorization, csrftoken, x_csrf, x_csrf_token, x_xsrf_token, aj_session_id]):
         raise SessionImportError("session payload is missing cookie, authorization, or csrf token")
 
 

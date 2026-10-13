@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import json
+import tomllib
 import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 from jat.core.config import load_session_configs
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
-from jat.capture.session_helper import _build_handler
+from jat.capture.session_helper import HELPER_PROTOCOL_VERSION, _build_handler
+from jat.storage import connect_database
 
 
 SESSION_PAYLOAD = {
@@ -119,6 +119,36 @@ cookie = "SESSION=existing"
     assert config.headers["accept"] == "application/json"
 
 
+def test_complete_capture_replaces_stale_session_headers(tmp_path: Path) -> None:
+    sessions_path = tmp_path / "config" / "sessions.toml"
+    sessions_path.parent.mkdir(parents=True)
+    sessions_path.write_text(
+        '''
+[bilibili]
+enabled = true
+
+[bilibili.headers]
+cookie = "session=old"
+authorization = "old-token"
+user-agent = "old-browser"
+''',
+        encoding="utf-8",
+    )
+
+    import_session_payload_to_sessions(
+        payload={
+            "company": "bilibili",
+            "headers_complete": True,
+            "headers": {"cookie": "session=new", "user-agent": "new-browser"},
+        },
+        sessions_path=sessions_path,
+    )
+
+    raw = tomllib.loads(sessions_path.read_text(encoding="utf-8"))
+    assert raw["bilibili"]["headers"] == {"cookie": "session=new", "user-agent": "new-browser"}
+    assert "headers_complete" not in raw["bilibili"]
+
+
 def test_import_session_payload_accepts_csrf_token_without_cookie(tmp_path: Path) -> None:
     sessions_path = tmp_path / "config" / "sessions.toml"
     payload = {
@@ -165,6 +195,7 @@ def test_session_helper_import_session_endpoint(tmp_path: Path) -> None:
             headers={
                 "Content-Type": "application/json",
                 "X-Job-Application-Tracker-Token": "secret",
+                "X-JAT-Protocol-Version": str(HELPER_PROTOCOL_VERSION),
             },
             method="POST",
         )
@@ -216,6 +247,7 @@ def test_session_helper_import_capture_endpoint(tmp_path: Path) -> None:
             headers={
                 "Content-Type": "application/json",
                 "X-Job-Application-Tracker-Token": "secret",
+                "X-JAT-Protocol-Version": str(HELPER_PROTOCOL_VERSION),
             },
             method="POST",
         )
@@ -239,14 +271,14 @@ def test_session_helper_import_capture_endpoint(tmp_path: Path) -> None:
         server.server_close()
 
 
-def test_session_helper_auto_ingests_capture_to_workbook(tmp_path: Path) -> None:
+def test_session_helper_auto_ingests_capture_to_database(tmp_path: Path) -> None:
     sessions_path = tmp_path / "config" / "sessions.toml"
-    workbook_path = tmp_path / "assets" / "progress.xlsx"
+    database_path = tmp_path / "assets" / "applications.sqlite3"
     handler = _build_handler(
         sessions_path=sessions_path,
         token="secret",
         auto_ingest=True,
-        excel_path=workbook_path,
+        database_path=database_path,
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -301,6 +333,7 @@ def test_session_helper_auto_ingests_capture_to_workbook(tmp_path: Path) -> None
             headers={
                 "Content-Type": "application/json",
                 "X-Job-Application-Tracker-Token": "secret",
+                "X-JAT-Protocol-Version": str(HELPER_PROTOCOL_VERSION),
             },
             method="POST",
         )
@@ -311,16 +344,14 @@ def test_session_helper_auto_ingests_capture_to_workbook(tmp_path: Path) -> None
         assert result["summary"]["status"] == "synced"
         assert result["summary"]["message"] == "解析成功"
         assert result["summary"]["applications_found"] == 2
-        assert result["summary"]["excel_rows_updated"] == 1
-
-        workbook = load_workbook(workbook_path)
-        sheet = workbook.active
-        rows = list(sheet.iter_rows(values_only=True))
-        assert rows[0][:5] == ("公司", "岗位", "官网进度", "上次同步", "同步状态")
-        assert rows[0][5:] == ("__row_uuid", "__capture_uuid", "__company_key", "__capture_host")
-        assert all(sheet.column_dimensions[sheet.cell(1, col).column_letter].hidden for col in range(6, 10))
-        assert rows[1][0:3] == ("拼多多", "AI Agent研发工程师", "应聘终止")
-        assert len(rows) == 2
+        assert result["summary"]["database_rows_written"] == 2
+        assert result["summary"]["database_written"] is True
+        with connect_database(database_path) as connection:
+            rows = connection.execute("SELECT company,job_title,official_progress,company_key FROM applications ORDER BY job_title").fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("拼多多", "AI Agent研发工程师", "应聘终止", "pddglobalhr"),
+            ("拼多多", "服务端研发实习生", "应聘终止", "pddglobalhr"),
+        ]
     finally:
         server.shutdown()
         server.server_close()

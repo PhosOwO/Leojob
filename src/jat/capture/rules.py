@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from jat.core.models import RawApplication
 from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
+from jat.core.response import classify_response
 
 
 @dataclass(frozen=True)
@@ -116,10 +117,22 @@ def applications_from_rules(
     diagnostics: bool = True,
 ) -> tuple[list[RawApplication], CaptureRule | None]:
     matches: list[tuple[list[RawApplication], CaptureRule]] = []
+    requests = capture.get("requests")
     for rule in rules:
         if rule.company != company:
             continue
-        applications = applications_from_rule(capture, rule, diagnostics=diagnostics)
+        applications: list[RawApplication] = []
+        if isinstance(requests, list):
+            for index, request in enumerate(requests):
+                if not isinstance(request, dict):
+                    continue
+                if (str(request.get("method") or "GET").upper() != rule.method
+                        or rule.url_contains not in str(request.get("url") or "")
+                        or classify_response(request).get("kind") != "valid"):
+                    continue
+                applications.extend(applications_from_rule(capture, rule, diagnostics=diagnostics, request_index=index))
+        else:
+            applications = applications_from_rule(capture, rule, diagnostics=diagnostics)
         if applications:
             matches.append((applications, rule))
     if not matches:
@@ -140,11 +153,20 @@ def applications_from_rules(
 
 
 def applications_from_rule(
-    capture: dict[str, object], rule: CaptureRule, *, diagnostics: bool = True
+    capture: dict[str, object], rule: CaptureRule, *, diagnostics: bool = True,
+    request_index: int | None = None,
 ) -> list[RawApplication]:
-    request = _find_request(capture, rule)
+    request = _find_request(capture, rule, request_index=request_index)
     if request is None:
         return []
+
+    classification = classify_response(request)
+    if classification.get("kind") != "valid":
+        issue_name = "REQUEST_FIELD_MISSING" if classification.get("kind") == "required_field_missing" else "RESPONSE_REJECTED"
+        raise DiagnosticError(ISSUES[issue_name], {
+            "url": request.get("url"), "method": rule.method, "request_id": request.get("requestId"),
+            **{key: value for key, value in classification.items() if key not in {"kind", "response_type"}},
+        })
 
     if rule.kind == "tencent_apply_process":
         return _tencent_applications_from_rule(capture, request, rule)
@@ -174,7 +196,13 @@ def applications_from_rule(
                              evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path,
                                        "items_path": rule.items_path})
             continue
+        request_index = next((index for index, value in enumerate(capture.get("requests", [])) if value is request), -1)
         extra = dict(item)
+        extra["_capture_evidence"] = {"request_index": request_index,
+            "request_id": request.get("requestId") or request.get("captureId") or "",
+            "items_path": rule.items_path, "job_title_path": rule.job_title_path,
+            "status_path": rule.status_path, "id_path": rule.id_path or "",
+            "applied_at_path": rule.applied_at_path or ""}
         applied_at = _first_string_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths))
         if applied_at:
             extra["applied_at"] = applied_at
@@ -211,13 +239,19 @@ def _tencent_applications_from_rule(
     title = _optional_string(_get_path(process, rule.job_title_path))
     if not title:
         return []
+    identity = _optional_string(_get_path(process, rule.id_path))
+    if not identity:
+        if diagnostics:
+            record_issue(ISSUES["APPLICATION_ID_MISSING"], company=rule.company,
+                         evidence={"items_path": rule.items_path, "id_path": rule.id_path})
+        return []
 
     return [
         RawApplication(
             company=rule.company,
             job_title=title,
             raw_status=_tencent_raw_status(process),
-            source_id=_optional_string(_get_path(process, rule.id_path)),
+            source_id=identity,
             source_url=str(capture.get("pageUrl") or request.get("url") or ""),
             extra=process,
         )
@@ -237,13 +271,9 @@ def empty_rule(capture: dict[str, object], company: str, rules: list[CaptureRule
         if rule.company != company or rule.kind != "list":
             continue
         request = _find_request(capture, rule)
-        if request is None or int(request.get("responseStatus") or 200) >= 400:
+        if request is None or classify_response(request).get("kind") != "valid":
             continue
         data = request.get("responseJson")
-        if _response_looks_failed(data):
-            continue
-        if not _response_confirms_success(data):
-            continue
         # A known URL alone is not enough: the rule must match this response shape and
         # the endpoint must have an application-list identity in its URL.
         parsed_url = urlparse(str(request.get("url") or ""))
@@ -257,25 +287,41 @@ def empty_rule(capture: dict[str, object], company: str, rules: list[CaptureRule
     return None
 
 
-def _find_request(capture: dict[str, object], rule: CaptureRule) -> dict[str, object] | None:
+def _find_request(capture: dict[str, object], rule: CaptureRule, *, request_index: int | None = None) -> dict[str, object] | None:
     requests = capture.get("requests")
     if not isinstance(requests, list):
         return None
+    if request_index is not None:
+        if not 0 <= request_index < len(requests):
+            return None
+        request = requests[request_index]
+        if (not isinstance(request, dict)
+                or str(request.get("method") or "GET").upper() != rule.method
+                or rule.url_contains not in str(request.get("url") or "")
+                or classify_response(request).get("kind") != "valid"):
+            return None
+        return request
     for request in requests:
         if not isinstance(request, dict):
             continue
         method = str(request.get("method") or "GET").upper()
         url = str(request.get("url") or "")
-        if method == rule.method and rule.url_contains in url and request.get("responseJson") is not None:
-            try:
-                if int(request.get("responseStatus") or 200) >= 400:
-                    continue
-            except (TypeError, ValueError):
-                continue
-            response = request.get("responseJson")
-            if _response_looks_failed(response):
-                continue
+        if method != rule.method or rule.url_contains not in url:
+            continue
+        classification = classify_response(request)
+        if classification.get("kind") == "valid":
             return request
+        issue_name = {"required_field_missing": "REQUEST_FIELD_MISSING", "login_invalid": "LOGIN_INVALID",
+                      "permission_denied": "PERMISSION_DENIED", "http_error": "HTTP_ERROR",
+                      "business_rejected": "RESPONSE_REJECTED", "undetermined": "RESPONSE_UNDETERMINED",
+                      "invalid_json": "JSON_INVALID", "non_json": "RESPONSE_NOT_JSON"}.get(str(classification.get("kind")))
+        if issue_name:
+            record_issue(ISSUES[issue_name], company=rule.company,
+                         evidence={"request_id": request.get("requestId") or request.get("captureId"),
+                                   "http_status": classification.get("http_status"),
+                                   "business_code": classification.get("business_code"),
+                                   "required_field": classification.get("required_field"),
+                                   "response_classification": classification.get("kind")})
     return None
 
 
@@ -421,6 +467,8 @@ def _mapped_status(value: object, status_map: dict[str, str] | None, path: str |
     status = _optional_string(value)
     if not status:
         return None
+    if status == "0":
+        return "已投递"
     mapped = (status_map or {}).get(status)
     if mapped:
         return mapped

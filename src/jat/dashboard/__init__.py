@@ -23,6 +23,7 @@ from jat.dashboard.page import html_page
 from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_industry_mappings, update_mark
 from jat.company import default_catalog, normalize_company_key
 from jat.jd.categories import category_payload, regenerate_jd_categories
+from jat.jd.manual_import import import_manual_jd
 from jat.resume.category_advice import generate_category_advice
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
@@ -112,6 +113,14 @@ def _build_handler(
     class DashboardHandler(BaseHTTPRequestHandler):
         server_version = "JobApplicationTrackerDashboard/0.1"
         protocol_version = "HTTP/1.1"
+
+        def handle_one_request(self) -> None:
+            try:
+                super().handle_one_request()
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                # Browsers may close an idle keep-alive connection between
+                # requests. Treat that as a normal disconnect, including on Windows.
+                self.close_connection = True
 
         def do_GET(self) -> None:
             route = urlparse(self.path).path
@@ -223,7 +232,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -244,6 +253,26 @@ def _build_handler(
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if route == "/api/jd/manual-upload":
+                try:
+                    payload = self._read_json_body(max_bytes=2_200_000)
+                    result = import_manual_jd(
+                        database_path=database_path,
+                        record_uuid=str(payload.get("record_uuid") or ""),
+                        text=str(payload.get("text") or ""),
+                        llm_config_path=llm_config_path,
+                    )
+                    self._send_json(200, {
+                        "ok": True, **result,
+                        "table": read_database_table(database_path, sessions_path),
+                        "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
+                    })
+                except (ValueError, ResumeLlmError) as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "岗位解析失败；原 JD 内容已保留。"})
                 return
 
             if route == "/api/job-catalog/sync":
@@ -331,6 +360,7 @@ def _build_handler(
                         database_path=database_path,
                         row_index=int(payload.get("row_index", -1)),
                         company_label=str(payload.get("company_label") or ""),
+                        record_uuid=str(payload.get("record_uuid") or "") or None,
                     )
                     self._send_json(
                         200,
@@ -506,8 +536,10 @@ def _build_handler(
         def _is_local_request(self) -> bool:
             return _is_local_client_address(self.client_address[0])
 
-        def _read_json_body(self) -> dict[str, object]:
+        def _read_json_body(self, *, max_bytes: int | None = None) -> dict[str, object]:
             length = int(self.headers.get("Content-Length") or "0")
+            if max_bytes is not None and length > max_bytes:
+                raise ValueError(f"上传内容不能超过 {max_bytes // 1_000_000} MB。")
             if length <= 0:
                 return {}
             raw = self.rfile.read(length).decode("utf-8")

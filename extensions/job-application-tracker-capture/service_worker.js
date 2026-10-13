@@ -6,9 +6,10 @@ const AUTO_CAPTURE_RETRY_MS = 10000;
 const AUTO_CAPTURE_TIMEOUT_MINUTES = 10;
 const DEFAULT_HELPER_URL = "http://127.0.0.1:8765";
 const recentRequestsByTab = new Map();
+const authHeadersByRequest = new Map();
 const captureRevisionByTab = new Map();
+const captureWriteQueues = new Map();
 const autoCaptureTimers = new Map();
-const autoSessionTimers = new Map();
 const autoCaptureImports = new Set();
 let catalogCache = null;
 let diagnosticQueue = Promise.resolve();
@@ -39,15 +40,33 @@ const USEFUL_HEADER_NAMES = new Set([
   "accept",
   "accept-language",
   "authorization",
+  "ajsessionid",
   "content-type",
   "csrftoken",
-  "cookie",
   "origin",
   "referer",
   "user-agent",
+  "sec-fetch-dest",
+  "sec-fetch-mode",
+  "sec-fetch-site",
+  "sec-ch-ua",
+  "sec-ch-ua-mobile",
+  "sec-ch-ua-platform",
   "x-csrf-token",
   "x-xsrf-token",
+  "x-appkey",
+  "x-channel",
+  "x-csrf",
+  "x-usertype",
   "x-requested-with"
+]);
+const SENSITIVE_REQUEST_HEADER_NAMES = new Set([
+  "authorization", "ajsessionid", "csrftoken", "x-csrf-token", "x-xsrf-token", "x-csrf", "x-appkey"
+]);
+const PERSONAL_ONLY_HEADER_NAMES = new Set(["x-appkey", "x-channel", "x-csrf", "x-usertype"]);
+const REPLAY_CONTEXT_HEADER_NAMES = new Set([
+  "user-agent", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+  "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"
 ]);
 
 chrome.webRequest.onBeforeSendHeaders.addListener(
@@ -57,25 +76,45 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     }
 
     const headers = {};
+    let personalApplicationRequest = false;
+    try {
+      const requestUrl = new URL(details.url);
+      personalApplicationRequest = requestUrl.protocol === "https:" && isPersonalApplicationUrl(requestUrl.pathname);
+    } catch {}
     for (const header of details.requestHeaders || []) {
       const name = header.name.toLowerCase();
-      if (USEFUL_HEADER_NAMES.has(name) || name.startsWith("x-")) {
+      if (USEFUL_HEADER_NAMES.has(name)
+          && (!SENSITIVE_REQUEST_HEADER_NAMES.has(name) || personalApplicationRequest)
+          && (!REPLAY_CONTEXT_HEADER_NAMES.has(name) || personalApplicationRequest)
+          && (!PERSONAL_ONLY_HEADER_NAMES.has(name) || personalApplicationRequest)) {
         headers[name] = header.value || "";
       }
     }
+    const cookie = personalApplicationRequest
+      ? (details.requestHeaders || []).find(header => String(header.name).toLowerCase() === "cookie")?.value
+      : null;
 
     const entry = {
       url: details.url,
       method: details.method,
       type: details.type,
       source: "webRequest",
+      requestId: details.requestId,
+      responseCaptured: false,
       headers,
-      requestBody: null,
+      requestHeaderNames: personalApplicationRequest
+        ? [...new Set((details.requestHeaders || []).map(header => String(header.name).toLowerCase()))].sort()
+        : [],
+      requestBodyCaptured: false,
       capturedAt: new Date(details.timeStamp).toISOString()
     };
 
     isRecording(details.tabId).then(recording => {
       if (recording) {
+        if (personalApplicationRequest && cookie && String(cookie).length <= 8192) {
+          pruneAuthHeaders(details.timeStamp);
+          authHeadersByRequest.set(details.requestId, { tabId: details.tabId, url: details.url, headers: { cookie: String(cookie) }, timeStamp: details.timeStamp });
+        }
         const requests = recentRequestsByTab.get(details.tabId) || [];
         requests.unshift(entry);
         recentRequestsByTab.set(details.tabId, requests.slice(0, MAX_REQUESTS_PER_TAB));
@@ -92,6 +131,67 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
   },
   ["requestHeaders", "extraHeaders"]
 );
+
+chrome.webRequest.onBeforeRequest.addListener(details => {
+  if (details.tabId < 0) return;
+  const entry = {
+    requestId: details.requestId, url: details.url, method: details.method, type: details.type,
+    source: "webRequest", requestBodyCaptured: details.requestBody !== undefined,
+    requestBody: normalizeWebRequestBody(details.requestBody), responseCaptured: false,
+    capturedAt: new Date(details.timeStamp).toISOString()
+  };
+  isRecording(details.tabId).then(recording => recording && upsertCapturedRequest(details.tabId, entry));
+}, { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest", "main_frame", "sub_frame"] }, ["requestBody"]);
+
+chrome.webRequest.onCompleted.addListener(details => {
+  if (details.tabId < 0) return;
+  updateCapturedRequest(details.tabId, details.requestId, {
+    responseStatus: details.statusCode, responseContentType: headerValue(details.responseHeaders, "content-type"),
+    responseCaptured: true, responseBodyCaptured: false, responseParseStatus: "body_not_captured"
+  });
+}, { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest", "main_frame", "sub_frame"] }, ["responseHeaders"]);
+
+chrome.webRequest.onErrorOccurred.addListener(details => {
+  if (details.tabId < 0) return;
+  authHeadersByRequest.delete(details.requestId);
+  updateCapturedRequest(details.tabId, details.requestId, {
+    responseCaptured: true, responseBodyCaptured: false, responseParseStatus: "network_error"
+  });
+}, { urls: ["http://*/*", "https://*/*"], types: ["xmlhttprequest", "main_frame", "sub_frame"] });
+
+function headerValue(headers, name) {
+  return (headers || []).find(header => String(header.name).toLowerCase() === name)?.value || "";
+}
+
+function normalizeWebRequestBody(body) {
+  if (!body) return null;
+  if (body.formData) return sanitizeStructuredData(Object.fromEntries(Object.entries(body.formData).map(([key, values]) => [key, values.length === 1 ? values[0] : values])));
+  if (!body.raw?.length) return null;
+  const parts = body.raw.map(part => {
+    if (!part.bytes) return "";
+    try { return new TextDecoder().decode(part.bytes); } catch { return ""; }
+  });
+  const text = parts.join("");
+  try { return sanitizeStructuredData(JSON.parse(text)); } catch { return text ? { bodyType: "text", size: text.length } : null; }
+}
+
+function sanitizeStructuredData(value) {
+  if (Array.isArray(value)) return value.map(sanitizeStructuredData);
+  if (!value || typeof value !== "object") return value;
+  const result = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (/cookie|authorization|password|passwd|token|secret|credential|captcha|verif(?:y|ication).?code|sms.?code|session.?id/i.test(key)) result[key] = "[redacted]";
+    else result[key] = sanitizeStructuredData(child);
+  }
+  return result;
+}
+
+async function updateCapturedRequest(tabId, requestId, updates) {
+  if (!(await isRecording(tabId))) return;
+  const requests = await getCaptureRequests(tabId);
+  const entry = requests.find(item => item.requestId === requestId);
+  if (entry) await upsertCapturedRequest(tabId, { ...entry, ...updates });
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "syncTencentJobCatalog") {
@@ -167,9 +267,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   if (timer) clearTimeout(timer);
   autoCaptureTimers.delete(tabId);
   captureRevisionByTab.delete(tabId);
-  const sessionTimer = autoSessionTimers.get(tabId);
-  if (sessionTimer) clearTimeout(sessionTimer);
-  autoSessionTimers.delete(tabId);
+  for (const [requestId, value] of authHeadersByRequest) if (value.tabId === tabId) authHeadersByRequest.delete(requestId);
   chrome.alarms.clear(intentTimeoutAlarm(tabId));
   chrome.storage.session.get(`autoIntent:${tabId}`).then(values => {
     const intentId = values[`autoIntent:${tabId}`];
@@ -190,29 +288,8 @@ chrome.alarms.onAlarm.addListener(alarm => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "complete") {
-    refreshAutoSession(tabId).catch(() => {});
     injectAutoCaptureForNavigation(tabId).catch(() => {});
   }
-});
-
-chrome.cookies.onChanged.addListener(changeInfo => {
-  if (changeInfo.removed) return;
-  chrome.storage.session.get(null).then(values => {
-    for (const [key, session] of Object.entries(values)) {
-      if (!key.startsWith("autoSession:") || !session?.siteUrl) continue;
-      let host = "";
-      try { host = new URL(session.siteUrl).hostname.toLowerCase(); } catch { continue; }
-      const cookieDomain = String(changeInfo.cookie?.domain || "").replace(/^\./, "").toLowerCase();
-      if (cookieDomain !== host && !host.endsWith(`.${cookieDomain}`)) continue;
-      const tabId = Number(key.slice("autoSession:".length));
-      const existing = autoSessionTimers.get(tabId);
-      if (existing) clearTimeout(existing);
-      autoSessionTimers.set(tabId, setTimeout(() => {
-        autoSessionTimers.delete(tabId);
-        refreshAutoSession(tabId).catch(() => {});
-      }, 500));
-    }
-  }).catch(() => {});
 });
 
 async function openSiteAndCapture(message, sender) {
@@ -312,40 +389,6 @@ async function injectAutoCaptureForNavigation(tabId) {
   try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["content_script.js"] }); } catch {}
 }
 
-async function refreshAutoSession(tabId) {
-  if (!(await isAutoCapture(tabId))) return;
-  const values = await chrome.storage.session.get(autoSessionKey(tabId));
-  const session = values[autoSessionKey(tabId)];
-  if (!session?.siteUrl || !session?.company) return;
-
-  const url = new URL(session.siteUrl);
-  const cookies = await chrome.cookies.getAll({ url: url.href });
-  const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
-  if (!cookieHeader) return;
-
-  const helperUrl = DEFAULT_HELPER_URL;
-  await verifyHelperAndDashboard(helperUrl, tabId);
-  const token = await requestHelperToken(helperUrl);
-  const response = await fetch(`${helperUrl}/import-session`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-job-application-tracker-token": token,
-      "x-jat-protocol-version": "2"
-    },
-    body: JSON.stringify({
-      company: session.company,
-      company_label: session.companyLabel,
-      base_url: url.origin,
-      headers: { cookie: cookieHeader, "user-agent": navigator.userAgent }
-    })
-  });
-  const result = await readJsonResponse(response);
-  if (!response.ok || result.session_status !== "saved" || result.diagnostics_status !== "success") {
-    throw new Error(result.error || "Local session refresh failed; check the local diagnostics");
-  }
-}
-
 async function startCapture(tabId) {
   await chrome.storage.session.set({
     [recordingKey(tabId)]: true,
@@ -364,8 +407,11 @@ async function startCapture(tabId) {
 }
 
 async function stopCapture(tabId) {
+  const pendingWrite = captureWriteQueues.get(tabId);
+  if (pendingWrite) await pendingWrite.catch(() => {});
   const requests = await getCaptureRequests(tabId);
   await chrome.storage.session.remove(recordingKey(tabId));
+  clearAuthHeadersForTab(tabId);
   return requests;
 }
 
@@ -373,6 +419,11 @@ async function clearCapture(tabId) {
   await chrome.storage.session.remove([recordingKey(tabId), requestsKey(tabId)]);
   recentRequestsByTab.delete(tabId);
   captureRevisionByTab.delete(tabId);
+  clearAuthHeadersForTab(tabId);
+}
+
+function clearAuthHeadersForTab(tabId) {
+  for (const [requestId, value] of authHeadersByRequest) if (value.tabId === tabId) authHeadersByRequest.delete(requestId);
 }
 
 async function getCaptureState(tabId) {
@@ -389,17 +440,26 @@ async function handlePageCapturedRequest(tabId, payload) {
     return;
   }
 
+  const correlation = await correlatePageHookRequest(tabId, payload);
+  const pageHeaders = payload?.headers && typeof payload.headers === "object" ? payload.headers : {};
   await upsertCapturedRequest(tabId, {
     url: payload?.url || "",
     method: payload?.method || "GET",
     type: payload?.type || "page",
-    source: "page_hook",
-    headers: {},
-    requestBody: payload?.body || null,
-    responseStatus: payload?.responseStatus || null,
+    captureKind: payload?.captureKind || "",
+    source: correlation ? "page_hook+webRequest" : "page_hook",
+    captureId: payload?.captureId || crypto.randomUUID(),
+    ...(correlation ? { requestId: correlation.requestId, correlationId: `webRequest:${correlation.requestId}` } : {}),
+    headers: { ...(correlation?.headers || {}), ...pageHeaders },
+    requestHeaderNames: correlation?.requestHeaderNames || Object.keys(pageHeaders).map(name => name.toLowerCase()).sort(),
+    requestBody: payload?.body === undefined ? null : sanitizeStructuredData(payload.body),
+    requestBodyCaptured: payload?.bodyCaptured === true,
+    responseStatus: payload?.responseStatus === undefined ? null : payload.responseStatus,
     responseContentType: payload?.responseContentType || "",
-    responseJson: payload?.responseJson || null,
-    responseText: payload?.responseText || null,
+    responseJson: payload?.responseJson === undefined ? null : sanitizeStructuredData(payload.responseJson),
+    responseCaptured: true,
+    responseBodyCaptured: payload?.responseBodyCaptured === true,
+    responseParseStatus: payload?.responseParseStatus || "",
     capturedAt: payload?.capturedAt || new Date().toISOString()
   });
   const catalogValues = await chrome.storage.session.get(`jobCatalogDashboard:${tabId}`);
@@ -413,6 +473,63 @@ async function handlePageCapturedRequest(tabId, payload) {
     notifyDashboard(tabId, { ok: true, uploaded: false, status: "待确认", message: "已捕获个人投递接口响应，正在验证记录并尝试写入本地数据库。" }).catch(() => {});
     scheduleAutoCaptureImport(tabId);
   }
+}
+
+async function correlatePageHookRequest(tabId, payload) {
+  let parsedUrl;
+  try { parsedUrl = new URL(String(payload?.url || "")); } catch { return null; }
+  if (parsedUrl.protocol !== "https:" || !isPersonalApplicationUrl(parsedUrl.pathname)) return null;
+  const pageTime = Date.parse(String(payload?.capturedAt || ""));
+  if (!Number.isFinite(pageTime)) return null;
+  const method = String(payload?.method || "GET").toUpperCase();
+  const pageBody = payload?.body;
+  const pageHasBody = pageBody !== null && pageBody !== undefined;
+  if (pageHasBody && containsRedactedValue(pageBody)) return null;
+  const pendingWrite = captureWriteQueues.get(tabId);
+  if (pendingWrite) await pendingWrite.catch(() => {});
+  const requests = await getCaptureRequests(tabId);
+  const matches = requests.filter(request => {
+    if (request?.source !== "webRequest" || !request.requestId || request.url !== parsedUrl.href
+        || String(request.method || "GET").toUpperCase() !== method) return false;
+    const webTime = Date.parse(String(request.capturedAt || ""));
+    if (!Number.isFinite(webTime) || Math.abs(pageTime - webTime) > 10_000) return false;
+    const webBody = request.requestBody;
+    const webHasBody = webBody !== null && webBody !== undefined;
+    if (pageHasBody !== webHasBody) return false;
+    if (webHasBody && containsRedactedValue(webBody)) return false;
+    if (pageHasBody && stableJson(pageBody) !== stableJson(webBody)) return false;
+    return true;
+  });
+  if (matches.length !== 1) return null;
+  const matched = matches[0];
+  const transientHeaders = authHeadersByRequest.get(matched.requestId);
+  authHeadersByRequest.delete(matched.requestId);
+  return {
+    ...matched,
+    headers: { ...(matched.headers || {}), ...(transientHeaders?.tabId === tabId && transientHeaders.url === matched.url ? transientHeaders.headers : {}) },
+  };
+}
+
+function pruneAuthHeaders(now = Date.now()) {
+  for (const [requestId, value] of authHeadersByRequest) {
+    if (now - Number(value.timeStamp || 0) > 600_000) authHeadersByRequest.delete(requestId);
+  }
+  while (authHeadersByRequest.size > MAX_REQUESTS_PER_TAB * 4) {
+    authHeadersByRequest.delete(authHeadersByRequest.keys().next().value);
+  }
+}
+
+function containsRedactedValue(value) {
+  if (value === "[redacted]") return true;
+  if (Array.isArray(value)) return value.some(containsRedactedValue);
+  if (!value || typeof value !== "object") return false;
+  return Object.values(value).some(containsRedactedValue);
+}
+
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (!value || typeof value !== "object") return JSON.stringify(value);
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
 }
 
 async function deliverJobCatalogCapture(tabId) {
@@ -446,9 +563,9 @@ function isJobCatalogCaptureRequest(request) {
 function isRelevantAutoCaptureResponse(payload) {
   const status = Number(payload?.responseStatus || 0);
   if (status && (status < 200 || status >= 300)) return false;
-  const text = String(payload?.responseText || "").trimStart();
+  if (payload?.responseParseStatus === "non_json" || payload?.responseParseStatus === "invalid_json") return false;
   const contentType = String(payload?.responseContentType || "");
-  if (payload?.responseJson == null && !/json/i.test(contentType) && !/^[\[{]/.test(text)) return false;
+  if (payload?.responseJson === undefined && !/json/i.test(contentType)) return false;
   let path = "";
   try { path = new URL(payload.url || "").pathname.toLowerCase(); } catch {}
   return isPersonalApplicationUrl(path);
@@ -576,6 +693,7 @@ async function importCapture(message) {
     automatic: message.automatic === true,
     startedAt: new Date().toISOString()
   });
+  let failureStage = "capture_build";
   if (!message.automatic) {
     await waitForCaptureQuiet(tabId, { quietMs: 1000, minimumMs: 1000, maximumMs: 8000 });
     await chrome.storage.session.remove(recordingKey(tabId));
@@ -583,9 +701,12 @@ async function importCapture(message) {
 
   try {
     const capture = await buildCapture(tabId, pageUrl);
+    failureStage = "helper_check";
     await verifyHelperAndDashboard(helperUrl, tabId);
+    failureStage = "helper_token";
     const token = await requestHelperToken(helperUrl);
     let response;
+    failureStage = "helper_import";
     try {
       response = await fetch(`${helperUrl}/import-capture`, {
         method: "POST",
@@ -597,7 +718,7 @@ async function importCapture(message) {
         body: JSON.stringify(capture)
       });
     } catch (error) {
-      await queueDiagnostic(tabId, "HELPER_UNREACHABLE", pageUrl);
+      failureStage = "helper_network";
       throw error;
     }
     const result = await readJsonResponse(response);
@@ -646,12 +767,26 @@ async function importCapture(message) {
     const explicitCompatibilityError = error?.message?.includes("旧版")
       || error?.message?.includes("不同数据库")
       || error?.message?.includes("先打开 Tracker Dashboard");
-    if (!explicitCompatibilityError) await queueDiagnostic(tabId, "HELPER_UNREACHABLE", pageUrl);
+    const failureCode = explicitCompatibilityError ? "HELPER_COMPATIBILITY_FAILED" : ({
+      capture_build: "CAPTURE_BUILD_FAILED",
+      helper_check: "HELPER_CHECK_FAILED",
+      helper_token: "HELPER_TOKEN_FAILED",
+      helper_network: "HELPER_UNREACHABLE",
+      helper_import: "HELPER_IMPORT_FAILED"
+    }[failureStage] || "CAPTURE_PIPELINE_FAILED");
+    if (!explicitCompatibilityError) await queueDiagnostic(tabId, failureCode, pageUrl);
+    const failureMessages = {
+      capture_build: "捕获数据生成失败；请求已保留，请查看诊断日志",
+      helper_check: "本地助手检查失败；请求已保留，请查看诊断日志",
+      helper_token: "本地助手认证失败；请求已保留，请查看诊断日志",
+      helper_network: "无法连接本地助手；请求已保留，请确认助手运行状态",
+      helper_import: "本地助手导入失败；请求已保留，请查看诊断日志"
+    };
     const state = {
       state: "error",
       message: explicitCompatibilityError
         ? error.message
-        : "捕获/导入链路不可用，请启动本地助手并重新捕获",
+        : failureMessages[failureStage] || "捕获/导入失败；请求已保留，请查看诊断日志",
       isWarning: true,
       uploaded: false,
       automatic: message.automatic === true,
@@ -669,7 +804,9 @@ async function removeCapturedRequests(tabId, capturedRequests) {
 }
 
 function captureRequestIdentity(request) {
-  return `${requestKey(request)}\u0000${request.capturedAt || ""}`;
+  return request.requestId ? `webRequest:${request.requestId}`
+    : request.captureId ? `page_hook:${request.captureId}`
+      : `${requestKey(request)}\u0000${request.capturedAt || ""}`;
 }
 
 async function requestHelperToken(helperUrl) {
@@ -723,8 +860,6 @@ async function buildCapture(tabId, pageUrl) {
   const tabUrl = new URL(pageUrl);
   const catalog = await loadCatalog();
   const companyInfo = detectCompany(tabUrl, catalog) || companyFromHost(tabUrl);
-  const cookies = await chrome.cookies.getAll({ domain: tabUrl.hostname });
-  const cookieHeader = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
   const requests = await getCaptureRequests(tabId);
   const intentValues = await chrome.storage.session.get(autoIntentKey(tabId));
   await diagnosticQueue;
@@ -740,18 +875,24 @@ async function buildCapture(tabId, pageUrl) {
     capturedAt: new Date().toISOString(),
     diagnostics,
     requests: requests.map(request => ({
+      requestId: request.requestId || request.captureId || "",
+      captureId: request.captureId || "",
+      correlationId: request.requestId ? `webRequest:${request.requestId}` : request.captureId ? `page_hook:${request.captureId}` : "",
+      captureSource: request.source || "unknown",
       url: request.url,
       method: request.method,
       type: request.type || request.source || "",
-      requestHeaders: {
-        ...(request.headers || {}),
-        cookie: request.headers?.cookie || cookieHeader
-      },
-      requestBody: request.requestBody || null,
-      responseStatus: request.responseStatus || null,
+      captureKind: request.captureKind || "",
+      requestHeaders: request.headers || {},
+      requestHeaderNames: request.requestHeaderNames || Object.keys(request.headers || {}).map(name => name.toLowerCase()).sort(),
+      requestHeadersComplete: request.source === "page_hook+webRequest",
+      requestBody: request.requestBody === undefined ? null : request.requestBody,
+      requestBodyCaptured: request.requestBodyCaptured === true,
+      responseStatus: request.responseStatus === undefined ? null : request.responseStatus,
       responseContentType: request.responseContentType || "",
-      responseJson: request.responseJson || null,
-      responseText: request.responseText || null,
+      responseJson: request.responseJson === undefined ? null : request.responseJson,
+      responseCaptured: request.responseCaptured === true,
+      responseParseStatus: request.responseParseStatus || "",
       capturedAt: request.capturedAt || null
     }))
   };
@@ -807,16 +948,18 @@ async function setImportState(tabId, state) {
 }
 
 async function upsertCapturedRequest(tabId, entry) {
-  const requests = await getCaptureRequests(tabId);
-  const key = requestKey(entry);
-  const existingIndex = requests.findIndex(request => requestKey(request) === key);
-  if (existingIndex >= 0) {
-    requests[existingIndex] = mergeRequestEntries(requests[existingIndex], entry);
-  } else {
-    requests.unshift(entry);
-  }
-  await setCaptureRequests(tabId, requests);
-  captureRevisionByTab.set(tabId, (captureRevisionByTab.get(tabId) || 0) + 1);
+  const previous = captureWriteQueues.get(tabId) || Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
+    const requests = await getCaptureRequests(tabId);
+    const key = requestIdentity(entry);
+    const existingIndex = requests.findIndex(request => requestIdentity(request) === key);
+    if (existingIndex >= 0) requests[existingIndex] = mergeRequestEntries(requests[existingIndex], entry);
+    else requests.unshift(entry);
+    await setCaptureRequests(tabId, requests);
+    captureRevisionByTab.set(tabId, (captureRevisionByTab.get(tabId) || 0) + 1);
+  });
+  captureWriteQueues.set(tabId, write);
+  await write;
 }
 
 async function waitForCaptureQuiet(tabId, { quietMs, minimumMs, maximumMs }) {
@@ -874,24 +1017,32 @@ function requestKey(entry) {
   return `${String(entry.method || "GET").toUpperCase()} ${entry.url}`;
 }
 
+function requestIdentity(entry) {
+  if (entry?.requestId) return `webRequest:${entry.requestId}`;
+  if (entry?.captureId) return `page_hook:${entry.captureId}`;
+  // Legacy entries cannot be proven to be the same request. Preserve each one.
+  return `legacy:${crypto.randomUUID()}`;
+}
+
 function mergeRequestEntries(left, right) {
-  const responseJson = right.responseJson || left.responseJson || null;
-  const responseText = right.responseText || left.responseText || null;
-  const responseStatus = right.responseStatus || left.responseStatus || null;
-  const responseContentType = right.responseContentType || left.responseContentType || "";
+  const responseJson = right.responseJson === undefined ? left.responseJson : right.responseJson;
+  const responseStatus = right.responseStatus === undefined ? left.responseStatus : right.responseStatus;
+  const responseContentType = right.responseContentType === undefined ? left.responseContentType : right.responseContentType;
   return {
     ...left,
     ...right,
     type: right.type || left.type || "",
-    source: responseJson || responseText ? (right.source || left.source || "") : (left.source || right.source || ""),
+    source: right.responseCaptured ? (right.source || left.source || "") : (left.source || right.source || ""),
     headers: {
       ...(left.headers || {}),
       ...(right.headers || {})
     },
-    requestBody: right.requestBody || left.requestBody || null,
+    requestBody: right.requestBodyCaptured ? right.requestBody : left.requestBody,
+    requestBodyCaptured: right.requestBodyCaptured === true || left.requestBodyCaptured === true,
     responseStatus,
     responseContentType,
     responseJson,
-    responseText
+    responseCaptured: right.responseCaptured === true || left.responseCaptured === true,
+    responseParseStatus: right.responseParseStatus || left.responseParseStatus || ""
   };
 }

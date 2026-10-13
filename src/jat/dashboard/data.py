@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
 from openpyxl import load_workbook
 
-from jat.company import default_catalog
+from jat.company import default_catalog, normalize_company_key
 from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
 from jat.sync import SyncSummary, sync_workbook
+from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
 from jat.progress import build_default_registry
@@ -19,7 +22,7 @@ from jat.resume.job_digest import read_job_digests
 from jat.storage import database_session, export_workbook, list_applications
 
 def read_database_table(database_path: Path, sessions_path: Path | None = None) -> dict[str, object]:
-    records = list_applications(database_path)
+    records = _latest_application_per_company(list_applications(database_path))
     headers = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
     try:
         sessions = load_session_configs(sessions_path) if sessions_path else {}
@@ -52,18 +55,25 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         else:
             sync_status = stored_status or "not_integrated"
         rows.append([
-            company, str(record.get("job_title") or ""), str(record.get("official_progress") or ""),
+            company, str(record.get("job_title") or ""), _display_official_progress(record.get("official_progress")),
             str(record.get("last_queried_at") or ""), UI_STATUS.get(sync_status, sync_status),
         ])
         company_keys.append(company_key)
         row_uuids.append(str(record.get("record_uuid") or ""))
-        site_urls.append(_site_url(company_key, "", company))
+        site_urls.append(_session_login_url(session) or _site_url(company_key, "", company))
         query_enabled.append(configured)
     return {
         "exists": True, "sheet": "applications", "headers": headers, "rows": rows,
         "site_urls": site_urls, "company_keys": company_keys, "row_uuids": row_uuids,
         "query_enabled": query_enabled,
     }
+
+
+def _display_official_progress(value: object) -> str:
+    text = str(value or "").strip()
+    if text.upper() == "UNKNOWN" or re.fullmatch(r"\d+", text):
+        return "未能解析"
+    return text
 
 
 def sync_database(
@@ -95,6 +105,7 @@ def sync_database(
                 workbook.close()
                 return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
             database_rows_written = 0
+            database_row_failures = 0
             try:
                 with stage("database_write"):
                     with database_session(database_path) as connection:
@@ -103,6 +114,7 @@ def sync_database(
                             if not row_id:
                                 continue
                             company = str(values[index["公司"]] or "")
+                            company_key = str(values[index["__company_key"]] or "") if "__company_key" in index else ""
                             title = str(values[index["岗位"]] or "") if "岗位" in index else ""
                             raw_status = values[index["官网进度"]] if "官网进度" in index else None
                             synced_at = values[index["上次同步"]] if "上次同步" in index else None
@@ -118,9 +130,19 @@ def sync_database(
                                 database_rows_written += cursor.rowcount
                                 connection.execute("RELEASE SAVEPOINT jat_record_write")
                             except Exception as exc:
-                                connection.execute("ROLLBACK TO SAVEPOINT jat_record_write")
-                                connection.execute("RELEASE SAVEPOINT jat_record_write")
-                                record_exception(exc, issue=SYNC_ISSUES["WRITE_FAILED"], company=company_key, record_uuid=row_id)
+                                database_row_failures += 1
+                                try:
+                                    connection.execute("ROLLBACK TO SAVEPOINT jat_record_write")
+                                except Exception:
+                                    pass
+                                try:
+                                    connection.execute("RELEASE SAVEPOINT jat_record_write")
+                                except Exception:
+                                    pass
+                                record_exception(
+                                    exc, issue=SYNC_ISSUES["WRITE_FAILED"],
+                                    company=company_key, record_uuid=row_id,
+                                )
                                 run.failed += 1
                         for key, site in (summary.site_statuses or {}).items():
                             try:
@@ -144,18 +166,69 @@ def sync_database(
                 raise
             workbook.close()
         run.completed = database_rows_written
-    return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
+    return replace(
+        summary, workbook_path=database_path,
+        rows_updated=max(summary.rows_updated - database_row_failures, 0),
+        diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved,
+    )
 
 
-def update_database_company_label(database_path: Path, row_index: int, company_label: str) -> None:
+def update_database_company_label(
+    database_path: Path, row_index: int, company_label: str, record_uuid: str | None = None,
+) -> None:
     label = company_label.strip()
     if not label:
         raise ValueError("公司不能为空")
-    records = list_applications(database_path)
-    if row_index < 0 or row_index >= len(records):
+    records = list_applications(database_path) if not record_uuid else []
+    if not record_uuid and (row_index < 0 or row_index >= len(records)):
         raise ValueError("行号无效")
     with database_session(database_path) as connection:
-        connection.execute("UPDATE applications SET company=?,updated_at=datetime('now') WHERE record_uuid=?", (label, records[row_index]["record_uuid"]))
+        if record_uuid:
+            cursor = connection.execute("UPDATE applications SET company=?,updated_at=datetime('now') WHERE record_uuid=?", (label, record_uuid))
+            if cursor.rowcount != 1:
+                raise ValueError("投递记录已不存在")
+        else:
+            connection.execute("UPDATE applications SET company=?,updated_at=datetime('now') WHERE record_uuid=?", (label, records[row_index]["record_uuid"]))
+
+
+def _latest_application_per_company(records: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Show only the newest application record for each parsed company key."""
+    latest: dict[str, tuple[float, int, dict[str, object]]] = {}
+    for index, record in enumerate(records):
+        company_key = normalize_company_key(str(record.get("company_key") or ""))
+        if not company_key:
+            company_key = f"record:{record.get('record_uuid') or index}"
+        extra = record.get("extra_data")
+        if isinstance(extra, str):
+            try:
+                extra = json.loads(extra)
+            except (TypeError, ValueError):
+                extra = {}
+        applied_at = extra.get("applied_at") if isinstance(extra, dict) else None
+        timestamp = _record_timestamp(applied_at)
+        if timestamp is None:
+            timestamp = _record_timestamp(record.get("created_at"))
+        if timestamp is None:
+            timestamp = _record_timestamp(record.get("updated_at"))
+        rank = (timestamp if timestamp is not None else float("-inf"), index, record)
+        if company_key not in latest or rank[:2] > latest[company_key][:2]:
+            latest[company_key] = rank
+    selected_ids = {id(item[2]) for item in latest.values()}
+    return [record for record in records if id(record) in selected_ids]
+
+
+def _record_timestamp(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        numeric = float(value)
+        return numeric / 1000 if numeric > 10_000_000_000 else numeric
+    except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _session_for_company(company_key: str, company_label: str, sessions: dict[str, object], catalog: object) -> object | None:
@@ -290,6 +363,21 @@ def _site_url(company_key: str, capture_host: str, company_label: str) -> str:
     if not host:
         host = next((domain for domain in rule.domains if not domain.startswith("*.")), "") if rule else ""
     return f"https://{host}/" if host else ""
+
+
+def _session_login_url(session: object | None) -> str:
+    """Return a safe browser destination, preferring the captured personal page."""
+    if session is None:
+        return ""
+    endpoint = getattr(session, "applications", None)
+    source_url = str(getattr(endpoint, "source_url", "") or "")
+    base_url = str(getattr(session, "base_url", "") or "")
+    for candidate in (source_url, base_url):
+        parsed = urlparse(candidate)
+        if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+            # Do not send API query parameters or fragments into a user-visible tab.
+            return parsed._replace(query="", fragment="").geturl() if candidate == source_url else f"{parsed.scheme}://{parsed.netloc}/"
+    return ""
 
 
 def _cell_value(value: object) -> str:

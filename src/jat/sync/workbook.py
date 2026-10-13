@@ -255,6 +255,9 @@ def sync_workbook(
                         capture_backed_companies=capture_backed_companies,
                         adapter_errors=adapter_errors,
                     )
+                    if resolved_company in capture_backed_companies:
+                        record_step("使用已保存捕获数据作为明确标记的旧结果", evidence={"source": "capture_fallback", "company": resolved_company})
+                        messages.append(f"{company_name}：使用已保存捕获数据，结果不是本次实时查询")
 
                 has_registered_adapter = registry.resolve(resolved_company) is not None
                 if (
@@ -283,6 +286,9 @@ def sync_workbook(
                             adapter_errors=adapter_errors,
                         )
                         if resolved_company in applications_cache:
+                            record_step("实时查询失败，回退到已保存捕获数据", evidence={"source": "capture_fallback", "company": resolved_company,
+                                        "query_failure": adapter_errors[resolved_company].code})
+                            messages.append(f"{company_name}：实时查询失败，显示的是已保存捕获数据")
                             del adapter_errors[resolved_company]
 
                 if resolved_company not in applications_cache and resolved_company not in adapter_errors:
@@ -302,16 +308,10 @@ def sync_workbook(
                     site_statuses[resolved_company] = {"status": "queryable", "queried_at": now}
                 elif resolved_company in adapter_errors:
                     issue_code = adapter_errors[resolved_company].code
-                    status = (
-                        "reauth_required"
-                        if issue_code == "progress.SESSION_EXPIRED"
-                        else "not_integrated"
-                        if issue_code == "progress.ENDPOINT_UNCONFIGURED"
-                        else "query_failed"
-                    )
+                    status = _query_status_for_issue(issue_code)
                     site_statuses[resolved_company] = {
                         "status": status,
-                        "queried_at": "" if status == "not_integrated" else now,
+                        "queried_at": "",
                     }
 
             if (
@@ -326,6 +326,7 @@ def sync_workbook(
 
         if resolved_company in adapter_errors:
             issue = adapter_errors[resolved_company]
+            _write(sheet, row, sync_status_col, issue.message)
             messages.append(issue.message)
             failure = {
                 "company": company_name,
@@ -344,6 +345,13 @@ def sync_workbook(
 
         match = _match_applications(applications_cache[resolved_company])
         if match is None:
+            if session is not None and session.mode == "manual_query":
+                _write(sheet, row, sync_status_col, "需要在官网手动更新")
+            elif resolved_company in capture_backed_companies:
+                _write(sheet, row, sync_status_col, "已保存捕获数据没有匹配到该岗位（非实时结果）")
+            elif resolved_company in applications_cache:
+                _write(sheet, row, sync_status_col, "已查询，官网暂无投递记录")
+                _write(sheet, row, synced_col, now)
             with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
                 if session is not None and session.mode == "manual_query":
                     record_step("等待用户完成短信验证并在官网手动更新；保留现有进度")
@@ -355,9 +363,15 @@ def sync_workbook(
             _write(sheet, row, job_col, match.selected.job_title)
         with stage("field_validation", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
             _write(sheet, row, raw_col, display_status(match.raw_status))
+        if resolved_company in capture_backed_companies:
+            _write(sheet, row, sync_status_col, "使用已保存捕获数据（非实时结果）")
+        else:
+            _write(sheet, row, sync_status_col, "已同步")
+            _write(sheet, row, synced_col, now)
         rows_updated += 1
         with stage("workbook_update", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
-            record_step("记录已更新", evidence={"source": "official" if active_query else "configured"})
+            source = "capture_fallback" if resolved_company in capture_backed_companies else "official" if active_query else "configured"
+            record_step("记录已更新", evidence={"source": source})
 
     if not dry_run:
         workbook_path.parent.mkdir(parents=True, exist_ok=True)
@@ -439,14 +453,10 @@ def _prefetch_active_queries(
                 except Exception as exc:
                     issue = query_exception(exc, company=company)
                     adapter_errors[company] = SyncIssue(issue.code, issue.message)
-                    status = (
-                        "reauth_required" if issue.code == "progress.SESSION_EXPIRED"
-                        else "not_integrated" if issue.code == "progress.ENDPOINT_UNCONFIGURED"
-                        else "query_failed"
-                    )
+                    status = _query_status_for_issue(issue.code)
                     site_statuses[company] = {
                         "status": status,
-                        "queried_at": "" if status == "not_integrated" else queried_at,
+                        "queried_at": "",
                     }
             completed += 1
             if progress_callback:
@@ -472,6 +482,8 @@ def _failure_category(code: str) -> str:
         return "会话已过期"
     if code == "progress.SESSION_MISSING":
         return "登录配置缺失"
+    if code == "progress.REQUEST_FIELD_MISSING":
+        return "同步请求缺少官网要求的字段"
     if code == "progress.ENDPOINT_UNCONFIGURED":
         return "查询接口未配置"
     if code in {"progress.ENDPOINT_UNAVAILABLE", "progress.RESPONSE_REJECTED"}:
@@ -493,6 +505,14 @@ def _failure_category(code: str) -> str:
     if code == "executor.UNEXPECTED_ERROR":
         return "程序处理异常"
     return "查询失败"
+
+
+def _query_status_for_issue(code: str) -> str:
+    if code == "progress.ENDPOINT_UNCONFIGURED":
+        return "not_integrated"
+    # Recovery is intentionally unified: once a query configuration exists but
+    # the official request fails, ask the user to log in and refresh the capture.
+    return "auth_failed"
 
 
 def _load_manual_capture(

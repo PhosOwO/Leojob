@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+from jat.dashboard import data as dashboard_data
+from jat.dashboard.page import html_page
+from jat.storage import connect_database, database_session, list_applications
+from jat.sync.workbook import SyncSummary
+
+
+def test_dashboard_refreshes_progress_after_returning_to_tab() -> None:
+    page = html_page()
+    assert 'else if (activeDashboardTab === "progress")' in page
+    assert 'loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败"' in page
+
+
+def test_sync_database_records_original_row_write_error_and_continues(tmp_path: Path, monkeypatch) -> None:
+    database_path = tmp_path / "applications.sqlite"
+    connection = connect_database(database_path)
+    try:
+        for record_id, key, label, title in (
+            ("row-fails", "stable-co-key", "展示名称甲", "岗位甲"),
+            ("row-succeeds", "other-key", "展示名称乙", "岗位乙"),
+        ):
+            connection.execute(
+                "INSERT INTO applications(record_uuid,company_key,company,job_title,application_status,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (record_id, key, label, title, "已投", "2026-01-01", "2026-01-01"),
+            )
+        connection.execute(
+            "CREATE TRIGGER fail_first_dashboard_update BEFORE UPDATE ON applications "
+            "WHEN OLD.record_uuid='row-fails' BEGIN SELECT RAISE(ABORT, 'simulated sqlite write failure'); END"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    def fake_sync_workbook(workbook_path: Path, **_kwargs) -> SyncSummary:
+        workbook = load_workbook(workbook_path)
+        sheet = workbook.active
+        header = {cell.value: cell.column for cell in sheet[1]}
+        sheet.cell(2, header["公司"], "更新后展示甲")
+        sheet.cell(2, header["岗位"], "更新后岗位甲")
+        sheet.cell(2, header["官网进度"], "新进度甲")
+        sheet.cell(2, header["同步状态"], "已同步")
+        sheet.cell(3, header["公司"], "更新后展示乙")
+        sheet.cell(3, header["岗位"], "更新后岗位乙")
+        sheet.cell(3, header["官网进度"], "新进度乙")
+        sheet.cell(3, header["同步状态"], "已同步")
+        workbook.save(workbook_path)
+        workbook.close()
+        return SyncSummary(workbook_path, "投递进度", 2, 2, [], False)
+
+    monkeypatch.setattr(dashboard_data, "sync_workbook", fake_sync_workbook)
+    diagnostics_dir = tmp_path / "diagnostics"
+    monkeypatch.setenv("JAT_DIAGNOSTICS_DIR", str(diagnostics_dir))
+
+    summary = dashboard_data.sync_database(
+        database_path=database_path,
+        sessions_path=tmp_path / "sessions.toml",
+        captures_dir=tmp_path / "captures",
+    )
+
+    rows = {row["record_uuid"]: row for row in list_applications(database_path)}
+    assert rows["row-fails"]["company"] == "展示名称甲"
+    assert rows["row-fails"]["official_progress"] is None
+    assert rows["row-fails"]["sync_status"] is None
+    assert rows["row-succeeds"]["company"] == "更新后展示乙"
+    assert rows["row-succeeds"]["official_progress"] == "新进度乙"
+    assert rows["row-succeeds"]["sync_status"] == "已同步"
+    assert summary.rows_updated == 1
+
+    logs = [json.loads(line) for path in diagnostics_dir.rglob("*.log") for line in path.read_text(encoding="utf-8").splitlines()]
+    failure = next(event for event in logs if event["error_code"] == "sync.WRITE_FAILED")
+    assert failure["company"] == "stable-co-key"
+    assert failure["record_uuid"] == "row-fails"
+    assert failure["evidence"]["exception_type"] == "IntegrityError"
+    assert "simulated sqlite write failure" in failure["evidence"]["exception_message"]

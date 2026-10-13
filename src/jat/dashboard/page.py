@@ -276,6 +276,8 @@ def html_page() -> str:
     .job-catalog-table .job-apply-hint { display:block; max-width:210px; overflow:hidden; color:var(--muted-text); font-size:11px; line-height:1.3; text-overflow:ellipsis; white-space:nowrap; }
     .job-catalog-table .job-apply-hint[hidden] { display:none; }
     .job-catalog-table .is-active { background:#e7f6ee; color:#116a3d; }
+    .job-catalog-table .is-applied { border-color:#bfe4ce; background:#e7f6ee; color:#116a3d; }
+    .job-catalog-table .is-applied:disabled { opacity:1; cursor:default; }
     .job-tag { display:inline-block; margin-top:5px; padding:3px 8px; background:#f2f5f8; border-radius:12px; color:#637487; font-size:12px; }
     .job-deadline { white-space:nowrap; }
     .opportunity-pagination {
@@ -1273,6 +1275,29 @@ def html_page() -> str:
       line-height: 1.65;
       white-space: pre-wrap;
     }
+    .jd-upload {
+      display: grid;
+      gap: 9px;
+      padding-top: 12px;
+      border-top: 1px solid #e5ebef;
+    }
+    .jd-upload-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .jd-upload-actions button {
+      width: auto;
+      height: 34px;
+      min-height: 34px;
+      margin: 0;
+      padding: 0 11px;
+      border-radius: 6px;
+      font-size: 13px;
+      line-height: 1.2;
+    }
+    .jd-upload-editor { display: grid; gap: 8px; }
+    .jd-upload-editor[hidden] { display: none; }
+    .jd-upload-editor textarea { width: 100%; min-height: 180px; margin: 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.55; }
+    .jd-upload-hint,
+    .jd-upload-status { margin: 0; color: #667985; font-size: 12px; line-height: 1.5; }
+    .jd-upload-status:empty { display: none; }
     .empty {
       padding: 24px 12px;
       color: #6b7780;
@@ -1794,9 +1819,13 @@ def html_page() -> str:
       const previousId = activeCategoryId;
       resumeCategorySelect.replaceChildren();
       if (!jdCategories.length) {
-        const option = new Option("先刷新岗位", ""); option.disabled = true; option.selected = true;
-        resumeCategorySelect.add(option); resumeCategorySelect.disabled = true;
-        adviceOutput.replaceChildren(); return;
+        const option = new Option("无", "none");
+        option.title = "没有可用的岗位 JD，将仅根据简历生成建议。";
+        resumeCategorySelect.add(option);
+        resumeCategorySelect.disabled = true;
+        activeCategoryId = "none";
+        renderCachedAdvice();
+        return;
       }
       resumeCategorySelect.disabled = false;
       for (const category of jdCategories) {
@@ -2865,7 +2894,7 @@ def html_page() -> str:
       const statItems = [
         ["公司总数", companyRows.length, "全部"],
         ["待投", companyRows.filter(group => group.records.some(item => !item.applied && item.mark !== "不投")).length, "待投"],
-        ["已投", new Set(companyRows.flatMap(group => group.records.flatMap(item => item.application_company_matches?.length ? item.application_company_matches : (item.application_linked ? [group.company] : [])))).size, "已投"],
+        ["已投", companyRows.filter(group => group.records.some(item => item.applied)).length, "已投"],
         ["有内推", companyRows.filter(group => group.records.some(item => item.referral)).length, "有内推"],
         ["收藏", companyRows.filter(group => group.records.some(item => item.mark === "收藏")).length, "收藏"],
       ];
@@ -2959,24 +2988,23 @@ def html_page() -> str:
         const markedCount = records.filter(item => item.mark === value).length;
         const allMarked = records.length > 0 && markedCount === records.length;
         const appliedAction = value === "已投";
-        const companyApplied = records.some(item => item.applied);
-        const label = value === "收藏" ? (allMarked ? "★" : "☆") : appliedAction ? (companyApplied ? "个人进度已投" : "标记已投") : "不投";
+        const personalApplied = appliedAction && records.some(item => item.application_linked || (item.application_company_matches || []).length);
+        const label = value === "收藏" ? (allMarked ? "★" : "☆") : appliedAction ? (personalApplied ? "个人进度已投" : allMarked ? "已标记已投" : "标记已投") : "不投";
         const button = document.createElement("button"); button.type = "button"; button.textContent = label;
         if (records.some(item => item.mark === value) && value !== "已投") button.className = "is-active";
-        const ambiguousApplied = appliedAction && (records.length !== 1 || companyApplied || !records[0].job);
-        if (ambiguousApplied) {
+        if (appliedAction && (personalApplied || allMarked)) button.classList.add("is-applied");
+        if (appliedAction && personalApplied) {
           button.disabled = true;
-          button.setAttribute("aria-label", companyApplied
-            ? "个人进度中已有该公司的投递记录，已投状态以个人进度为准"
-            : records.length !== 1
-              ? "该公司包含多个岗位，为避免错配，请在个人进度中维护投递记录"
-              : !records[0].job
-                ? "来源未提供岗位名，无法关联投递记录"
-                : "该岗位已关联投递记录");
+          button.title = "个人进度中已有该公司的投递记录；该公司级已投状态以个人进度为准";
+          button.setAttribute("aria-label", button.title);
+        } else if (appliedAction && allMarked) {
+          button.title = "已手动标记该公司已投；点击取消标记";
+        } else if (appliedAction) {
+          button.title = "将该公司标记为已投";
         }
         button.addEventListener("click", async () => {
-          const endpoint = appliedAction ? "/api/job-catalog/applied" : "/api/job-catalog/mark";
-          const body = appliedAction ? {id:records[0].id,company:records[0].company,job:records[0].job} : {company_key:records[0].company_group_key,mark:allMarked?"":value};
+          const body = {company_key:records[0].company_group_key,mark:allMarked?"":value};
+          const endpoint = "/api/job-catalog/mark";
           const response = await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}); const result=await response.json();
           if(!result.ok){setStatus(result.error,"保存失败","is-error");return;}
           await loadOpportunities();
@@ -3021,6 +3049,7 @@ def html_page() -> str:
     }
 
     function renderTable(table) {
+      table = applyDraftCompanyLabels(table);
       tableHead.replaceChildren();
       tableBody.replaceChildren();
       const statusIndex = (table.headers || []).indexOf("同步状态");
@@ -3113,14 +3142,14 @@ def html_page() -> str:
       visibleRows.forEach((values, pageIndex) => {
         const originalIndex = table.rowIndexes[start + pageIndex];
         const rowKey = rowIdentity(table.headers, values, originalIndex);
-        const match = findMatch(table.headers, values);
+        const match = findMatch(table.headers, values, table.company_keys?.[originalIndex] || "");
         const row = document.createElement("tr");
         if (expandedKey === rowKey) row.classList.add("is-selected");
 
         values.forEach((value, valueIndex) => {
           const td = document.createElement("td");
           if (table.headers[valueIndex] === "公司") {
-            td.appendChild(renderCompanyCell(value, originalIndex));
+            td.appendChild(renderCompanyCell(value, originalIndex, table.row_uuids?.[originalIndex] || ""));
           } else if (table.headers[valueIndex] === "岗位") {
             td.appendChild(renderJobCell(value, rowKey, match));
           } else if (table.headers[valueIndex] === "同步状态") {
@@ -3143,9 +3172,44 @@ def html_page() -> str:
         tableBody.appendChild(row);
 
         if (expandedKey === rowKey) {
-          tableBody.appendChild(renderJdRow(table.headers.length + 1, match));
+          tableBody.appendChild(renderJdRow(table.headers.length + 1, match, table.row_uuids?.[originalIndex] || ""));
         }
       });
+    }
+
+    const COMPANY_LABEL_DRAFTS_KEY = "jat.dashboard.company-label-drafts.v1";
+
+    function readCompanyLabelDrafts() {
+      try {
+        const drafts = JSON.parse(localStorage.getItem(COMPANY_LABEL_DRAFTS_KEY) || "{}");
+        return drafts && typeof drafts === "object" && !Array.isArray(drafts) ? drafts : {};
+      } catch (_error) {
+        return {};
+      }
+    }
+
+    function saveCompanyLabelDraft(recordUuid, companyLabel) {
+      if (!recordUuid) return;
+      const drafts = readCompanyLabelDrafts();
+      drafts[recordUuid] = companyLabel;
+      try { localStorage.setItem(COMPANY_LABEL_DRAFTS_KEY, JSON.stringify(drafts)); } catch (_error) {}
+    }
+
+    function applyDraftCompanyLabels(table) {
+      const drafts = readCompanyLabelDrafts();
+      if (!Object.keys(drafts).length) return table;
+      const companyIndex = (table.headers || []).indexOf("公司");
+      if (companyIndex < 0) return table;
+      return {
+        ...table,
+        rows: (table.rows || []).map((row, index) => {
+          const draft = drafts[table.row_uuids?.[index]];
+          if (typeof draft !== "string" || !draft.trim()) return row;
+          const updated = [...row];
+          updated[companyIndex] = draft;
+          return updated;
+        }),
+      };
     }
 
     function columnWeight(header, headers) {
@@ -3168,18 +3232,19 @@ def html_page() -> str:
     function renderRowActions(siteUrl, companyKey, syncState, queryEnabled, recordUuid) {
       const actions = document.createElement("div");
       actions.className = "row-actions";
-      if (queryEnabled && recordUuid && syncState !== "需重新登录") {
+      if (queryEnabled && recordUuid && syncState !== "认证失败") {
         const query = document.createElement("button");
         query.type = "button";
-        query.textContent = syncState === "同步失败" ? "重试同步" : "查状态";
-        query.title = syncState === "同步失败" ? "重新查询官网并更新这条投递记录" : "只查询并更新这条投递记录";
+        query.textContent = syncState === "不可查询" ? "重试" : "查状态";
+        query.title = syncState === "不可查询" ? "重新查询官网并更新这条投递记录" : "只查询并更新这条投递记录";
         query.addEventListener("click", () => queryRecordStatus(recordUuid, query));
         actions.appendChild(query);
-      } else if (siteUrl) {
+      }
+      if (siteUrl && (syncState === "认证失败" || !queryEnabled)) {
         const login = document.createElement("button");
         login.type = "button";
         login.textContent = "登录并更新";
-        login.title = "在 Chrome 中打开官网；登录并浏览投递记录时自动采集并尝试更新";
+        login.title = "在 Chrome 中打开个人投递记录页；登录后浏览时自动重新采集并更新";
         login.addEventListener("click", () => startLoginCapture(siteUrl, companyKey, login));
         actions.appendChild(login);
       }
@@ -3412,7 +3477,7 @@ def html_page() -> str:
       return result;
     }
 
-    function renderCompanyCell(value, rowIndex) {
+    function renderCompanyCell(value, rowIndex, recordUuid) {
       const input = document.createElement("input");
       input.className = "company-input";
       input.type = "text";
@@ -3435,21 +3500,22 @@ def html_page() -> str:
           input.value = value;
           return;
         }
-        updateCompanyLabel(rowIndex, next, input);
+        updateCompanyLabel(rowIndex, recordUuid, next, input);
       });
       return input;
     }
 
-    async function updateCompanyLabel(rowIndex, companyLabel, input) {
+    async function updateCompanyLabel(rowIndex, recordUuid, companyLabel, input) {
       input.disabled = true;
       try {
         const response = await fetch("/api/table/company", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ row_index: rowIndex, company_label: companyLabel }),
+          body: JSON.stringify({ row_index: rowIndex, record_uuid: recordUuid, company_label: companyLabel }),
         });
         const result = await response.json();
         if (!result.ok) throw new Error(result.error || "保存失败");
+        saveCompanyLabelDraft(currentTable.row_uuids?.[rowIndex], companyLabel);
         jdMatches = result.jd_matches.matches || [];
         currentTable = result.table;
         renderTable(currentTable);
@@ -3487,17 +3553,17 @@ def html_page() -> str:
       return wrap;
     }
 
-    function renderJdRow(colSpan, match) {
+    function renderJdRow(colSpan, match, recordUuid) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
       cell.className = "jd-panel-cell";
       cell.colSpan = colSpan;
-      cell.appendChild(renderJdPanel(match));
+      cell.appendChild(renderJdPanel(match, recordUuid));
       row.appendChild(cell);
       return row;
     }
 
-    function renderJdPanel(match) {
+    function renderJdPanel(match, recordUuid) {
       const panel = document.createElement("section");
       panel.className = "jd-panel";
 
@@ -3506,8 +3572,9 @@ def html_page() -> str:
         empty.className = "jd-text";
         empty.textContent = jdMatches.length
           ? "暂无该岗位的 JD 匹配结果。"
-          : "暂无 JD 匹配数据。运行 collect-jds 生成匹配结果。";
+          : "暂无 JD 匹配数据。可以上传官网岗位列表 JSON，按岗位名称匹配并解析 JD。";
         panel.appendChild(empty);
+        panel.appendChild(renderJdUpload(recordUuid));
         return panel;
       }
 
@@ -3524,6 +3591,7 @@ def html_page() -> str:
           const candidate = match.candidates[0];
           if (candidate.title) appendSection(panel, "相近岗位", candidate.title);
         }
+        panel.appendChild(renderJdUpload(recordUuid));
         return panel;
       }
 
@@ -3532,6 +3600,7 @@ def html_page() -> str:
         status.className = "jd-text";
         status.textContent = "找到多个相近岗位，暂时无法确认匹配结果。";
         panel.appendChild(status);
+        panel.appendChild(renderJdUpload(recordUuid));
         return panel;
       }
 
@@ -3561,8 +3630,71 @@ def html_page() -> str:
       appendSection(grid, "要求", match.requirements);
       if (match.bonus) appendSection(grid, "加分项", match.bonus);
       panel.appendChild(grid);
+      panel.appendChild(renderJdUpload(recordUuid));
 
       return panel;
+    }
+
+    function renderJdUpload(recordUuid) {
+      const wrap = document.createElement("div");
+      wrap.className = "jd-upload";
+      const actions = document.createElement("div");
+      actions.className = "jd-upload-actions";
+      const openButton = document.createElement("button");
+      openButton.type = "button";
+      openButton.textContent = "手动上传 JD";
+      const hint = document.createElement("p");
+      hint.className = "jd-upload-hint";
+      hint.textContent = "粘贴岗位页面、接口响应或 JD 原文；使用大模型识别当前投递岗位并解析内容。";
+      const editor = document.createElement("div");
+      editor.className = "jd-upload-editor";
+      editor.hidden = true;
+      const textarea = document.createElement("textarea");
+      textarea.maxLength = 100_000;
+      textarea.setAttribute("aria-label", "粘贴岗位信息");
+      textarea.placeholder = "请粘贴岗位信息，可包含公司、岗位名称、职责和任职要求……";
+      const parseButton = document.createElement("button");
+      parseButton.type = "button";
+      parseButton.textContent = "解析并保存";
+      const status = document.createElement("p");
+      status.className = "jd-upload-status";
+      status.setAttribute("aria-live", "polite");
+      openButton.addEventListener("click", () => {
+        editor.hidden = !editor.hidden;
+        openButton.setAttribute("aria-expanded", String(!editor.hidden));
+        if (!editor.hidden) textarea.focus();
+      });
+      parseButton.addEventListener("click", async () => {
+        const text = textarea.value.trim();
+        if (!text) {
+          status.textContent = "请先粘贴岗位信息。";
+          return;
+        }
+        try {
+          parseButton.disabled = true;
+          status.textContent = "正在识别岗位并解析 JD…";
+          const response = await fetch("/api/jd/manual-upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ record_uuid: recordUuid, text }),
+          });
+          const result = await response.json();
+          if (!result.ok) throw new Error(result.error || "岗位解析失败");
+          jdMatches = result.jd_matches?.matches || [];
+          currentTable = result.table || currentTable;
+          renderTable(currentTable);
+          renderOpportunities();
+          setStatus("JD 已匹配并保存。", "已保存", "is-success");
+        } catch (error) {
+          status.textContent = error.message || "解析失败，请检查内容后重试。";
+        } finally {
+          parseButton.disabled = false;
+        }
+      });
+      actions.append(openButton, hint);
+      editor.append(textarea, parseButton, status);
+      wrap.append(actions, editor);
+      return wrap;
     }
 
     function renderMeta(match) {
@@ -3595,12 +3727,14 @@ def html_page() -> str:
       parent.appendChild(section);
     }
 
-    function findMatch(headers, values) {
+    function findMatch(headers, values, companyKey = "") {
       const company = valueByHeader(headers, values, "公司");
       const title = valueByHeader(headers, values, "岗位");
-      const key = normalize(`${company}|${title}`);
-      return jdMatches.find(match => normalize(`${match.company_label || match.company}|${match.applied_title}`) === key)
-        || jdMatches.find(match => normalize(`${match.company_label || match.company}|${match.matched_title || ""}`) === key);
+      const displayKey = normalize(`${company}|${title}`);
+      const stableKey = normalize(`${companyKey}|${title}`);
+      return jdMatches.find(match => normalize(`${match.company || ""}|${match.applied_title}`) === stableKey)
+        || jdMatches.find(match => normalize(`${match.company_label || ""}|${match.applied_title}`) === displayKey)
+        || jdMatches.find(match => normalize(`${match.company_label || match.company}|${match.matched_title || ""}`) === displayKey);
     }
 
     function valueByHeader(headers, values, name) {
@@ -3691,13 +3825,19 @@ def html_page() -> str:
       }
     });
     button.addEventListener("click", syncNow);
-    progressTab.addEventListener("click", () => showTab("progress"));
+    progressTab.addEventListener("click", () => {
+      showTab("progress");
+      loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败", "刷新失败", "is-error"));
+    });
     opportunitiesTab.addEventListener("click", () => showTab("opportunities"));
     resumeTab.addEventListener("click", () => showTab("resume"));
     capturePreviewTab.addEventListener("click", () => showTab("capture-preview"));
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) stopApplicationEvents();
       else if (activeDashboardTab === "opportunities") startApplicationEvents();
+      else if (activeDashboardTab === "progress") {
+        loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败", "刷新失败", "is-error"));
+      }
     });
     refreshCapturePreviewButton.addEventListener("click", loadCapturePreview);
     opportunitySearch.addEventListener("input", () => {

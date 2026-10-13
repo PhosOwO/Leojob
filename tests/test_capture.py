@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from jat.capture import applications_from_capture, capture_path, inspect_capture, load_capture
 from jat.capture.importer import import_capture_payload, session_payload_from_capture
+from jat.capture.ingest import _extract_applications, _session_payload_from_rule, ingest_capture_payload
+from jat.capture.rules import load_builtin_rules
+from jat.capture.session_import import import_session_payload_to_sessions
+from jat.storage import connect_database, load_user_capture_rules
 
 
 DJI_CAPTURE = {
@@ -38,6 +43,191 @@ DJI_CAPTURE = {
         }
     ],
 }
+
+
+def test_bilibili_builtin_rule_wins_over_generic_fields_from_same_response(tmp_path: Path) -> None:
+    capture = {
+        "company": "bilibili",
+        "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [{
+            "url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList",
+            "method": "POST",
+            "responseStatus": 200,
+            "responseContentType": "application/json",
+            "responseJson": {"code": 0, "data": [
+                {"deliverRecordId": "record-1", "positionName": "后端工程师", "stageName": "简历筛选中",
+                 "atsPositionId": "position-1", "stageId": "stage-1"},
+                {"deliverRecordId": "record-2", "positionName": "算法工程师", "stageName": "已投递",
+                 "atsPositionId": "position-2", "stageId": "stage-2"},
+            ]},
+        }],
+    }
+
+    applications, failure, _ = _extract_applications(
+        capture,
+        company="bilibili",
+        provider=None,
+        builtin_rules_path=None,
+        llm_config_path=None,
+        llm=None,
+        database_path=tmp_path / "applications.sqlite3",
+    )
+
+    assert failure == ""
+    assert len(applications) == 2
+    assert [application.job_title for application in applications] == ["后端工程师", "算法工程师"]
+    assert [application.raw_status for application in applications] == ["简历筛选中", "已投递"]
+
+
+def test_bilibili_missing_aj_session_field_is_not_reported_as_items_path_mismatch(tmp_path: Path) -> None:
+    capture = {
+        "company": "bilibili",
+        "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [{
+            "url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList",
+            "method": "POST",
+            "requestBody": {"pageNum": 1, "pageSize": 10},
+            "responseStatus": 200,
+            "responseJson": {"code": -101, "data": None, "message": "ajSessionId不能为空"},
+        }],
+    }
+
+    applications, failure, _ = _extract_applications(
+        capture,
+        company="bilibili",
+        provider=None,
+        builtin_rules_path=None,
+        llm_config_path=None,
+        llm=None,
+        database_path=tmp_path / "applications.sqlite3",
+    )
+
+    assert applications == []
+    assert failure == "request_field_missing"
+
+
+def test_bilibili_session_import_preserves_aj_session_header() -> None:
+    payload = {
+        "company": "bilibili",
+        "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [{
+            "url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList",
+            "method": "POST",
+            "requestHeaders": {"cookie": "SESSDATA=fixture", "ajSessionId": "fixture-session-id"},
+            "requestBody": {"pageNum": 1, "pageSize": 10},
+            "responseStatus": 200,
+            "responseContentType": "application/json",
+            "responseJson": {"code": 0, "data": [{
+                "deliverRecordId": "fixture-record", "positionName": "测试岗位", "stageName": "已投递",
+            }], "message": ""},
+        }],
+    }
+
+    rule = next(rule for rule in load_builtin_rules() if rule.company == "bilibili")
+    session = _session_payload_from_rule(payload, rule)
+
+    assert session is not None
+    assert session["headers"]["ajsessionid"] == "fixture-session-id"
+
+
+def test_bilibili_builtin_session_builder_preserves_aj_session_header() -> None:
+    capture = {
+        "company": "bilibili",
+        "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [{
+            "url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList",
+            "method": "POST",
+            "requestHeaders": {"cookie": "fixture-cookie", "ajSessionId": "fixture-session-id"},
+            "requestBody": {"pageNum": 1, "pageSize": 10},
+            "responseStatus": 200,
+            "responseJson": {"code": 0, "data": []},
+        }],
+    }
+    rule = next(rule for rule in load_builtin_rules() if rule.company == "bilibili")
+
+    session = _session_payload_from_rule(capture, rule)
+
+    assert session is not None
+    assert session["headers"]["ajsessionid"] == "fixture-session-id"
+
+
+def test_successful_bilibili_capture_refreshes_session_and_site_status(tmp_path: Path) -> None:
+    capture = {
+        "company": "bilibili", "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [{
+            "requestId": "web-request-1", "captureId": "page-request-1",
+            "captureSource": "page_hook+webRequest", "correlationId": "webRequest:web-request-1",
+            "url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList",
+            "method": "POST", "requestBodyCaptured": True, "requestBody": {"pageNum": 1, "pageSize": 10},
+            "requestHeaders": {"cookie": "SESSDATA=refreshed", "ajsessionid": "fixture-aj-session"},
+            "responseStatus": 200, "responseBodyCaptured": True, "responseParseStatus": "json",
+            "responseJson": {"code": 0, "data": [{
+                "deliverRecordId": "record-1", "positionName": "测试岗位", "stageName": "已投递",
+            }], "message": ""},
+        }],
+    }
+    database = tmp_path / "applications.sqlite3"
+    sessions = tmp_path / "sessions.toml"
+
+    _, summary = ingest_capture_payload(
+        payload=capture, captures_dir=tmp_path / "captures", sessions_path=sessions,
+        database_path=database,
+    )
+
+    assert summary.status == "synced"
+    assert summary.session_status == "saved"
+    assert summary.sync_state_status == "updated"
+    with connect_database(database) as connection:
+        row = connection.execute(
+            "SELECT sync_status, official_progress FROM applications WHERE company_key='bilibili'"
+        ).fetchone()
+    assert tuple(row) == ("queryable", "已投递")
+    saved = tomllib.loads(sessions.read_text(encoding="utf-8"))["bilibili"]
+    assert saved["headers"]["cookie"] == "SESSDATA=refreshed"
+    assert saved["headers"]["ajsessionid"] == "fixture-aj-session"
+
+
+def test_capture_persists_credentials_only_for_verified_application_request(tmp_path: Path) -> None:
+    payload = {
+        "company": "bilibili", "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [
+            {"url": "https://jobs.bilibili.com/api/campus/position/list", "method": "GET",
+             "requestHeaders": {"cookie": "unrelated-secret", "authorization": "unrelated-token"},
+             "responseStatus": 200, "responseJson": {"data": []}},
+            {"url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList", "method": "POST",
+             "requestHeaders": {"cookie": "application-secret", "ajsessionid": "application-session"},
+             "requestBodyCaptured": True, "requestBody": {"pageNum": 1, "pageSize": 10},
+             "responseStatus": 200, "responseParseStatus": "json", "responseBodyCaptured": True,
+             "responseJson": {"code": 0, "data": [{
+                 "deliverRecordId": "record-1", "positionName": "测试岗位", "stageName": "已投递",
+             }]}},
+        ],
+    }
+
+    capture_path = import_capture_payload(payload=payload, captures_dir=tmp_path / "captures")
+    saved = load_capture(capture_path)
+
+    assert "cookie" not in saved["requests"][0]["requestHeaders"]
+    assert "authorization" not in saved["requests"][0]["requestHeaders"]
+    assert saved["requests"][1]["requestHeaders"]["cookie"] == "application-secret"
+
+
+def test_successful_known_empty_application_request_keeps_its_session_credentials(tmp_path: Path) -> None:
+    payload = {
+        "company": "bilibili", "pageUrl": "https://jobs.bilibili.com/campus/records",
+        "requests": [{
+            "url": "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList", "method": "POST",
+            "requestHeaders": {"cookie": "empty-result-session"},
+            "requestBodyCaptured": True, "requestBody": {"pageNum": 1, "pageSize": 10},
+            "responseStatus": 200, "responseParseStatus": "json", "responseBodyCaptured": True,
+            "responseJson": {"code": 0, "data": [], "message": ""},
+        }],
+    }
+
+    capture_path = import_capture_payload(payload=payload, captures_dir=tmp_path / "captures")
+    saved = load_capture(capture_path)
+
+    assert saved["requests"][0]["requestHeaders"]["cookie"] == "empty-result-session"
 
 TENCENT_CAPTURE = {
     "company": "tencent",
@@ -314,6 +504,55 @@ def test_session_payload_from_capture_uses_candidate_endpoint_and_headers() -> N
     assert session["applications"]["payload"] == {"orgId": "dji", "language": "zh-CN"}
 
 
+def test_session_payload_keeps_paired_browser_headers_and_completeness() -> None:
+    capture = {
+        **DJI_CAPTURE,
+        "requests": [{
+            **DJI_CAPTURE["requests"][0],
+            "requestHeadersComplete": True,
+            "requestHeaders": {
+                "cookie": "session=example",
+                "user-agent": "fixture-browser",
+                "sec-fetch-site": "same-origin",
+                "x-appkey": "fixture-app-key",
+                "x-channel": "campus",
+                "x-csrf": "fixture-csrf",
+                "x-usertype": "student",
+                "accept": "application/json",
+            },
+        }],
+    }
+
+    session = session_payload_from_capture(capture)
+
+    assert session is not None
+    assert session["headers_complete"] is True
+    assert session["headers"]["user-agent"] == "fixture-browser"
+    assert session["headers"]["sec-fetch-site"] == "same-origin"
+    assert session["headers"]["x-appkey"] == "fixture-app-key"
+    assert session["headers"]["x-csrf"] == "fixture-csrf"
+
+
+def test_session_import_writes_parseable_nested_application_payload(tmp_path: Path) -> None:
+    sessions_path = tmp_path / "sessions.toml"
+
+    import_session_payload_to_sessions(
+        payload={
+            "company": "bilibili",
+            "headers": {"cookie": "session=example"},
+            "applications": {
+                "method": "POST",
+                "url": "/api/jobs",
+                "payload": {"pageNum": 1, "pageSize": 20},
+            },
+        },
+        sessions_path=sessions_path,
+    )
+
+    config = tomllib.loads(sessions_path.read_text(encoding="utf-8"))
+    assert config["bilibili"]["applications"]["payload"] == {"pageNum": 1, "pageSize": 20}
+
+
 def test_inspect_capture_detects_tencent_apply_process_detail() -> None:
     candidates = inspect_capture(TENCENT_CAPTURE)
 
@@ -390,5 +629,48 @@ def test_session_payload_from_capture_uses_nested_pdd_apply_list() -> None:
     assert session["applications"]["job_title_path"] == "applyPositionVo.positionName"
     assert session["applications"]["status_path"] == "interviewStatus"
     assert session["applications"]["id_path"] == "applyId"
+
+
+def test_unknown_site_generic_parse_writes_and_enables_replayed_local_rule(tmp_path: Path) -> None:
+    payload = {
+        "company": "unknownjobs", "companyLabel": "Unknown Jobs", "capture_uuid": "capture-1",
+        "pageUrl": "https://jobs.example.test/me/applications",
+        "requests": [{"url": "https://jobs.example.test/api/me/records", "method": "POST", "responseStatus": 200,
+            "requestHeaders": {"cookie": "secret-cookie", "authorization": "Bearer private"},
+            "responseJson": {"data": {"rows": [{"recordNo": "app-1", "createdOn": "2026-10-01",
+                "appliedRole": {"name": "后端开发工程师"}, "flowText": "笔试中"}]}}}],
+    }
+    db = tmp_path / "applications.sqlite3"
+    _, summary = ingest_capture_payload(payload=payload, captures_dir=tmp_path / "captures",
+        sessions_path=tmp_path / "sessions.toml", database_path=db)
+
+    assert summary.status == "synced"
+    assert summary.database_written is True
+    assert summary.rule_status == "enabled"
+    rules = load_user_capture_rules(db, "unknownjobs")
+    assert len(rules) == 1
+    assert rules[0].url_contains == "jobs.example.test/api/me/records"
+    assert rules[0].items_path == "data.rows"
+    assert rules[0].job_title_path == "appliedRole.name"
+    with connect_database(db) as connection:
+        row = connection.execute("SELECT company_key,job_title,official_progress FROM applications").fetchone()
+        stored_rule = connection.execute("SELECT rule_json FROM user_capture_rules").fetchone()[0]
+    assert tuple(row) == ("unknownjobs", "后端开发工程师", "笔试中")
+    assert "secret-cookie" not in stored_rule and "private" not in stored_rule
+
+    next_payload = {**payload, "capture_uuid": "capture-2"}
+    _, next_summary = ingest_capture_payload(payload=next_payload, captures_dir=tmp_path / "captures",
+        sessions_path=tmp_path / "sessions.toml", database_path=db)
+    assert next_summary.status == "synced"
+    assert len(load_user_capture_rules(db, "unknownjobs")) == 1
+
+
+def test_generic_discovery_rejects_job_search_and_recommendation_lists() -> None:
+    from jat.capture.discovery import discover_candidates
+
+    for path in ("/api/search/jobs", "/api/recommendations"):
+        capture = {"requests": [{"url": "https://jobs.example.test" + path, "method": "GET", "responseStatus": 200,
+            "responseJson": {"rows": [{"applicationId": "job-1", "jobTitle": "后端开发工程师", "status": "招聘中"}]}}]}
+        assert discover_candidates(capture) == []
 
 

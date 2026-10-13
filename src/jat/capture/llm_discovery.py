@@ -23,6 +23,8 @@ SYSTEM_PROMPT = """
 - 输出严格 JSON 对象，不要解释正文。
 - rule.items_path 是列表路径。
 - rule.job_title_path/status_path/id_path/applied_at_path 是相对于列表 item 的路径。
+- job_title_path 必须指向岗位名称本身（如“Java开发工程师”），不能是 JobId、JobAdID、岗位编码、申请 ID、UUID 等标识符。请根据样本值验证：岗位名通常是可读的职位名称，不是 UUID 或纯数字。
+- status_path 必须指向官网明确返回的进度文本；空值或未映射的数字代码应视为“未能解析”，不能把数字代码直接当作官网进度。
 - 如果同一个列表 item 存在多种结构，可以返回 job_title_paths/status_paths/id_paths/applied_at_paths 数组，按优先级从高到低排列。
 """.strip()
 

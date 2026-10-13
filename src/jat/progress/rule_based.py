@@ -3,13 +3,15 @@ from __future__ import annotations
 import json
 import re
 import urllib.request
+from urllib.error import HTTPError
 from urllib.parse import urljoin
 
 from jat.core.models import RawApplication, SessionConfig
 from jat.progress.base import AdapterSessionError
 from jat.executor import DiagnosticError, record_issue, record_step, stage
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
-from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, raise_if_login_invalid
+from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES
+from jat.core.response import classify_response
 
 
 def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication]:
@@ -23,30 +25,69 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
     headers = dict(session.headers)
     data = None
     if method == "POST":
-        data = json.dumps(endpoint.payload, ensure_ascii=False).encode("utf-8")
+        payload = endpoint.payload
+        if (not payload and session.company.lower() == "bilibili"
+                and "/api/campus/deliverRecord/getDeliverRecordList" in endpoint.url):
+            payload = {"pageNum": 1, "pageSize": 10}
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers.setdefault("content-type", "application/json")
 
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     record_step("主动请求官网接口", evidence={"url": url, "method": method})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        text = response.read().decode("utf-8")
+    http_status = None
+    content_type = ""
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            http_status = getattr(response, "status", None)
+            if http_status is None and callable(getattr(response, "getcode", None)):
+                http_status = response.getcode()
+            if http_status is None:
+                http_status = 200
+            response_headers = getattr(response, "headers", None)
+            content_type = response_headers.get("Content-Type", "") if response_headers else ""
+            text = response.read().decode("utf-8")
+    except HTTPError as exc:
+        # Keep only structural evidence from error bodies; never persist their text.
+        body = exc.read(65536)
+        error_evidence = _response_evidence(body.decode("utf-8", errors="replace"), exc.code,
+                                            exc.headers.get("Content-Type", "") if exc.headers else "")
+        exc.jat_response_evidence = error_evidence
+        raise
     with stage("response_read", company=session.company):
+        base_evidence = _response_evidence(text, http_status, content_type)
         if not text.lstrip().startswith(("{", "[")):
-            raise DiagnosticError(CAPTURE_ISSUES["RESPONSE_NOT_JSON"], {"url": url})
+            raise DiagnosticError(CAPTURE_ISSUES["RESPONSE_NOT_JSON"], {"url": url, **base_evidence})
         try:
             response_data = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise DiagnosticError(CAPTURE_ISSUES["JSON_INVALID"], {"line": exc.lineno, "column": exc.colno}) from exc
-        raise_if_login_invalid(response_data)
+            raise DiagnosticError(CAPTURE_ISSUES["JSON_INVALID"], {
+                "line": exc.lineno, "column": exc.colno, **base_evidence,
+            }) from exc
+        parsed_evidence = _response_evidence(response_data, http_status, content_type)
+        classification = classify_response({"responseStatus": http_status, "responseJson": response_data,
+                                            "responseBodyCaptured": True, "responseParseStatus": "json"})
+        if classification.get("kind") != "valid":
+            kind = classification.get("kind")
+            if kind == "login_invalid":
+                issue = PROGRESS_ISSUES["AUTH_REJECTED"]
+            elif kind == "permission_denied":
+                issue = PROGRESS_ISSUES["ACCESS_DENIED"]
+            elif kind == "required_field_missing":
+                issue = PROGRESS_ISSUES["REQUEST_FIELD_MISSING"]
+            elif kind in {"business_rejected", "http_error"}:
+                issue = PROGRESS_ISSUES["RESPONSE_REJECTED"]
+            else:
+                issue = CAPTURE_ISSUES["RESPONSE_UNDETERMINED"]
+            raise DiagnosticError(issue, {**parsed_evidence,
+                "response_classification": kind,
+                **{key: value for key, value in classification.items() if key not in {"kind", "response_type"}}})
         if isinstance(response_data, dict):
-            code = response_data.get("code")
-            if response_data.get("success") is False:
-                raise DiagnosticError(PROGRESS_ISSUES["RESPONSE_REJECTED"], {"business_code": code})
-
+            record_step("官网接口响应结构", evidence=parsed_evidence)
     items = _get_path(response_data, endpoint.items_path)
     if not isinstance(items, list):
+        shape_evidence = parsed_evidence
         raise DiagnosticError(CAPTURE_ISSUES["ITEMS_PATH_MISMATCH"],
-                              {"items_path": endpoint.items_path, "actual_type": type(items).__name__})
+                              {"items_path": endpoint.items_path, "actual_type": type(items).__name__, **shape_evidence})
 
     applications: list[RawApplication] = []
     for item in items:
@@ -120,6 +161,47 @@ def _get_path(value: object, path: str | None) -> object:
         else:
             return None
     return current
+
+
+def _safe_top_level_keys(value: dict[object, object]) -> str:
+    """Return bounded schema names only; never persist arbitrary response keys."""
+    keys = sorted(str(key) for key in value.keys())
+    safe = [key[:40] for key in keys[:20] if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", key)]
+    return ",".join(safe)
+
+
+def _response_evidence(value: object, http_status: object, content_type: str) -> dict[str, object]:
+    """Summarize response shape without retaining arbitrary response content."""
+    if isinstance(value, (str, bytes)):
+        text = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+        try:
+            parsed = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            parsed = None
+            stripped = text.lstrip()
+            response_type = ("empty" if not stripped else "invalid_json"
+                             if stripped.startswith(("{", "[")) else "non_json_text")
+        else:
+            response_type = "json_object" if isinstance(parsed, dict) else "json_array" if isinstance(parsed, list) else "json_scalar"
+        if parsed is not None:
+            value = parsed
+        else:
+            value = None
+    else:
+        response_type = "json_object" if isinstance(value, dict) else "json_array" if isinstance(value, list) else "json_scalar"
+
+    evidence: dict[str, object] = {
+        "http_status": http_status,
+        "content_type": content_type,
+        "response_type": response_type,
+    }
+    if isinstance(value, dict):
+        evidence.update(
+            response_keys=_safe_top_level_keys(value),
+            business_code=value.get("code"),
+            data_type=type(value.get("data")).__name__,
+        )
+    return evidence
 
 
 def _path_parts(path: str) -> list[str]:

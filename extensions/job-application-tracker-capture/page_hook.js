@@ -27,7 +27,7 @@
   const originalFetch = window.fetch;
   window.fetch = async function (...args) {
     const startedAt = new Date().toISOString();
-    const request = normalizeFetchRequest(args);
+    const request = await normalizeFetchRequest(args);
     const response = await originalFetch.apply(this, args);
     captureResponse(request, response.clone(), startedAt);
     return response;
@@ -40,6 +40,8 @@
     this.__jobExcelRequest = {
       method: String(method || "GET").toUpperCase(),
       url: new URL(String(url), window.location.href).href,
+      captureId: crypto.randomUUID(),
+      headers: {},
     };
     return originalOpen.call(this, method, url, ...rest);
   };
@@ -50,17 +52,20 @@
     const request = {
       ...(xhr.__jobExcelRequest || {}),
       body: parseBody(body),
+      bodyCaptured: true,
     };
 
     xhr.addEventListener("loadend", function () {
       const contentType = xhr.getResponseHeader("content-type") || "";
       const text = typeof xhr.responseText === "string" ? xhr.responseText : "";
+      const parsedResponse = parseResponseBody(text, contentType, xhr.__jobExcelRequest?.url);
       emitCapture({
         ...request,
         responseStatus: xhr.status,
         responseContentType: contentType,
-        responseJson: parseJsonIfPossible(text, contentType, xhr.__jobExcelRequest?.url),
-        responseText: contentType.includes("application/json") ? undefined : text.slice(0, 2000),
+        responseJson: sanitizeStructuredData(parsedResponse.value),
+        responseBodyCaptured: true,
+        responseParseStatus: parsedResponse.status,
         capturedAt: startedAt,
       });
     });
@@ -68,16 +73,34 @@
     return originalSend.call(this, body);
   };
 
-  function normalizeFetchRequest(args) {
+  const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+  XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    const key = String(name || "").toLowerCase();
+    if (this.__jobExcelRequest && isUsefulHeader(key)) this.__jobExcelRequest.headers[key] = String(value || "");
+    return originalSetRequestHeader.call(this, name, value);
+  };
+
+  async function normalizeFetchRequest(args) {
     const input = args[0];
     const init = args[1] || {};
     const url = input instanceof Request ? input.url : new URL(String(input), window.location.href).href;
     const method = String(init.method || (input instanceof Request ? input.method : "GET") || "GET").toUpperCase();
-    const body = init.body || (input instanceof Request ? null : null);
+    const bodyPresent = Object.prototype.hasOwnProperty.call(init, "body") || input instanceof Request && input.body !== null;
+    let body = null;
+    if (Object.prototype.hasOwnProperty.call(init, "body")) body = parseBody(init.body);
+    else if (input instanceof Request && input.body !== null) {
+      try { body = await readRequestBody(input.clone()); } catch { body = null; }
+    }
+    const headers = {};
+    if (input instanceof Request) input.headers.forEach((value, name) => { if (isUsefulHeader(name.toLowerCase())) headers[name.toLowerCase()] = value; });
+    if (init.headers) new Headers(init.headers).forEach((value, name) => { if (isUsefulHeader(name.toLowerCase())) headers[name.toLowerCase()] = value; });
     return {
+      captureId: crypto.randomUUID(),
       url,
       method,
-      body: parseBody(body),
+      body,
+      bodyCaptured: bodyPresent,
+      headers,
     };
   }
 
@@ -90,12 +113,14 @@
       text = "";
     }
 
+    const parsedResponse = parseResponseBody(text, contentType, request.url);
     emitCapture({
       ...request,
       responseStatus: response.status,
       responseContentType: contentType,
-      responseJson: parseJsonIfPossible(text, contentType, request.url),
-      responseText: contentType.includes("application/json") ? undefined : text.slice(0, 2000),
+      responseJson: sanitizeStructuredData(parsedResponse.value),
+      responseBodyCaptured: true,
+      responseParseStatus: parsedResponse.status,
       capturedAt,
     });
   }
@@ -111,29 +136,55 @@
   }
 
   function parseBody(body) {
-    if (!body) {
+    if (body === undefined || body === null) {
       return null;
     }
     if (typeof body === "string") {
-      return parseJsonIfPossible(body, "application/json") || body;
+      const parsed = parseJsonIfPossible(body, "application/json");
+      return parsed === undefined ? { bodyType: "text", size: body.length } : sanitizeStructuredData(parsed);
     }
     if (body instanceof URLSearchParams) {
-      return Object.fromEntries(body.entries());
+      return collectEntries(body.entries());
     }
     if (body instanceof FormData) {
       const result = {};
       for (const [key, value] of body.entries()) {
-        result[key] = typeof value === "string" ? value : "[file]";
+        appendEntry(result, key, typeof value === "string" ? value : "[file]");
       }
-      return result;
+      return sanitizeStructuredData(result);
     }
-    return null;
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return { bodyType: "binary", size: body.byteLength };
+    if (body instanceof Blob) return { bodyType: "blob", size: body.size, contentType: body.type };
+    return { bodyType: Object.prototype.toString.call(body) };
+  }
+
+  function collectEntries(entries) {
+    const result = {};
+    for (const [key, value] of entries) appendEntry(result, key, value);
+    return sanitizeStructuredData(result);
+  }
+
+  function appendEntry(result, key, value) {
+    if (!Object.prototype.hasOwnProperty.call(result, key)) result[key] = value;
+    else if (Array.isArray(result[key])) result[key].push(value);
+    else result[key] = [result[key], value];
+  }
+
+  async function readRequestBody(request) {
+    const contentType = request.headers.get("content-type") || "";
+    if (/multipart\/form-data/i.test(contentType)) return parseBody(await request.formData());
+    if (/application\/x-www-form-urlencoded/i.test(contentType)) return parseBody(new URLSearchParams(await request.text()));
+    return parseBody(await request.text());
+  }
+
+  function isUsefulHeader(name) {
+    return ["accept", "accept-language", "authorization", "ajsessionid", "content-type", "csrftoken", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "user-agent", "x-csrf-token", "x-xsrf-token", "x-requested-with"].includes(name);
   }
 
   function parseJsonIfPossible(text, contentType, requestUrl = "") {
     const isOpenDocEndpoint = /\/dop-api\/opendoc(?:\?|$)/.test(requestUrl);
     if (!text || (!isOpenDocEndpoint && !contentType.includes("json") && !text.trim().startsWith("{") && !text.trim().startsWith("["))) {
-      return null;
+      return undefined;
     }
     try {
       return originalJsonParse(text);
@@ -148,8 +199,30 @@
           } catch {}
         }
       }
-      return null;
+      return undefined;
     }
+  }
+
+  function parseResponseBody(text, contentType, requestUrl = "") {
+    const trimmed = String(text || "").trimStart();
+    const looksJson = /json/i.test(contentType) || trimmed.startsWith("{") || trimmed.startsWith("[");
+    const value = parseJsonIfPossible(text, contentType, requestUrl);
+    if (value !== undefined) return { value, status: "json" };
+    return { value: null, status: looksJson && trimmed ? "invalid_json" : "non_json" };
+  }
+
+  function sanitizeStructuredData(value) {
+    if (Array.isArray(value)) return value.map(sanitizeStructuredData);
+    if (!value || typeof value !== "object") return value;
+    const result = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (/cookie|authorization|password|passwd|token|secret|credential|captcha|verif(?:y|ication).?code|sms.?code|session.?id/i.test(key)) {
+        result[key] = "[redacted]";
+      } else {
+        result[key] = sanitizeStructuredData(child);
+      }
+    }
+    return result;
   }
 
   function maybeEmitRuntimeProbe(value) {
@@ -199,6 +272,7 @@
         emitCapture({
           url: `${window.location.origin}${window.location.pathname}#dom-probe-${Date.now()}`,
           method: "DOM",
+        captureKind: "dom_probe",
           type: "dom-probe",
           body: null,
           responseStatus: 0,
@@ -244,6 +318,7 @@
         emitCapture({
           url: `${window.location.origin}${window.location.pathname}#job-catalog-grid`,
           method: "DOM",
+          captureKind: "job_catalog_grid",
           type: "job-catalog-grid",
           body: null,
           responseStatus: 200,

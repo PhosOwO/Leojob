@@ -1,17 +1,39 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
+from urllib.error import HTTPError
+from email.message import Message
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
 from jat.progress import build_default_registry
+from jat.progress.site_status import UI_STATUS
 from jat.progress.base import CompanyAdapter
 from jat.progress.registry import AdapterRegistry
 from jat.capture.importer import import_capture_payload
 from jat.cli import parse_args
 from jat.sync import sync_workbook
+from jat.sync.workbook import _query_status_for_issue
 from jat.core.models import ApplicationEndpointConfig, ExcelColumns, RawApplication, SessionConfig
+from jat.progress.rule_based import fetch_rule_based_applications
+from jat.executor import DiagnosticError
+from jat.executor.diagnostics.classify import exception_evidence
+
+
+def test_configured_query_failures_use_the_login_recovery_state() -> None:
+    assert _query_status_for_issue("progress.AUTH_REJECTED") == "auth_failed"
+    assert _query_status_for_issue("progress.SESSION_EXPIRED") == "auth_failed"
+    assert _query_status_for_issue("progress.SESSION_MISSING") == "auth_failed"
+    assert _query_status_for_issue("progress.REQUEST_TIMEOUT") == "auth_failed"
+    assert _query_status_for_issue("progress.ENDPOINT_UNAVAILABLE") == "auth_failed"
+    assert _query_status_for_issue("capture.RESPONSE_NOT_JSON") == "auth_failed"
+    assert _query_status_for_issue("executor.UNEXPECTED_ERROR") == "auth_failed"
+    assert _query_status_for_issue("progress.ENDPOINT_UNCONFIGURED") == "not_integrated"
+    assert UI_STATUS["unavailable"] == "认证失败"
+    assert UI_STATUS["query_failed"] == "认证失败"
+    assert UI_STATUS["reauth_required"] == "认证失败"
 
 
 def test_sync_adds_output_columns_and_marks_login_required(tmp_path: Path) -> None:
@@ -177,10 +199,10 @@ def test_sync_marks_not_implemented_after_session_is_configured(tmp_path: Path) 
     sync_status_col = headers.index("同步状态") + 1
     assert (
         updated_sheet.cell(row=2, column=sync_status_col).value
-        == "快手个人投递进度接口尚未配置；请先完成 /campus/my-apply XHR discovery 后填写 [kuaishou.applications]"
+        == "尚未配置查询接口"
     )
     assert summary.messages == [
-        "快手个人投递进度接口尚未配置；请先完成 /campus/my-apply XHR discovery 后填写 [kuaishou.applications]"
+        "尚未配置查询接口"
     ]
 
 
@@ -669,7 +691,7 @@ def test_sync_manual_query_company_uses_capture(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "AI全栈开发工程师（深圳）"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "笔试"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
@@ -745,7 +767,7 @@ def test_sync_jd_manual_query_uses_dom_probe_capture(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 def test_sync_jd_uses_capture_without_session_config(tmp_path: Path) -> None:
@@ -805,7 +827,7 @@ def test_sync_jd_uses_capture_without_session_config(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 def test_sync_manual_query_without_capture_marks_needed(tmp_path: Path) -> None:
@@ -904,7 +926,7 @@ def test_sync_unknown_company_uses_generic_capture(tmp_path: Path) -> None:
 
     assert updated_sheet.cell(row=2, column=job_col).value == "后端开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "面试"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 def test_sync_unknown_company_matches_capture_by_company_label(tmp_path: Path) -> None:
@@ -1041,7 +1063,7 @@ def test_sync_unknown_company_uses_builtin_capture_rule_without_adapter(tmp_path
     )
 
     assert summary.rows_updated == 1
-    assert summary.messages == []
+    assert summary.messages == ["哔哩哔哩：使用已保存捕获数据，结果不是本次实时查询"]
 
     updated = load_workbook(workbook_path)
     updated_sheet = updated.active
@@ -1052,7 +1074,7 @@ def test_sync_unknown_company_uses_builtin_capture_rule_without_adapter(tmp_path
 
     assert updated_sheet.cell(row=2, column=job_col).value == "推荐算法工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 def test_sync_unknown_company_uses_session_application_endpoint_without_adapter(
@@ -1081,6 +1103,7 @@ def test_sync_unknown_company_uses_session_application_endpoint_without_adapter(
                             "deliverRecordId": "bl-001",
                             "positionName": "推荐算法工程师",
                             "recordOriginName": "简历筛选中",
+                            "stageName": "初筛中",
                             "ctime": "2026-10-01 10:00:00",
                         }
                     ]
@@ -1092,7 +1115,7 @@ def test_sync_unknown_company_uses_session_application_endpoint_without_adapter(
         assert timeout == 30
         assert request.full_url == "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList"
         assert request.get_method() == "POST"
-        assert json.loads(request.data.decode("utf-8")) == {"page": 1}
+        assert json.loads(request.data.decode("utf-8")) == {"pageNum": 1, "pageSize": 10}
         assert request.headers["Cookie"] == "SESSDATA=example"
         return FakeResponse()
 
@@ -1114,10 +1137,10 @@ def test_sync_unknown_company_uses_session_application_endpoint_without_adapter(
                     url="/api/campus/deliverRecord/getDeliverRecordList",
                     items_path="data",
                     job_title_path="positionName",
-                    status_path="recordOriginName",
+                    status_path="stageName",
                     id_path="deliverRecordId",
                     applied_at_path="ctime",
-                    payload={"page": 1},
+                    payload={},
                 ),
             )
         },
@@ -1135,8 +1158,140 @@ def test_sync_unknown_company_uses_session_application_endpoint_without_adapter(
     sync_status_col = headers.index("同步状态") + 1
 
     assert updated_sheet.cell(row=2, column=job_col).value == "推荐算法工程师"
-    assert updated_sheet.cell(row=2, column=raw_status_col).value == "简历筛选中"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "初筛中"
     assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+
+
+def test_bilibili_query_shape_failure_has_safe_response_evidence(monkeypatch) -> None:
+    class FakeHeaders:
+        def get(self, name, default=""):
+            return "application/json" if name == "Content-Type" else default
+
+    class FakeResponse:
+        status = 200
+        headers = FakeHeaders()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return b'{"code":0,"data":{"items":[]},"message":"ok"}'
+
+    seen = {}
+
+    def fake_urlopen(request, timeout):
+        seen["method"] = request.get_method()
+        seen["body"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    session = SessionConfig(
+        company="bilibili", enabled=True, base_url="https://jobs.bilibili.com",
+        headers={"cookie": "secret-cookie"},
+        applications=ApplicationEndpointConfig(
+            method="POST", url="/api/campus/deliverRecord/getDeliverRecordList", items_path="data",
+            payload={},
+        ),
+    )
+
+    try:
+        fetch_rule_based_applications(session)
+    except DiagnosticError as exc:
+        evidence = exc.evidence
+    else:
+        raise AssertionError("unexpected response shape must fail closed")
+
+    assert seen == {"method": "POST", "body": {"pageNum": 1, "pageSize": 10}}
+    assert evidence["http_status"] == 200
+    assert evidence["response_keys"] == "code,data,message"
+    assert evidence["business_code"] == 0
+    assert evidence["data_type"] == "dict"
+    assert "secret-cookie" not in repr(evidence)
+
+
+def test_rule_query_http_error_keeps_only_safe_response_summary(monkeypatch) -> None:
+    response_headers = Message()
+    response_headers["Content-Type"] = "application/json"
+    response = HTTPError(
+        "https://jobs.bilibili.com/api/campus/deliverRecord/getDeliverRecordList",
+        401, "Unauthorized", response_headers,
+        BytesIO(b'{"code":401,"message":"private message","data":{"token":"secret-token"}}'),
+    )
+
+    def fake_urlopen(request, timeout):
+        raise response
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    session = SessionConfig(
+        company="bilibili", enabled=True, base_url="https://jobs.bilibili.com",
+        headers={"cookie": "secret-cookie"},
+        applications=ApplicationEndpointConfig(
+            method="POST", url="/api/campus/deliverRecord/getDeliverRecordList", items_path="data",
+        ),
+    )
+    try:
+        fetch_rule_based_applications(session)
+    except HTTPError as exc:
+        evidence = exception_evidence(exc)
+    else:
+        raise AssertionError("HTTP error should propagate")
+
+    assert evidence["http_status"] == 401
+    assert evidence["content_type"] == "application/json"
+    assert evidence["response_type"] == "json_object"
+    assert evidence["response_keys"] == "code,data,message"
+    assert evidence["business_code"] == 401
+    assert "private message" not in repr(evidence)
+    assert "secret-token" not in repr(evidence)
+    assert "secret-cookie" not in repr(evidence)
+
+
+def test_bilibili_missing_aj_session_field_is_not_reported_as_shape_mismatch(monkeypatch) -> None:
+    class FakeResponse:
+        status = 200
+        headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return b'{"code":-101,"data":null,"message":"ajSessionId\\u4e0d\\u80fd\\u4e3a\\u7a7a"}'
+
+    observed = {}
+
+    def fake_urlopen(request, timeout):
+        observed["ajsessionid"] = request.get_header("Ajsessionid")
+        observed["cookie"] = request.get_header("Cookie")
+        observed["payload"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    session = SessionConfig(
+        company="bilibili", enabled=True, base_url="https://jobs.bilibili.com",
+        headers={"cookie": "fixture-cookie", "ajsessionid": "fixture-session"},
+        applications=ApplicationEndpointConfig(
+            method="POST", url="/api/campus/deliverRecord/getDeliverRecordList", items_path="data",
+        ),
+    )
+
+    try:
+        fetch_rule_based_applications(session)
+    except DiagnosticError as exc:
+        assert exc.issue.code == "progress.REQUEST_FIELD_MISSING"
+        assert exc.evidence["business_code"] == -101
+        assert exc.evidence["required_field"] == "ajSessionId"
+    else:
+        raise AssertionError("missing required session field should fail explicitly")
+    assert observed == {
+        "ajsessionid": "fixture-session", "cookie": "fixture-cookie",
+        "payload": {"pageNum": 1, "pageSize": 10},
+    }
 
 
 def test_sync_unknown_company_resolves_session_by_company_label(
@@ -1165,6 +1320,7 @@ def test_sync_unknown_company_resolves_session_by_company_label(
                             "deliverRecordId": "bl-001",
                             "positionName": "研发工程师（主站）【2027届】",
                             "recordOriginName": "主动内推投递",
+                            "stageName": "初筛中",
                             "ctime": "2026-10-05 17:19:30",
                         }
                     ]
@@ -1191,7 +1347,7 @@ def test_sync_unknown_company_resolves_session_by_company_label(
                     url="/api/campus/deliverRecord/getDeliverRecordList",
                     items_path="data",
                     job_title_path="positionName",
-                    status_path="recordOriginName",
+                    status_path="stageName",
                     id_path="deliverRecordId",
                     applied_at_path="ctime",
                 ),
@@ -1209,7 +1365,7 @@ def test_sync_unknown_company_resolves_session_by_company_label(
     raw_status_col = headers.index("官网进度") + 1
     sync_status_col = headers.index("同步状态") + 1
 
-    assert updated_sheet.cell(row=2, column=raw_status_col).value == "主动内推投递"
+    assert updated_sheet.cell(row=2, column=raw_status_col).value == "初筛中"
     assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
 
 
@@ -1371,7 +1527,7 @@ def test_sync_binds_arbitrary_label_to_capture_key_and_uses_recognized_progress(
     )
 
     assert summary.rows_updated == 1
-    assert summary.messages == []
+    assert summary.messages == ["小米：使用已保存捕获数据，结果不是本次实时查询"]
 
     updated = load_workbook(workbook_path)
     updated_sheet = updated.active
@@ -1384,7 +1540,7 @@ def test_sync_binds_arbitrary_label_to_capture_key_and_uses_recognized_progress(
     capture_host_col = headers.index("__capture_host") + 1
 
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "已投递"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
     assert updated_sheet.cell(row=2, column=row_uuid_col).value == "row-xiaomi"
     assert updated_sheet.cell(row=2, column=capture_uuid_col).value == "capture-xiaomi"
     assert updated_sheet.cell(row=2, column=company_key_col).value == "xiaomi-jobs-f-mioffice-cn"
@@ -1447,7 +1603,7 @@ def test_sync_company_label_falls_back_to_capture_when_session_has_no_applicatio
     )
 
     assert summary.rows_updated == 1
-    assert summary.messages == []
+    assert summary.messages == ["得物：使用已保存捕获数据，结果不是本次实时查询"]
 
     updated = load_workbook(workbook_path)
     updated_sheet = updated.active
@@ -1458,7 +1614,7 @@ def test_sync_company_label_falls_back_to_capture_when_session_has_no_applicatio
 
     assert updated_sheet.cell(row=2, column=job_col).value == "【27届校招】AI研发工程师（研发效能）"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "已投递"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 def test_sync_company_label_uses_session_matched_by_catalog_domain(tmp_path: Path, monkeypatch) -> None:
@@ -1640,7 +1796,7 @@ def test_sync_session_endpoint_failure_falls_back_to_latest_capture(tmp_path: Pa
     )
 
     assert summary.rows_updated == 1
-    assert summary.messages == []
+    assert summary.messages == ["美团：实时查询失败，显示的是已保存捕获数据"]
 
     updated = load_workbook(workbook_path)
     updated_sheet = updated.active
@@ -1651,7 +1807,7 @@ def test_sync_session_endpoint_failure_falls_back_to_latest_capture(tmp_path: Pa
 
     assert updated_sheet.cell(row=2, column=job_col).value == "AI应用开发工程师"
     assert updated_sheet.cell(row=2, column=raw_status_col).value == "筛选中"
-    assert updated_sheet.cell(row=2, column=sync_status_col).value == "已同步"
+    assert updated_sheet.cell(row=2, column=sync_status_col).value == "使用已保存捕获数据（非实时结果）"
 
 
 

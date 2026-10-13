@@ -9,6 +9,7 @@ from jat.company import capture_filename
 from jat.core.models import RawApplication
 from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
+from jat.core.response import classify_response
 
 
 APPLICATION_LIST_NAMES = {
@@ -55,6 +56,7 @@ class CaptureCandidate:
     id_path: str | None
     score: int
     kind: str = "list"
+    request_index: int = -1
 
     @property
     def relative_url(self) -> str:
@@ -78,22 +80,24 @@ def inspect_capture(capture: dict[str, object]) -> list[CaptureCandidate]:
         return []
 
     candidates: list[CaptureCandidate] = []
-    for request in requests:
+    for request_index, request in enumerate(requests):
         if not isinstance(request, dict):
             continue
-        response_json = request.get("responseJson")
-        if response_json is None:
+        if classify_response(request).get("kind") != "valid":
             continue
+        response_json = request.get("responseJson")
         request_url = str(request.get("url") or "").lower()
         request_path = urlparse(request_url).path
         if any(word in request_path for word in ("recommend", "position/list", "job/list", "hotjob", "search/position", "search/job")):
             continue
         if not any(word in request_path for word in ("apply", "application", "deliver", "record", "my-apply", "myapply")):
             continue
+        if not _personal_endpoint_evidence(request_path, str(capture.get("pageUrl") or "")):
+            continue
 
         process_candidate = _inspect_tencent_apply_process(request, response_json)
         if process_candidate is not None:
-            candidates.append(process_candidate)
+            candidates.append(CaptureCandidate(**{**process_candidate.__dict__, "request_index": request_index}))
             continue
 
         found = _find_application_list(response_json)
@@ -128,6 +132,7 @@ def inspect_capture(capture: dict[str, object]) -> list[CaptureCandidate]:
                 status_path=status_path,
                 id_path=id_path,
                 score=score,
+                request_index=request_index,
             )
         )
 
@@ -152,12 +157,75 @@ def applications_from_capture(
 
     candidates = inspect_capture(capture)
     if not candidates:
+        from jat.capture.discovery import discover_candidates
+
+        generic_candidates = discover_candidates(capture)
+        requests = capture.get("requests")
+        selected_applications: list[RawApplication] = []
+        seen_records: dict[str, tuple[str, str, str]] = {}
+        for candidate in generic_candidates:
+            if not isinstance(requests, list) or candidate.request_index >= len(requests):
+                continue
+            request = requests[candidate.request_index]
+            response = request.get("responseJson") if isinstance(request, dict) else None
+            items = _get_path(response, candidate.array_path)
+            if not isinstance(items, list):
+                continue
+            applications = []
+            skipped = 0
+            for item in items:
+                if not isinstance(item, dict):
+                    skipped += 1
+                    continue
+                title = _optional_string(_get_path(item, candidate.job_title_path))
+                status = _optional_string(_get_path(item, candidate.status_path))
+                identity = _optional_string(_get_path(item, candidate.id_path))
+                if not title or not status or not identity:
+                    skipped += 1
+                    continue
+                extra = dict(item)
+                if candidate.applied_at_path:
+                    applied_at = _optional_string(_get_path(item, candidate.applied_at_path))
+                    if applied_at:
+                        extra["applied_at"] = applied_at
+                extra["_capture_evidence"] = {
+                    "request_index": candidate.request_index, "array_path": candidate.array_path,
+                    "job_title_path": candidate.job_title_path, "status_path": candidate.status_path,
+                    "id_path": candidate.id_path, "applied_at_path": candidate.applied_at_path,
+                }
+                normalized_status = _generic_raw_status(status) or "UNKNOWN"
+                applications.append(RawApplication(company=company, job_title=title, raw_status=normalized_status,
+                    source_id=identity, source_url=str(capture.get("pageUrl") or request.get("url") or ""), extra=extra))
+            if applications:
+                for application in applications:
+                    identity = application.source_id or ""
+                    current = (application.job_title or "", application.raw_status, str(candidate.request_index))
+                    previous = seen_records.get(identity) if identity else None
+                    if previous and previous[:2] != current[:2] and previous[2] != current[2]:
+                        raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {
+                            "request_index": candidate.request_index, "source_id": identity,
+                            "candidate_count": len(generic_candidates),
+                        })
+                    if identity:
+                        seen_records[identity] = current
+                    if identity and any(existing.source_id == identity for existing in selected_applications):
+                        continue
+                    selected_applications.append(application)
+                if skipped:
+                    record_issue(ISSUES["RECORDS_PARTIALLY_PARSED"], company=company,
+                                 evidence={"skipped": skipped, "applications_found": len(applications), "items_path": candidate.array_path})
+                record_step("通用证据解析识别个人投递记录", evidence={"request_index": candidate.request_index,
+                    "array_path": candidate.array_path, "job_title_path": candidate.job_title_path,
+                    "status_path": candidate.status_path, "id_path": candidate.id_path,
+                    "applications_found": len(applications)})
+        return selected_applications
+    if not candidates:
         return []
 
     candidate = candidates[0]
     record_step("选择通用解析候选", evidence={"candidate_count": len(candidates), "url": candidate.url,
                 "items_path": candidate.items_path, "job_title_path": candidate.job_title_path, "status_path": candidate.status_path})
-    statuses: dict[str, tuple[str, str]] = {}
+    statuses: dict[str, tuple[str, str, int]] = {}
     for other in candidates:
         other_request = _find_request(capture, other)
         if other.kind != "list" or other_request is None:
@@ -169,54 +237,71 @@ def applications_from_capture(
             if not isinstance(item, dict):
                 continue
             identity = _optional_string(_get_path(item, other.id_path)) if other.id_path else None
+            title = _optional_string(_get_path(item, other.job_title_path))
             status = _optional_string(_get_path(item, other.status_path))
-            if identity and status:
+            if identity and title and status:
                 previous = statuses.get(identity)
-                if previous and previous[0] != status and previous[1] != other.url:
+                if previous and previous[:2] != (title, status) and previous[2] != other.request_index:
                     raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {"url": other.url, "status_path": other.status_path,
                                           "candidate_count": len(candidates)})
-                statuses[identity] = (status, other.url)
-    request = _find_request(capture, candidate)
-    if request is None:
-        return []
-
-    response_json = request.get("responseJson")
-
-    if candidate.kind == "tencent_apply_process":
-        process = _get_path(response_json, candidate.items_path)
-        if not isinstance(process, dict):
-            return []
-        return [tencent_application_from_process(process, company=company, source_url=str(capture.get("pageUrl") or request.get("url") or ""))]
-
-    items = _get_path(response_json, candidate.items_path)
-    if not isinstance(items, list):
-        return []
+                statuses[identity] = (title, status, other.request_index)
 
     applications: list[RawApplication] = []
-    for item in items:
-        if not isinstance(item, dict):
+    seen_ids: dict[str, tuple[str, str]] = {}
+    skipped = 0
+    for candidate in candidates:
+        request = _find_request(capture, candidate)
+        if request is None:
             continue
-
-        job_title = _optional_string(_get_path(item, candidate.job_title_path))
-        status_value = _optional_string(_get_path(item, candidate.status_path))
-        source_id = _optional_string(_get_path(item, candidate.id_path)) if candidate.id_path else None
-        if not job_title or not status_value or not source_id:
-            record_issue(ISSUES["RECORDS_PARTIALLY_PARSED"], company=company,
-                         evidence={"url": request.get("url"), "items_path": candidate.items_path,
-                                   "job_title_path": candidate.job_title_path, "status_path": candidate.status_path})
+        response_json = request.get("responseJson")
+        if candidate.kind == "tencent_apply_process":
+            process = _get_path(response_json, candidate.items_path)
+            if isinstance(process, dict):
+                application = tencent_application_from_process(
+                    process, company=company, source_url=str(capture.get("pageUrl") or request.get("url") or ""))
+                if application.job_title and application.source_id:
+                    applications.append(application)
+                elif application.job_title:
+                    record_issue(ISSUES["APPLICATION_ID_MISSING"], company=company,
+                                 evidence={"request_index": candidate.request_index})
             continue
-
-        raw_status = _generic_raw_status(status_value) or "UNKNOWN"
-        applications.append(
-            RawApplication(
-                company=company,
-                job_title=job_title,
-                raw_status=raw_status,
-                source_id=source_id,
+        items = _get_path(response_json, candidate.items_path)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            job_title = _optional_string(_get_path(item, candidate.job_title_path))
+            status_value = _optional_string(_get_path(item, candidate.status_path))
+            source_id = _optional_string(_get_path(item, candidate.id_path)) if candidate.id_path else None
+            if not job_title or not status_value or not source_id:
+                skipped += 1
+                continue
+            raw_status = _generic_raw_status(status_value) or "UNKNOWN"
+            current = (job_title, raw_status)
+            previous = seen_ids.get(source_id)
+            if previous and previous != current:
+                raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {
+                    "request_index": candidate.request_index, "request_id": request.get("requestId") or request.get("captureId"),
+                    "candidate_count": len(candidates),
+                })
+            if previous:
+                continue
+            seen_ids[source_id] = current
+            applications.append(RawApplication(
+                company=company, job_title=job_title, raw_status=raw_status, source_id=source_id,
                 source_url=str(capture.get("pageUrl") or request.get("url") or ""),
-                extra=item,
-            )
-        )
+                extra={**item, "_capture_evidence": {
+                    "request_index": candidate.request_index, "request_id": request.get("requestId") or request.get("captureId") or "",
+                    "array_path": candidate.items_path, "job_title_path": candidate.job_title_path,
+                    "status_path": candidate.status_path, "id_path": candidate.id_path or "", "applied_at_path": "",
+                }},
+            ))
+
+    if skipped:
+        record_issue(ISSUES["RECORDS_PARTIALLY_PARSED"], company=company,
+                     evidence={"skipped": skipped, "applications_found": len(applications), "items_path": candidate.items_path})
 
     return applications
 
@@ -228,6 +313,8 @@ def _netease_applications_from_apply_find(capture: dict[str, object], *, company
 
     for request in requests:
         if not isinstance(request, dict):
+            continue
+        if classify_response(request).get("kind") != "valid":
             continue
         if "/api/campuspc/apply/find" not in str(request.get("url") or ""):
             continue
@@ -286,6 +373,8 @@ def _jd_applications_from_dom_capture(capture: dict[str, object], *, company: st
     for request in requests:
         if not isinstance(request, dict):
             continue
+        if classify_response(request).get("kind") != "valid":
+            continue
         response_json = request.get("responseJson")
         if not isinstance(response_json, dict) or response_json.get("domProbe") is not True:
             continue
@@ -312,10 +401,15 @@ def _find_request(capture: dict[str, object], candidate: CaptureCandidate) -> di
     requests = capture.get("requests")
     if not isinstance(requests, list):
         return None
+    if 0 <= candidate.request_index < len(requests):
+        request = requests[candidate.request_index]
+        return request if isinstance(request, dict) and classify_response(request).get("kind") == "valid" else None
     for request in requests:
         if not isinstance(request, dict):
             continue
-        if str(request.get("url") or "") == candidate.url and str(request.get("method") or "GET").upper() == candidate.method:
+        if (str(request.get("url") or "") == candidate.url
+                and str(request.get("method") or "GET").upper() == candidate.method
+                and classify_response(request).get("kind") == "valid"):
             return request
     return None
 
@@ -339,6 +433,7 @@ def _inspect_tencent_apply_process(request: dict[str, object], response_json: ob
         id_path="resumeId",
         score=90,
         kind="tencent_apply_process",
+        request_index=-1,
     )
 
 
@@ -419,6 +514,15 @@ def _find_application_list(value: object, path: str = "") -> tuple[str, list[obj
     return None
 
 
+def _personal_endpoint_evidence(request_path: str, page_url: str) -> bool:
+    path = request_path.lower()
+    page = urlparse(page_url).path.lower()
+    if any(marker in path for marker in ("deliver", "delivery", "record", "application", "my-apply", "myapply", "getapplyprocess")):
+        return True
+    personal_page = any(marker in page for marker in ("my", "personal", "account", "candidate", "application", "投递", "个人"))
+    return personal_page and any(marker in path for marker in ("apply", "application"))
+
+
 def _looks_like_application_list(value: list[object]) -> bool:
     sample = next((item for item in value if isinstance(item, dict)), None)
     if sample is None:
@@ -458,6 +562,9 @@ def _optional_string(value: object) -> str | None:
 def _generic_raw_status(value: object) -> str | None:
     status = _optional_string(value)
     if not status:
+        return None
+    # Numeric workflow codes have no stable meaning without a site-specific map.
+    if status.isdigit():
         return None
     return GENERIC_STATUS_MAP.get(status, status)
 
