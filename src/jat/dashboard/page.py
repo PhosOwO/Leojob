@@ -1404,7 +1404,7 @@ def html_page() -> str:
       <button id="progressTab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="progressPanel">投递进度</button>
       <button id="opportunitiesTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="opportunitiesPanel">行业机会</button>
       <button id="resumeTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="resumePanel">简历分析</button>
-      <button id="capturePreviewTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="capturePreviewPanel">抓包检查</button>
+      <button id="capturePreviewTab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="capturePreviewPanel" hidden>抓包检查</button>
     </nav>
     <section id="progressPanel" class="dashboard-panel tab-panel" aria-labelledby="progressTab" role="tabpanel">
       <div class="panel-header">
