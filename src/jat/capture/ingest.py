@@ -180,7 +180,12 @@ def ingest_capture_payload(
             requests_seen=requests_seen, json_responses=json_responses, applications_found=len(applications),
             database_rows_written=0, parse_status=parse_status, session_status=session_status, database_status="failed")
     rule_status = "not_attempted"
-    if any(isinstance(item.extra, dict) and isinstance(item.extra.get("_capture_evidence"), dict) for item in applications):
+    if any(
+        isinstance(item.extra, dict)
+        and isinstance(item.extra.get("_capture_evidence"), dict)
+        and item.extra["_capture_evidence"].get("rule_source") not in {"builtin", "user"}
+        for item in applications
+    ):
         rule_status = _save_replayed_user_rule(payload, company, applications, database_path)
         if rule_status == "enabled" and not session_imported:
             request_index = _application_request_index(applications)
@@ -381,6 +386,12 @@ def _save_replayed_user_rule(
                          if isinstance(app.extra, dict) and isinstance(app.extra.get("_capture_evidence"), dict)), None)
         if not isinstance(evidence, dict):
             return "rejected_insufficient_evidence"
+        pagination_fields = evidence.get("pagination_fields")
+        if isinstance(pagination_fields, list) and pagination_fields:
+            record_step("捕获提示存在分页字段，暂不启用单页规则", evidence={
+                "pagination_field_count": len(pagination_fields),
+            })
+            return "rejected_pagination_unverified"
         request_index = evidence.get("request_index")
         requests = capture.get("requests")
         if not isinstance(requests, list) or not isinstance(request_index, int) or not 0 <= request_index < len(requests):
@@ -392,10 +403,18 @@ def _save_replayed_user_rule(
         parsed = urlparse(url)
         path = parsed.path
         paths = [str(evidence.get(name) or "") for name in ("array_path", "job_title_path", "status_path", "id_path")]
-        if (not parsed.hostname or not path or not all(paths[1:])
+        job_title_paths = _evidence_paths(evidence, "job_title_paths", paths[1])
+        status_paths = _evidence_paths(evidence, "status_paths", paths[2])
+        id_paths = _evidence_paths(evidence, "id_paths", paths[3])
+        applied_at_paths = _evidence_paths(evidence, "applied_at_paths", str(evidence.get("applied_at_path") or ""))
+        all_rule_paths = [*paths[:1], *job_title_paths, *status_paths, *id_paths, *applied_at_paths]
+        if (not parsed.hostname or not path or not job_title_paths or not status_paths
                 or (paths[0] and not _safe_rule_path(paths[0]))
-                or any(not _safe_rule_path(value) for value in paths[1:])):
+                or any(not _safe_rule_path(value) for value in all_rule_paths if value)):
             return "rejected_unsafe_or_broad"
+        if not id_paths:
+            record_step("捕获未提供可验证的官网投递记录 ID，暂不启用主动查询规则")
+            return "rejected_missing_application_id"
         path_parts = [part for part in path.lower().split("/") if part]
         personal_collection_route = (
             path_parts[-1:] in (["my"], ["mine"])
@@ -415,11 +434,15 @@ def _save_replayed_user_rule(
                 raw_status = _capture_value_at_path(item, paths[2])
                 if raw_status is not None and re.fullmatch(r"\d+", str(raw_status).strip()):
                     code = str(raw_status).strip()
-                    status_map[code] = "已投递" if code == "0" else "UNKNOWN"
+                    status_map[code] = "官网查看" if any(app.raw_status == "官网查看" for app in applications) else ("已投递" if code == "0" else "UNKNOWN")
+                    if any(app.raw_status == "官网查看" for app in applications):
+                        status_map["__numeric__"] = "官网查看"
         rule = CaptureRule(
             company=company, method=str(request.get("method") or "GET").upper(), url_contains=parsed.hostname + path,
             items_path=paths[0], job_title_path=paths[1], status_path=paths[2], id_path=paths[3],
-            applied_at_path=str(evidence.get("applied_at_path") or "") or None,
+            applied_at_path=applied_at_paths[0] if applied_at_paths else None,
+            job_title_paths=tuple(job_title_paths), status_paths=tuple(status_paths),
+            id_paths=tuple(id_paths), applied_at_paths=tuple(applied_at_paths),
             status_map=status_map or None, source="user",
         )
         record_step("本地规则已由捕获字段路径生成", evidence={"host": parsed.hostname, "path": path,
@@ -446,6 +469,14 @@ def _safe_rule_path(value: str) -> bool:
     if len(value) > 240 or not re.fullmatch(r"[\w\u4e00-\u9fff.$\[\]-]+", value):
         return False
     return not any(word in value.lower() for word in ("cookie", "token", "password", "passwd", "secret", "authorization", "email", "phone", "mobile"))
+
+
+def _evidence_paths(evidence: dict[str, object], key: str, fallback: str) -> list[str]:
+    value = evidence.get(key)
+    paths = [str(item).strip() for item in value if str(item).strip()] if isinstance(value, list) else []
+    if not paths and fallback:
+        paths = [fallback]
+    return list(dict.fromkeys(paths))
 
 
 def _capture_value_at_path(value: object, path: str) -> object:

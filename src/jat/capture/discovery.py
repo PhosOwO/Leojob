@@ -65,6 +65,11 @@ class CandidateEvidence:
     status_path: str = ""
     id_path: str = ""
     applied_at_path: str = ""
+    job_title_paths: tuple[str, ...] = ()
+    status_paths: tuple[str, ...] = ()
+    id_paths: tuple[str, ...] = ()
+    applied_at_paths: tuple[str, ...] = ()
+    pagination_fields: list[str] = field(default_factory=list)
 
 
 def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[CandidateEvidence]:

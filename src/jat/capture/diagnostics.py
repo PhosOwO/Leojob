@@ -65,7 +65,10 @@ def inspect_responses(payload: dict[str, object]) -> None:
         kind = classification.get("kind")
         if kind == "valid":
             continue
-        if not re.search(r"apply|applic|deliver|resume|process|interview", str(request.get("url") or ""), re.I):
+        # A missing body on unrelated resume resources (attachments, profile,
+        # resume metadata) does not mean the personal application response is
+        # missing. Keep this diagnostic scoped to application-flow endpoints.
+        if not re.search(r"apply|applic|deliver|process|interview", str(request.get("url") or ""), re.I):
             continue
         evidence = {"request_index": index, "url": request.get("url"), "method": request.get("method"),
                     "http_status": classification.get("http_status"), "request_id": request.get("requestId") or request.get("captureId"),

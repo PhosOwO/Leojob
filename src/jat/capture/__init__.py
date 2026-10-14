@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from jat.company import capture_filename
 from jat.core.models import RawApplication
+from jat.core.timestamps import normalize_timestamp
 from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
 from jat.core.response import classify_response
@@ -177,24 +178,39 @@ def applications_from_capture(
                 if not isinstance(item, dict):
                     skipped += 1
                     continue
-                title = _optional_string(_get_path(item, candidate.job_title_path))
-                status = _optional_string(_get_path(item, candidate.status_path))
-                identity = _optional_string(_get_path(item, candidate.id_path))
-                if not title or not status or not identity:
+                title_paths = candidate.job_title_paths or ((candidate.job_title_path,) if candidate.job_title_path else ())
+                status_paths = candidate.status_paths or ((candidate.status_path,) if candidate.status_path else ())
+                id_paths = candidate.id_paths or ((candidate.id_path,) if candidate.id_path else ())
+                applied_at_paths = candidate.applied_at_paths or ((candidate.applied_at_path,) if candidate.applied_at_path else ())
+                title = next((_optional_string(_get_path(item, path)) for path in title_paths
+                              if _optional_string(_get_path(item, path))), None)
+                status_value = next((_get_path(item, path) for path in status_paths
+                                     if _optional_string(_get_path(item, path))), None)
+                identity = next((_optional_string(_get_path(item, path)) for path in id_paths
+                                 if _optional_string(_get_path(item, path))), None)
+                if not title:
                     skipped += 1
                     continue
                 extra = dict(item)
-                if candidate.applied_at_path:
-                    applied_at = _optional_string(_get_path(item, candidate.applied_at_path))
-                    if applied_at:
-                        extra["applied_at"] = applied_at
+                applied_at = next((normalize_timestamp(_get_path(item, path)) for path in applied_at_paths
+                                   if normalize_timestamp(_get_path(item, path))), None)
+                if applied_at:
+                    extra["applied_at"] = applied_at
                 extra["_capture_evidence"] = {
                     "request_index": candidate.request_index, "array_path": candidate.array_path,
                     "job_title_path": candidate.job_title_path, "status_path": candidate.status_path,
                     "id_path": candidate.id_path, "applied_at_path": candidate.applied_at_path,
+                    "job_title_paths": list(title_paths), "status_paths": list(status_paths),
+                    "id_paths": list(id_paths), "applied_at_paths": list(applied_at_paths),
+                    "pagination_fields": list(candidate.pagination_fields),
                 }
-                normalized_status = _generic_raw_status(status) or "UNKNOWN"
-                applications.append(RawApplication(company=company, job_title=title, raw_status=normalized_status,
+                if status_value is None:
+                    status = "官网查看"
+                else:
+                    status_path = next((path for path in status_paths
+                                        if _get_path(item, path) == status_value), candidate.status_path)
+                    status = _generic_raw_status(status_value, status_path) or "UNKNOWN"
+                applications.append(RawApplication(company=company, job_title=title, raw_status=status,
                     source_id=identity, source_url=str(capture.get("pageUrl") or request.get("url") or ""), extra=extra))
             if applications:
                 for application in applications:
@@ -278,7 +294,7 @@ def applications_from_capture(
             if not job_title or not status_value or not source_id:
                 skipped += 1
                 continue
-            raw_status = _generic_raw_status(status_value) or "UNKNOWN"
+            raw_status = _generic_raw_status(status_value, candidate.status_path) or "UNKNOWN"
             current = (job_title, raw_status)
             previous = seen_ids.get(source_id)
             if previous and previous != current:
@@ -559,13 +575,14 @@ def _optional_string(value: object) -> str | None:
     return text or None
 
 
-def _generic_raw_status(value: object) -> str | None:
+def _generic_raw_status(value: object, path: str | None = None) -> str | None:
     status = _optional_string(value)
     if not status:
         return None
-    # Numeric workflow codes have no stable meaning without a site-specific map.
+    # Numeric stage IDs are opaque and should link to the personal progress page
+    # instead of being interpreted as an application status.
     if status.isdigit():
-        return None
+        return "官网查看"
     return GENERIC_STATUS_MAP.get(status, status)
 
 

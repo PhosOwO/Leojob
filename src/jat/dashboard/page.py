@@ -191,24 +191,29 @@ def html_page() -> str:
     }
     .opportunity-toolbar {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 12px;
       align-items: center;
+      min-width: 0;
+      overflow-x: auto;
+      padding-bottom: 2px;
     }
     #opportunitySearch {
-      flex: 1 1 280px;
+      flex: 1 0 280px;
       margin: 0;
       min-height: 38px;
       font-size: 14px;
     }
-    #opportunityIndustry { flex: 0 1 240px; min-width:180px; max-width:100%; margin:0; }
-    #manageIndustryCategories { width:auto; min-height:38px; margin:0; padding:0 12px; white-space:nowrap; }
+    #opportunityIndustry { flex: 0 0 240px; min-width:180px; max-width:100%; margin:0; white-space:nowrap; }
+    #manageIndustryCategories { flex:0 0 auto; width:auto; min-height:38px; margin:0; padding:0 12px; white-space:nowrap; }
+    .opportunity-summary { flex:0 0 auto; white-space:nowrap; }
+    #opportunitiesPanel .panel-header p { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     #industryMappingDialog { width:min(560px, calc(100vw - 28px)); max-height:85vh; padding:0; border:0; border-radius:10px; }
     #industryMappingDialog::backdrop { background:rgba(17, 31, 42, .38); }
     #industryMappingDialog article { margin:0; padding:18px; }
     #industryMappingDialog header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
     #industryMappingDialog h3 { margin:0; font-size:17px; }
-    #industryMappingDialog p { margin:8px 0 14px; color:var(--muted-text); font-size:13px; }
+    #industryMappingDialog p { margin:8px 0 14px; color:var(--muted-text); font-size:13px; white-space:nowrap; overflow-x:auto; }
     #industryMappingRows { display:grid; gap:8px; max-height:55vh; overflow:auto; }
     .industry-mapping-row { display:grid; grid-template-columns:minmax(0, 1fr) 24px minmax(0, 1fr); align-items:center; gap:8px; }
     .industry-mapping-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -265,9 +270,9 @@ def html_page() -> str:
     .job-catalog-table td { font-size:14px; white-space:nowrap; }
     .job-catalog-table .company-name,.job-catalog-table .job-cell-text { display:block; max-width:clamp(150px,20vw,300px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .job-catalog-table .job-tag { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .job-catalog-table .job-mark-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+    .job-catalog-table .job-mark-actions { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; white-space:nowrap; }
     .job-catalog-table button { width:auto; min-height:30px; margin:0; padding:3px 8px; font-size:12px; }
-    .job-catalog-table .job-apply-controls { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; min-height:30px; }
+    .job-catalog-table .job-apply-controls { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; min-height:30px; white-space:nowrap; }
     .job-catalog-table .job-apply-controls select,
     .job-catalog-table .job-apply-controls button { box-sizing:border-box; height:30px; min-height:30px; margin:0; align-self:center; line-height:1.2; vertical-align:middle; }
     .job-catalog-table .job-apply-controls select { width:150px; min-width:120px; max-width:150px; padding:3px 24px 3px 8px; font-size:12px; }
@@ -1117,6 +1122,32 @@ def html_page() -> str:
       background: transparent;
       color: #155e75;
     }
+    .history-toggle {
+      width: auto;
+      min-height: 28px;
+      margin: 0;
+      padding: 0 8px;
+      border: 1px solid #d5e0e8;
+      border-radius: 6px;
+      background: #fff;
+      color: #40535f;
+      font-size: 13px;
+      box-shadow: none;
+    }
+    .company-cell-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .company-cell-wrap .company-input { flex: 1 1 auto; }
+    .history-toggle:hover, .history-toggle[aria-expanded="true"] { border-color: #9bb8c5; color: #155e75; }
+    .history-toggle:focus-visible { outline: 2px solid #3b82a0; outline-offset: 2px; }
+    .application-history-cell { padding: 0 10px 12px !important; background: #fbfcfd; white-space: normal; }
+    .application-history-panel { display: grid; gap: 6px; padding: 8px 0; border: 1px solid var(--panel-border); border-radius: 8px; background: #fff; }
+    .application-history-heading { margin: 0; padding: 0 10px; color: var(--muted-text); font-size: 12px; font-weight: 700; }
+    .application-history-list { display: grid; gap: 0; }
+    .application-history-item { display: grid; grid-template-columns: 1.1fr 1.7fr 1.1fr 2fr 1.25fr; align-items: center; gap: 0; min-height: 42px; padding: 5px 0; border-top: 1px solid #edf1f4; }
+    .application-history-item:first-child { border-top: 0; }
+    .application-history-item .job-title { max-width: 100%; }
+    .application-history-progress { color: #40535f; font-size: 14px; }
+    .application-history-spacer { min-width: 0; }
+    .application-history-jd { grid-column: 2 / -1; min-width: 0; padding-right: 10px; }
     .job-cell {
       display: flex;
       align-items: center;
@@ -1127,6 +1158,8 @@ def html_page() -> str:
     .job-cell .job-title { flex: 1 1 auto; max-width: 42ch; }
     .company-input {
       box-sizing: border-box;
+      position: relative;
+      top: 5px;
       display: block;
       width: 100%;
       min-width: 0;
@@ -1334,7 +1367,7 @@ def html_page() -> str:
       .job-catalog-stats { padding:12px 12px 0; }
       .opportunity-body { padding:14px 12px 14px; }
       .opportunity-toolbar {
-        align-items:stretch;
+        align-items:center;
       }
       .resume-body,
       .advice-grid,
@@ -1595,6 +1628,7 @@ def html_page() -> str:
     let syncStatusMenuOpen = false;
     let currentTable = { headers: [], rows: [] };
     let expandedKey = "";
+    let expandedHistoryKey = "";
     let statusTimer = 0;
     let statusHideDeadline = 0;
     let statusRemaining = 0;
@@ -1695,12 +1729,24 @@ def html_page() -> str:
     async function loadOpportunities() {
       try {
         const response = await fetch("/api/job-catalog");
-        const result = await response.json();
+        const result = await readJsonResponse(response, "岗位快照读取失败");
         if (!result.ok) throw new Error(result.error || "岗位快照读取失败");
         renderOpportunityState(result.catalog);
         applicationEventCursor = Number(result.event_cursor) || applicationEventCursor;
       } catch (error) {
         renderOpportunityError(error.message || "岗位快照读取失败");
+      }
+    }
+
+    async function readJsonResponse(response, action) {
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.toLowerCase().includes("application/json")) {
+        throw new Error(`${action}：服务返回了非 JSON 响应（HTTP ${response.status}），请重启本地 Dashboard 后重试。`);
+      }
+      try {
+        return await response.json();
+      } catch {
+        throw new Error(`${action}：服务响应格式无效（HTTP ${response.status}），请重启本地 Dashboard 后重试。`);
       }
     }
 
@@ -2844,7 +2890,7 @@ def html_page() -> str:
       saveIndustryMappings.disabled = true;
       try {
         const response = await fetch("/api/job-catalog/industry-mappings", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({mappings:inputs.map(input => ({source:input.dataset.sourceIndustry, target:input.value.trim()}))})});
-        const result = await response.json();
+        const result = await readJsonResponse(response, "保存分类失败");
         if (!result.ok) throw new Error(result.error || "保存分类失败");
         industryMappingDialog.close();
         await loadOpportunities();
@@ -2946,6 +2992,19 @@ def html_page() -> str:
       opportunityPrevPage.disabled = opportunityPage <= 1; opportunityNextPage.disabled = opportunityPage >= totalPages;
     }
 
+    function opportunityTimestamp(item) {
+      const raw = item.raw && typeof item.raw === "object" ? item.raw : {};
+      const value = item.source_updated_at || raw.updated_at || raw.updatedAt || raw.updated_time || raw.update_time || raw.updateTime || raw.created_at || raw.createdAt || raw.created_time || raw.modified_time || raw.last_modified_time || raw.lastModifiedTime || raw["更新时间"] || raw["更新日期"] || raw["发布时间"] || raw["发布日期"] || raw["创建时间"];
+      if (value === null || value === undefined || value === "") return 0;
+      if (typeof value === "number" || /^\d{10,13}$/.test(String(value).trim())) {
+        const numeric = Number(value);
+        return numeric < 100000000000 ? numeric * 1000 : numeric;
+      }
+      const normalized = String(value).trim().replace(/年|[-/.]/g, "-").replace(/月/g, "-").replace(/日/g, "");
+      const parsed = Date.parse(normalized);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
     function renderOpportunityItem(group, records) {
       const tr = document.createElement("tr");
       const company = document.createElement("td");
@@ -2971,16 +3030,20 @@ def html_page() -> str:
       const referralText = document.createElement("span"); referralText.className = "job-cell-text"; referralText.textContent = referrals.length ? referrals.join("、") : "—"; referral.append(referralText);
       const apply = document.createElement("td");
       const links = uniqueText(records.map(item => item.apply_url).filter(value => /^https?:\\/\\//i.test(value || "")));
-      if (links.length === 1) {
-        const linkedRecords = records.filter(item => item.apply_url === links[0]);
+      if (links.length) {
+        const latestLinkedRecord = records.filter(item => links.includes(item.apply_url)).reduce((latest, item) => {
+          if (!latest || opportunityTimestamp(item) > opportunityTimestamp(latest)) return item;
+          return latest;
+        }, null);
+        const selectedLink = latestLinkedRecord.apply_url;
+        const linkedRecords = records.filter(item => item.apply_url === selectedLink);
         const controls = document.createElement("div"); controls.className = "job-apply-controls";
         const linkedRecord = () => linkedRecords.find(item => item.intent) || linkedRecords[0];
         const link = document.createElement("button"); link.type = "button"; link.className = "job-apply-button";
         const refreshLabel = () => { const selected = linkedRecord(); link.textContent = "去投递 ↗"; link.title = selected?.intent?.detail || "打开招聘官网并跟踪投递进度"; };
         refreshLabel();
-        link.addEventListener("click", () => beginOpportunityApplication(linkedRecord(), links[0], link)); controls.append(link); apply.append(controls);
+        link.addEventListener("click", () => beginOpportunityApplication(linkedRecord(), selectedLink, link)); controls.append(link); apply.append(controls);
       }
-      else if (links.length > 1) { apply.textContent = "多个官网链接"; apply.className = "job-apply-hint"; apply.title = "该公司有多个官网链接，暂时无法确定对应岗位；请在个人进度中维护岗位记录。"; }
       else { apply.textContent = "暂无官网链接"; apply.className = "job-apply-hint"; apply.title = "内推码仅供官网填写；请在机会来源中补充有效的内推链接后再启动跟踪。"; }
       const mark = document.createElement("td");
       const actions = document.createElement("div"); actions.className = "job-mark-actions";
@@ -3149,11 +3212,20 @@ def html_page() -> str:
         values.forEach((value, valueIndex) => {
           const td = document.createElement("td");
           if (table.headers[valueIndex] === "公司") {
-            td.appendChild(renderCompanyCell(value, originalIndex, table.row_uuids?.[originalIndex] || ""));
+            const companyCell = document.createElement("div");
+            companyCell.className = "company-cell-wrap";
+            companyCell.appendChild(renderCompanyCell(value, originalIndex, table.row_uuids?.[originalIndex] || ""));
+            const historyToggle = renderHistoryToggle(
+              table.company_keys?.[originalIndex] || "", table.history_counts?.[originalIndex] || 1
+            );
+            if (historyToggle) companyCell.appendChild(historyToggle);
+            td.appendChild(companyCell);
           } else if (table.headers[valueIndex] === "岗位") {
             td.appendChild(renderJobCell(value, rowKey, match));
           } else if (table.headers[valueIndex] === "同步状态") {
             td.appendChild(renderSiteState(value, table.lastQueries?.[start + pageIndex] || ""));
+          } else if (table.headers[valueIndex] === "官网进度") {
+            td.appendChild(renderOfficialProgress(value, table.site_urls?.[originalIndex] || ""));
           } else {
             td.textContent = value;
             if (value) td.title = value;
@@ -3172,9 +3244,68 @@ def html_page() -> str:
         tableBody.appendChild(row);
 
         if (expandedKey === rowKey) {
-          tableBody.appendChild(renderJdRow(table.headers.length + 1, match, table.row_uuids?.[originalIndex] || ""));
+          tableBody.appendChild(renderJdRow(visibleColumnCount(table) + 1, match, table.row_uuids?.[originalIndex] || ""));
+        }
+
+        const historyKey = normalize(table.company_keys?.[originalIndex] || `record:${table.row_uuids?.[originalIndex] || originalIndex}`);
+        const historyCount = table.history_counts?.[originalIndex] || 1;
+        if (expandedHistoryKey === historyKey && historyCount > 1) {
+          const historyMapKey = Object.keys(table.histories || {}).find(key => normalize(key) === historyKey);
+          const history = historyMapKey ? table.histories[historyMapKey] : [];
+          const historyRow = document.createElement("tr");
+          const historyCell = document.createElement("td");
+          historyCell.className = "application-history-cell";
+          historyCell.colSpan = visibleColumnCount(table) + 1;
+          const panel = document.createElement("section");
+          panel.className = "application-history-panel";
+          const heading = document.createElement("p");
+          heading.className = "application-history-heading";
+          heading.textContent = `共 ${historyCount} 条投递记录`;
+          const list = document.createElement("div");
+          list.className = "application-history-list";
+          history.forEach(item => {
+            if (item.record_uuid === table.row_uuids?.[originalIndex]) return;
+            const historyItem = document.createElement("div");
+            historyItem.className = "application-history-item";
+            const historyMatch = findMatch(table.headers, [item.company, item.job_title], item.company_key || "");
+            const companySpacer = document.createElement("div");
+            companySpacer.className = "application-history-spacer";
+            historyItem.appendChild(companySpacer);
+            historyItem.appendChild(renderJobCell(item.job_title || "未命名岗位", `history:${item.record_uuid}`, historyMatch));
+            const progress = document.createElement("div");
+            progress.className = "application-history-progress";
+            progress.appendChild(renderOfficialProgress(item.official_progress, table.site_urls?.[originalIndex] || ""));
+            historyItem.appendChild(progress);
+            if (expandedKey === `history:${item.record_uuid}`) {
+              const jd = document.createElement("div");
+              jd.className = "application-history-jd";
+              jd.appendChild(renderJdPanel(historyMatch, item.record_uuid));
+              historyItem.appendChild(jd);
+            }
+            list.appendChild(historyItem);
+          });
+          panel.append(heading, list);
+          historyCell.appendChild(panel);
+          historyRow.appendChild(historyCell);
+          tableBody.appendChild(historyRow);
         }
       });
+    }
+
+    function renderHistoryToggle(companyKey, count) {
+      if (count < 2) return null;
+      const key = normalize(companyKey);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "history-toggle";
+      button.textContent = expandedHistoryKey === key ? "收起" : `+${count - 1}`;
+      button.setAttribute("aria-expanded", String(expandedHistoryKey === key));
+      button.setAttribute("aria-label", expandedHistoryKey === key ? "收起投递历史" : `查看 ${count} 条投递历史`);
+      button.addEventListener("click", () => {
+        expandedHistoryKey = expandedHistoryKey === key ? "" : key;
+        renderTable(currentTable);
+      });
+      return button;
     }
 
     const COMPANY_LABEL_DRAFTS_KEY = "jat.dashboard.company-label-drafts.v1";
@@ -3253,7 +3384,7 @@ def html_page() -> str:
         remove.type = "button";
         remove.className = "delete-record";
         remove.textContent = "删除";
-        remove.title = "删除这条当前投递记录";
+        remove.title = "归档该公司的全部投递记录";
         remove.setAttribute("aria-label", "删除投递记录");
         remove.addEventListener("click", () => deleteRecord(recordUuid, remove));
         actions.appendChild(remove);
@@ -3265,7 +3396,7 @@ def html_page() -> str:
       const rowIndex = currentTable?.row_uuids?.indexOf(recordUuid) ?? -1;
       const row = rowIndex >= 0 ? currentTable.rows[rowIndex] : [];
       const company = valueByHeader(currentTable.headers, row, "公司") || "该公司";
-      if (!window.confirm(`确定删除${company}的当前投递记录吗？`)) return;
+      if (!window.confirm(`确定归档${company}的全部投递记录吗？归档后该公司的历史记录也不会继续显示。`)) return;
       buttonEl.disabled = true;
       try {
         const response = await fetch("/api/table/delete", {
@@ -3279,7 +3410,7 @@ def html_page() -> str:
         tablePage = Math.min(tablePage, Math.max(1, Math.ceil(currentTable.rows.length / TABLE_PAGE_SIZE)));
         renderTable(currentTable);
         renderOpportunities();
-        setStatus(`${company}的记录已删除。`, "已删除", "is-success");
+        setStatus(`${company}的投递记录已全部归档。`, "已归档", "is-success");
       } catch (error) {
         buttonEl.disabled = false;
         setStatus(error.message || "删除失败", "失败", "is-error");
@@ -3436,6 +3567,28 @@ def html_page() -> str:
         wrap.appendChild(detail);
       }
       return wrap;
+    }
+
+    function renderOfficialProgress(value, siteUrl) {
+      if (value !== "官网查看") {
+        const text = document.createElement("span");
+        text.textContent = value;
+        if (value) text.title = value;
+        return text;
+      }
+      const link = document.createElement("a");
+      link.textContent = "官网查看";
+      try {
+        const target = new URL(siteUrl);
+        if (target.protocol !== "https:") throw new Error("unsupported protocol");
+        link.href = target.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      } catch {
+        link.removeAttribute("href");
+        link.title = "请先使用“登录并更新”打开官网个人投递页";
+      }
+      return link;
     }
 
     function renderTablePagination(total, totalPages) {
@@ -3645,7 +3798,7 @@ def html_page() -> str:
       openButton.textContent = "手动上传 JD";
       const hint = document.createElement("p");
       hint.className = "jd-upload-hint";
-      hint.textContent = "粘贴岗位页面、接口响应或 JD 原文；使用大模型识别当前投递岗位并解析内容。";
+      hint.textContent = "粘贴岗位JD；自动识别当前投递岗位并解析内容。";
       const editor = document.createElement("div");
       editor.className = "jd-upload-editor";
       editor.hidden = true;
@@ -3740,6 +3893,10 @@ def html_page() -> str:
     function valueByHeader(headers, values, name) {
       const index = headers.indexOf(name);
       return index >= 0 ? values[index] || "" : "";
+    }
+
+    function visibleColumnCount(table) {
+      return (table.headers || []).filter(header => !(table.headers.includes("同步状态") && table.headers.includes("上次查询") && header === "上次查询")).length;
     }
 
     function visibleTable(table) {

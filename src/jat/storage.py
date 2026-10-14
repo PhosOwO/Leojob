@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -150,9 +151,24 @@ def archive_application(path: Path, record_uuid: str, *, reason: str = "user_del
         row = connection.execute("SELECT * FROM applications WHERE record_uuid=?", (record_uuid,)).fetchone()
         if row is None:
             raise ValueError("这条投递记录已不存在，请刷新后重试。")
-        _archive_row(connection, dict(row), reason=reason)
-        connection.execute("DELETE FROM job_catalog_application_links WHERE record_uuid=?", (record_uuid,))
-        connection.execute("DELETE FROM applications WHERE record_uuid=?", (record_uuid,))
+        # The dashboard shows one latest row per company. Archive the whole
+        # company group so deleting that row cannot reveal a previously hidden
+        # older application as the new dashboard row.
+        rows = connection.execute(
+            "SELECT * FROM applications WHERE company_key=?",
+            (row["company_key"],),
+        ).fetchall()
+        record_uuids = [str(item["record_uuid"]) for item in rows]
+        for item in rows:
+            _archive_row(connection, dict(item), reason=reason)
+        connection.executemany(
+            "DELETE FROM job_catalog_application_links WHERE record_uuid=?",
+            [(item,) for item in record_uuids],
+        )
+        connection.executemany(
+            "DELETE FROM applications WHERE record_uuid=?",
+            [(item,) for item in record_uuids],
+        )
 
 
 def link_job_application(path: Path, job_id: str, company: str, title: str) -> str:
@@ -242,31 +258,45 @@ def update_job_application_intent(path: Path, intent_id: str, status: str, detai
             company_label = str(intent["company"])
             company_key = default_catalog().resolve_company_key(company_label) or normalize_company_key(company_label) or company_label.strip()
             matches = connection.execute(
-                "SELECT record_uuid FROM applications WHERE lower(company)=lower(?) OR lower(company_key)=lower(?)",
+                "SELECT record_uuid,job_title FROM applications WHERE lower(company)=lower(?) OR lower(company_key)=lower(?)",
                 (intent["company"], company_key),
             ).fetchall()
             if not matches:
                 status = "需要处理"
                 detail = "官网记录已写入数据库，但尚未找到该公司的投递记录；请在投递表核对。"
             else:
-                # Company identity is enough to confirm the capture. Create a
-                # job-to-record link only when there is exactly one possible
-                # application; never guess between multiple roles at one company.
-                detail = "已找到该公司的官网投递记录。"
+                # Prefer the intended job title when a company has several
+                # applications. Keep ambiguous matches unlinked instead of
+                # associating the intent with an arbitrary role.
+                application = None
                 if len(matches) == 1:
+                    application = matches[0]
+                else:
+                    intended_title = _normalize_job_title(str(intent["job_title"] or ""))
+                    title_matches = [row for row in matches
+                                     if _normalize_job_title(str(row["job_title"] or "")) == intended_title]
+                    if len(title_matches) == 1:
+                        application = title_matches[0]
+
+                detail = "已找到该公司的官网投递记录。"
+                if application is not None:
                     existing = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (intent["job_id"],)).fetchone()
-                    if existing is None or str(existing[0]) == str(matches[0][0]):
+                    if existing is None or str(existing[0]) == str(application["record_uuid"]):
                         connection.execute(
                             "INSERT OR IGNORE INTO job_catalog_application_links VALUES(?,?,?)",
-                            (intent["job_id"], str(matches[0][0]), datetime.now().isoformat(timespec="seconds")),
+                            (intent["job_id"], str(application["record_uuid"]), datetime.now().isoformat(timespec="seconds")),
                         )
-                elif len(matches) > 1:
-                    detail = "已找到该公司的官网投递记录。公司内有多条记录，未指定具体岗位关联。"
+                else:
+                    detail = "已找到该公司的官网投递记录，但岗位名称无法唯一匹配，未建立岗位关联。"
         cursor = connection.execute("UPDATE job_application_intents SET status=?,detail=?,tab_id=COALESCE(?,tab_id),updated_at=? WHERE intent_id=?",
                                     (status, detail[:300], tab_id, datetime.now().isoformat(timespec="seconds"), intent_id))
         if cursor.rowcount != 1:
             raise ValueError("投递意图不存在，请重新从岗位机会启动。")
     return {"status": status, "detail": detail[:300]}
+
+
+def _normalize_job_title(value: str) -> str:
+    return " ".join(value.casefold().split())
 
 
 def load_user_capture_rules(path: Path, company_key: str) -> list[Any]:
@@ -443,6 +473,7 @@ def upsert_capture_applications(
             record_id = ""
             try:
                 source_id = _text(getattr(app, "source_id", None))
+                source_fingerprint = _capture_source_fingerprint(app)
                 candidates = connection.execute(
                     "SELECT * FROM applications WHERE company_key=? ORDER BY updated_at DESC, rowid DESC", (company_key,)
                 ).fetchall()
@@ -456,15 +487,33 @@ def upsert_capture_applications(
                     same_title = [candidate for candidate in candidates
                                   if candidate["job_title"].casefold() == title.casefold()
                                   and not _json_object(candidate["extra_data"]).get("source_id")]
-                    if len(same_title) > 1:
-                        raise ValueError("同公司同岗位存在多条记录且官网未提供可验证申请 ID，已跳过")
-                    row = same_title[0] if same_title else None
+                    if source_fingerprint:
+                        by_fingerprint = [candidate for candidate in same_title
+                                          if _json_object(candidate["extra_data"]).get("source_fingerprint") == source_fingerprint]
+                        if len(by_fingerprint) > 1:
+                            raise ValueError("本地投递指纹对应多条记录，已跳过以避免重绑身份")
+                        if by_fingerprint:
+                            row = by_fingerprint[0]
+                        else:
+                            legacy = [candidate for candidate in same_title
+                                      if not _json_object(candidate["extra_data"]).get("source_fingerprint")]
+                            if len(legacy) > 1:
+                                raise ValueError("同公司同岗位存在多条旧记录且无法验证本地匹配指纹，已跳过")
+                            row = legacy[0] if legacy else None
+                    else:
+                        legacy = [candidate for candidate in same_title
+                                  if not _json_object(candidate["extra_data"]).get("source_fingerprint")]
+                        if len(legacy) > 1:
+                            raise ValueError("同公司同岗位存在多条记录且缺少稳定匹配字段，已跳过")
+                        row = legacy[0] if legacy else None
                 title_changed = bool(row and row["job_title"] != title)
                 extra = _json_object(row["extra_data"]) if row else {}
                 app_extra = getattr(app, "extra", {})
                 if isinstance(app_extra, dict):
                     extra.update(app_extra)
                 extra.update({"source_id": getattr(app, "source_id", None), "capture_uuid": capture_uuid, "capture_host": capture_host})
+                if source_fingerprint:
+                    extra["source_fingerprint"] = source_fingerprint
                 record_id = row["record_uuid"] if row else str(uuid4())
                 _upsert_row(connection, {
                     "record_uuid": record_id,
@@ -513,14 +562,55 @@ def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
         applied_at = extra.get("applied_at") if isinstance(extra, dict) else None
         timestamp = _timestamp(applied_at)
         source_id = _text(getattr(app, "source_id", None))
-        # Stable application IDs keep same-title records separate. Legacy records
-        # without an ID retain the conservative company/title fallback.
-        key = (company_key, f"id:{source_id}" if source_id else f"title:{_text(getattr(app, 'job_title', None)).casefold()}")
+        source_fingerprint = _capture_source_fingerprint(app)
+        # Official IDs remain authoritative. A local fingerprint can distinguish
+        # no-ID records without pretending that a job ID is an application ID.
+        key = (company_key, f"id:{source_id}" if source_id else
+               f"fingerprint:{source_fingerprint}" if source_fingerprint else
+               f"title:{_text(getattr(app, 'job_title', None)).casefold()}")
         previous = selected_times.get(key)
         if key not in selected or (timestamp is not None and (previous is None or timestamp > previous)):
             selected[key] = app
             selected_times[key] = timestamp
     return list(selected.values())
+
+
+def _capture_source_fingerprint(app: Any) -> str | None:
+    extra = getattr(app, "extra", {})
+    if not isinstance(extra, dict):
+        return None
+    title = _text(getattr(app, "job_title", None)).casefold()
+    company = _text(getattr(app, "company", None)).casefold()
+    applied_at = _text(extra.get("applied_at"))
+    stable_job_fields: list[tuple[str, str]] = []
+    stable_keys = {"jobid", "positionid", "jobadid", "jobcode", "positioncode", "jobpostid", "applypositionid", "atspositionid"}
+
+    def visit(value: object, prefix: str = "") -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                name = str(key)
+                path = f"{prefix}.{name}" if prefix else name
+                normalized = "".join(char.lower() for char in name if char.isalnum())
+                parent = prefix.lower()
+                nested_job_id = normalized == "id" and any(token in parent for token in ("job", "position", "jobpost"))
+                if (normalized in stable_keys or nested_job_id) and isinstance(child, (str, int)) and not isinstance(child, bool):
+                    text = str(child).strip()
+                    if text:
+                        stable_job_fields.append((path, text))
+                visit(child, path)
+        elif isinstance(value, list):
+            for index, child in enumerate(value[:20]):
+                visit(child, f"{prefix}.{index}" if prefix else str(index))
+
+    visit(extra)
+    stable_job_fields = sorted(set(stable_job_fields))
+    if not title or not company or (not applied_at and not stable_job_fields):
+        return None
+    identity = json.dumps(
+        {"company": company, "title": title, "applied_at": applied_at, "job_fields": stable_job_fields},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 def _timestamp(value: Any) -> float | None:

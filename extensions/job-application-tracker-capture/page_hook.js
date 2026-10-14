@@ -57,14 +57,32 @@
 
     xhr.addEventListener("loadend", function () {
       const contentType = xhr.getResponseHeader("content-type") || "";
-      const text = typeof xhr.responseText === "string" ? xhr.responseText : "";
-      const parsedResponse = parseResponseBody(text, contentType, xhr.__jobExcelRequest?.url);
+      let text = "";
+      let bodySize = 0;
+      let parsedResponse;
+      try {
+        if (xhr.responseType === "json") {
+          parsedResponse = { value: xhr.response, status: xhr.response == null ? "empty" : "json" };
+          bodySize = xhr.response == null ? 0 : 1;
+        } else if (["arraybuffer", "blob"].includes(xhr.responseType)) {
+          const response = xhr.response;
+          bodySize = response instanceof Blob ? response.size : response?.byteLength || 0;
+          parsedResponse = { value: null, status: bodySize ? "binary" : "empty" };
+        } else {
+          text = typeof xhr.responseText === "string" ? xhr.responseText : "";
+          bodySize = text.length;
+          parsedResponse = parseResponseBody(text, contentType, xhr.__jobExcelRequest?.url);
+        }
+      } catch {
+        parsedResponse = { value: null, status: "unavailable" };
+      }
       emitCapture({
         ...request,
         responseStatus: xhr.status,
         responseContentType: contentType,
         responseJson: sanitizeStructuredData(parsedResponse.value),
         responseBodyCaptured: true,
+        responseBodySize: bodySize,
         responseParseStatus: parsedResponse.status,
         capturedAt: startedAt,
       });
@@ -120,6 +138,7 @@
       responseContentType: contentType,
       responseJson: sanitizeStructuredData(parsedResponse.value),
       responseBodyCaptured: true,
+      responseBodySize: text.length,
       responseParseStatus: parsedResponse.status,
       capturedAt,
     });
@@ -205,6 +224,7 @@
 
   function parseResponseBody(text, contentType, requestUrl = "") {
     const trimmed = String(text || "").trimStart();
+    if (!trimmed.trim()) return { value: null, status: "empty" };
     const looksJson = /json/i.test(contentType) || trimmed.startsWith("{") || trimmed.startsWith("[");
     const value = parseJsonIfPossible(text, contentType, requestUrl);
     if (value !== undefined) return { value, status: "json" };

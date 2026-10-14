@@ -3,8 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from openpyxl import Workbook, load_workbook
-from urllib.error import HTTPError
 
 from jat.capture import applications_from_capture
 from jat.capture import load_capture
@@ -12,12 +10,11 @@ from jat.capture.discovery import discover_candidates
 from jat.capture.importer import session_payload_from_capture
 from jat.core.models import RawApplication
 from jat.core.response import classify_response
+from jat.capture.diagnostics import inspect_responses
+from jat.executor import operation
 from jat.storage import connect_database, upsert_capture_applications
-from jat.progress import build_default_registry
 from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, query_exception
-from jat.core.models import ApplicationEndpointConfig, SessionConfig
 from jat.executor import DiagnosticError
-from jat.sync.workbook import ExcelColumns, sync_workbook
 
 
 CAPTURE_SAMPLES = sorted((Path(__file__).parents[1] / "config" / "captures").glob("*.json"))
@@ -29,16 +26,59 @@ CAPTURE_SAMPLES = sorted((Path(__file__).parents[1] / "config" / "captures").glo
         ({"responseStatus": 401, "responseJson": {"message": "please login"}}, "http_error"),
         ({"responseStatus": 200, "responseParseStatus": "non_json", "responseBodyCaptured": True}, "non_json"),
         ({"responseStatus": 200, "responseParseStatus": "invalid_json", "responseBodyCaptured": True}, "invalid_json"),
+        ({"responseStatus": 200, "responseParseStatus": "binary", "responseBodyCaptured": True, "responseBodySize": 128}, "non_json"),
         ({"responseStatus": 200, "responseJson": {"code": 401, "message": "未登录"}}, "login_invalid"),
         ({"responseStatus": 200, "responseJson": {"code": 403, "message": "无权限"}}, "permission_denied"),
         ({"responseStatus": 200, "responseJson": {"code": -1, "message": "page不能为空"}}, "required_field_missing"),
         ({"responseStatus": 200, "responseJson": {"code": 0, "data": []}}, "valid"),
         ({"responseStatus": 200, "responseJson": {"data": None}}, "undetermined"),
         ({"responseStatus": 200, "responseJson": {"data": {"unexpected": []}}}, "valid"),
+        ({"responseStatus": 201, "responseJson": {"data": []}}, "http_error"),
+        ({"responseStatus": 200, "responseBodyCaptured": True, "responseJson": "  "}, "missing_response"),
     ],
 )
 def test_response_classifier_distinguishes_failure_empty_and_shape(request_case: dict[str, object], expected: str) -> None:
     assert classify_response(request_case)["kind"] == expected
+
+
+def test_query_availability_is_independent_from_business_and_parse_classification() -> None:
+    unknown_nonempty = classify_response({"responseStatus": 200, "responseJson": {}})
+    business_rejected = classify_response({"responseStatus": 200, "responseJson": {"code": "FAIL", "data": []}})
+    wrong_status = classify_response({"responseStatus": 204, "responseJson": []})
+    unreadable_nonempty = classify_response({
+        "responseStatus": 200, "responseBodyCaptured": True, "responseParseStatus": "invalid_json",
+    })
+    encrypted_binary = classify_response({
+        "responseStatus": 200, "responseBodyCaptured": True, "responseParseStatus": "binary", "responseBodySize": 128,
+    })
+
+    assert unknown_nonempty["query_available"] is True
+    assert unknown_nonempty["kind"] == "valid"
+    assert business_rejected["query_available"] is True
+    assert business_rejected["kind"] == "business_rejected"
+    assert wrong_status["query_available"] is False
+    assert wrong_status["kind"] == "http_error"
+    assert unreadable_nonempty["query_available"] is True
+    assert unreadable_nonempty["kind"] == "invalid_json"
+    assert encrypted_binary["query_available"] is True
+    assert encrypted_binary["kind"] == "non_json"
+    assert encrypted_binary["response_type"] == "binary"
+
+
+def test_missing_body_warning_ignores_unrelated_resume_resources(tmp_path: Path) -> None:
+    payload = {"requests": [
+        {"url": "https://talent.baidu.com/resume/attachment/list", "method": "GET",
+         "responseStatus": 200, "responseParseStatus": "body_not_captured"},
+        {"url": "https://talent.baidu.com/resume/deliver/list/new", "method": "GET",
+         "responseStatus": 200, "responseParseStatus": "body_not_captured"},
+    ]}
+
+    with operation(feature="capture", name="inspect", directory=tmp_path) as batch:
+        inspect_responses(payload)
+
+    missing_body = [event for event in batch.events if event.code == "capture.RESPONSE_BODY_MISSING"]
+    assert len(missing_body) == 1
+    assert missing_body[0].evidence["request_index"] == 1
 
 
 def test_required_request_field_diagnostic_names_confirmed_field(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,30 +193,31 @@ def test_same_title_with_distinct_application_ids_keeps_stable_record_uuids(tmp_
     assert all(row[2] == "Acme Renamed" for row in after)
 
 
-def test_live_http_failure_preserves_progress_query_time_and_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    workbook_path = tmp_path / "applications.xlsx"
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.append(["公司", "岗位", "官网进度", "同步状态", "上次同步", "__row_uuid", "__company_key"])
-    sheet.append(["快手", "平台研发", "历史面试中", "已同步", "2026-10-01 12:00:00", "row-1", "kuaishou"])
-    workbook.save(workbook_path)
+def test_missing_official_ids_use_local_fingerprint_without_faking_source_id(tmp_path: Path) -> None:
+    db = tmp_path / "applications.sqlite3"
+    records = [
+        RawApplication(company="acmejobs", job_title="Platform Engineer", raw_status="官网查看", extra={
+            "applied_at": "2026-10-01T10:00:00+00:00", "jobId": "job-1",
+        }),
+        RawApplication(company="acmejobs", job_title="Platform Engineer", raw_status="官网查看", extra={
+            "applied_at": "2026-10-02T10:00:00+00:00", "jobId": "job-1",
+        }),
+    ]
 
-    def fail_request(request: object, timeout: int) -> object:
-        raise HTTPError("https://campus.kuaishou.cn/api/application/list", 401, "Unauthorized", {}, None)
+    assert upsert_capture_applications(db, records, company_label="Acme", capture_uuid="capture-1", capture_host="jobs.acme.test") == (2, 0)
+    with connect_database(db) as connection:
+        first = connection.execute(
+            "SELECT record_uuid, json_extract(extra_data, '$.source_id'), json_extract(extra_data, '$.source_fingerprint') "
+            "FROM applications ORDER BY json_extract(extra_data, '$.source_fingerprint')"
+        ).fetchall()
+    assert len(first) == 2
+    assert all(row[1] is None and row[2] for row in first)
 
-    monkeypatch.setattr("urllib.request.urlopen", fail_request)
-    sync_workbook(
-        workbook_path, sheet_name=None, registry=build_default_registry(),
-        sessions={"kuaishou": SessionConfig(
-            company="kuaishou", enabled=True, base_url="https://campus.kuaishou.cn",
-            headers={"authorization": "Bearer local"}, applications=ApplicationEndpointConfig(
-                method="GET", url="/api/application/list", items_path="data.list",
-                job_title_path="jobName", status_path="status", id_path="id"))},
-        columns=ExcelColumns(), active_query=True,
-    )
-    result = load_workbook(workbook_path, data_only=True)
-    row = next(result.active.iter_rows(min_row=2, values_only=True))
-    assert row[2] == "历史面试中"
-    assert row[4] == "2026-10-01 12:00:00"
-    assert row[5] == "row-1"
-    assert row[6] == "kuaishou"
+    assert upsert_capture_applications(db, records, company_label="Acme", capture_uuid="capture-2", capture_host="jobs.acme.test") == (2, 0)
+    with connect_database(db) as connection:
+        after = connection.execute(
+            "SELECT record_uuid FROM applications ORDER BY json_extract(extra_data, '$.source_fingerprint')"
+        ).fetchall()
+    assert [row[0] for row in first] == [row[0] for row in after]
+
+

@@ -8,105 +8,20 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from jat.dashboard import _build_handler, _is_local_client_address, read_jd_matches, read_opportunities, read_table
-from jat.dashboard.data import update_company_label
+from jat.dashboard import _build_handler, _is_local_client_address, read_opportunities
 from jat.dashboard.page import html_page
-from jat.core.models import ExcelColumns
 
 
-def test_dashboard_read_table_returns_default_headers_when_workbook_is_missing(tmp_path: Path) -> None:
-    table = read_table(tmp_path / "progress.xlsx", sheet_name=None)
-
-    assert table == {
-        "exists": False,
-        "sheet": "",
-        "headers": ["公司", "岗位", "官网进度", "上次同步", "同步状态"],
-        "rows": [],
-    }
 
 
-def test_dashboard_read_jd_matches_returns_matches(tmp_path: Path) -> None:
-    path = tmp_path / "jd_matches.json"
-    path.write_text(
-        json.dumps(
-            [
-                {
-                    "company": "kuaishou",
-                    "company_label": "快手",
-                    "applied_title": "AI Agent 全栈工程师-音视频方向",
-                    "status": "matched_exact",
-                }
-            ],
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    payload = read_jd_matches(path)
-
-    assert payload["exists"] is True
-    assert payload["matches"][0]["company_label"] == "快手"
 
 
-def test_dashboard_update_company_label_writes_progress_workbook(tmp_path: Path) -> None:
-    workbook_path = tmp_path / "progress.xlsx"
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.append(["公司", "岗位"])
-    sheet.append(["jobs.bilibili.com", "研发工程师"])
-    workbook.save(workbook_path)
-
-    update_company_label(
-        excel_path=workbook_path,
-        sheet_name=None,
-        row_index=0,
-        company_label="哔哩哔哩",
-        columns=ExcelColumns(job_title="岗位"),
-    )
-
-    updated = load_workbook(workbook_path)
-    assert updated.active.cell(row=2, column=1).value == "哔哩哔哩"
 
 
-def test_dashboard_read_table_maps_dewu_numeric_status(tmp_path: Path) -> None:
-    workbook_path = tmp_path / "progress.xlsx"
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.append(["公司", "岗位", "官网进度", "上次同步", "同步状态"])
-    sheet.append(["得物", "AI研发工程师", 0, "", "已同步"])
-    workbook.save(workbook_path)
-
-    table = read_table(workbook_path, sheet_name=None)
-
-    assert table["rows"][0][2] == "已投递"
 
 
-def test_dashboard_read_table_hides_internal_binding_columns(tmp_path: Path) -> None:
-    workbook_path = tmp_path / "progress.xlsx"
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.append(["公司", "岗位", "官网进度", "__row_uuid", "__capture_uuid", "__company_key", "__capture_host"])
-    sheet.append(["小米", "AI Agent", "未找到进度", "row-1", "capture-1", "xiaomi-jobs-f-mioffice-cn", "xiaomi.jobs.f.mioffice.cn"])
-    workbook.save(workbook_path)
-
-    table = read_table(workbook_path, sheet_name=None)
-
-    assert table["headers"] == ["公司", "岗位", "官网进度"]
-    assert table["rows"] == [["小米", "AI Agent", "未找到进度"]]
 
 
-def test_dashboard_read_table_hides_future_internal_columns(tmp_path: Path) -> None:
-    workbook_path = tmp_path / "progress.xlsx"
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.append(["公司", "岗位", "__capture_uuid", "__future_internal"])
-    sheet.append(["小米", "AI Agent", "capture-1", "debug"])
-    workbook.save(workbook_path)
-
-    table = read_table(workbook_path, sheet_name=None)
-
-    assert table["headers"] == ["公司", "岗位"]
-    assert table["rows"] == [["小米", "AI Agent"]]
 
 
 def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Path) -> None:
@@ -153,63 +68,19 @@ def test_dashboard_progress_table_is_paginated() -> None:
     assert 'tablePageStatus.textContent = `第 ${Math.min(tablePage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)} 页`;' in page
 
 
-def test_dashboard_sync_endpoint_initializes_progress_workbook(tmp_path: Path) -> None:
-    workbook_path = tmp_path / "progress.xlsx"
-    handler = _build_handler(
-        excel_path=workbook_path,
-        sheet_name=None,
-        sessions_path=tmp_path / "config" / "sessions.toml",
-        captures_dir=tmp_path / "config" / "captures",
-        jd_matches_path=tmp_path / "config" / "jd_matches.json",
-        jd_categories_path=tmp_path / "config" / "jd_categories.json",
-        llm_config_path=tmp_path / "config" / "llm.toml",
-        opportunities_path=None,
-        opportunities_sheet=None,
-        columns=ExcelColumns(),
-    )
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    try:
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{server.server_port}/api/sync",
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:
-            result = json.loads(response.read().decode("utf-8"))
-
-        assert result["ok"] is True
-        assert result["summary"]["rows_seen"] == 0
-        assert result["table"]["headers"] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
-        assert result["jd_matches"] == {"exists": False, "matches": []}
-        assert workbook_path.exists()
-
-        workbook = load_workbook(workbook_path)
-        sheet = workbook.active
-        headers = [cell.value for cell in sheet[1]]
-        assert headers[:5] == ["公司", "岗位", "官网进度", "上次同步", "同步状态"]
-        assert "__row_uuid" in headers
-        assert "__capture_uuid" in headers
-        assert "__company_key" in headers
-        assert "__capture_host" in headers
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_dashboard_opportunities_endpoint_returns_empty_when_unconfigured(tmp_path: Path) -> None:
     handler = _build_handler(
-        excel_path=tmp_path / "progress.xlsx",
-        sheet_name=None,
+        database_path=tmp_path / "applications.sqlite3",
         sessions_path=tmp_path / "config" / "sessions.toml",
         captures_dir=tmp_path / "config" / "captures",
-        jd_matches_path=tmp_path / "config" / "jd_matches.json",
         jd_categories_path=tmp_path / "config" / "jd_categories.json",
         llm_config_path=tmp_path / "config" / "llm.toml",
         opportunities_path=None,
         opportunities_sheet=None,
-        columns=ExcelColumns(),
+        job_catalog_path=tmp_path / "config" / "job_catalog.json",
+        job_marks_path=tmp_path / "config" / "job_marks.json",
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -267,16 +138,15 @@ def test_dashboard_categories_endpoint_returns_cached_categories(tmp_path: Path)
         encoding="utf-8",
     )
     handler = _build_handler(
-        excel_path=tmp_path / "progress.xlsx",
-        sheet_name=None,
+        database_path=tmp_path / "applications.sqlite3",
         sessions_path=config_dir / "sessions.toml",
         captures_dir=config_dir / "captures",
-        jd_matches_path=config_dir / "jd_matches.json",
         jd_categories_path=config_dir / "jd_categories.json",
         llm_config_path=config_dir / "llm.toml",
         opportunities_path=None,
         opportunities_sheet=None,
-        columns=ExcelColumns(),
+        job_catalog_path=config_dir / "job_catalog.json",
+        job_marks_path=config_dir / "job_marks.json",
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

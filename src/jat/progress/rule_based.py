@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin
 
 from jat.core.models import RawApplication, SessionConfig
+from jat.core.timestamps import normalize_timestamp
 from jat.progress.base import AdapterSessionError
 from jat.executor import DiagnosticError, record_issue, record_step, stage
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
@@ -95,7 +96,7 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
             continue
 
         extra = dict(item)
-        applied_at = _first_string_at_path(item, _candidate_paths(endpoint.applied_at_path, endpoint.applied_at_paths))
+        applied_at = normalize_timestamp(_first_value_at_path(item, _candidate_paths(endpoint.applied_at_path, endpoint.applied_at_paths)))
         if applied_at:
             extra["applied_at"] = applied_at
 
@@ -103,7 +104,7 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
             item,
             _candidate_paths(endpoint.status_path, endpoint.status_paths),
             endpoint.status_map,
-        ) or "UNKNOWN"
+        ) or "官网查看"
         title = _first_string_at_path(item, _candidate_paths(endpoint.job_title_path, endpoint.job_title_paths))
         with stage("field_validation", company=session.company):
             if not title:
@@ -241,6 +242,14 @@ def _first_string_at_path(value: object, paths: tuple[str, ...]) -> str | None:
     return None
 
 
+def _first_value_at_path(value: object, paths: tuple[str, ...]) -> object:
+    for path in paths:
+        result = _get_path(value, path)
+        if result is not None and result != "":
+            return result
+    return None
+
+
 def _first_status_at_path(
     value: object,
     paths: tuple[str, ...],
@@ -278,6 +287,13 @@ def _mapped_status(value: object, status_map: dict[str, str], path: str | None =
     mapped = status_map.get(status)
     if mapped:
         return mapped
+    if status.isdigit() and (path or "").lower().split(".")[-1] in {"stage_id", "stageid"}:
+        return "官网查看"
+    numeric_fallback = status_map.get("__numeric__")
+    if status.isdigit() and numeric_fallback:
+        return numeric_fallback
+    if status.isdigit():
+        return "官网查看"
     if _looks_like_unmapped_identifier(status, path):
         return None
     return status

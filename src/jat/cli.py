@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import threading
 from pathlib import Path
 
 from jat.capture import applications_from_capture, capture_path, inspect_capture, load_capture
@@ -30,6 +31,26 @@ def main() -> None:
         print(f"Exported: {args.output}")
         return
     if getattr(args, "command", None) == "dashboard":
+        run_dashboard_from_args(args)
+        return
+    if getattr(args, "command", None) == "start":
+        helper_args = argparse.Namespace(
+            host=args.helper_host,
+            port=args.helper_port,
+            sessions=args.sessions,
+            database=args.database,
+            no_auto_ingest=False,
+            llm_config=args.llm_config,
+            token=None,
+        )
+        helper_thread = threading.Thread(
+            target=run_session_helper_from_args,
+            args=(helper_args,),
+            name="session-helper",
+            daemon=True,
+        )
+        helper_thread.start()
+        print(f"Session helper starting at http://{args.helper_host}:{args.helper_port}")
         run_dashboard_from_args(args)
         return
     if getattr(args, "command", None) == "collect-jds":
@@ -117,6 +138,22 @@ def parse_args() -> argparse.Namespace:
         default=Path("config") / "sessions.toml",
         help="Path to local session/cookie config.",
     )
+
+    start = subparsers.add_parser(
+        "start",
+        help="Run the Dashboard and session helper together.",
+    )
+    start.add_argument("--host", default="127.0.0.1", help="Dashboard bind host. Keep the default for safety.")
+    start.add_argument("--port", type=int, default=8770, help="Dashboard port.")
+    start.add_argument("--helper-host", default="127.0.0.1", help="Helper bind host. Keep the default for safety.")
+    start.add_argument("--helper-port", type=int, default=8765, help="Helper port.")
+    start.add_argument("--database", type=Path, default=DEFAULT_DATABASE_PATH, help="统一应用数据库路径。")
+    start.add_argument("--sessions", type=Path, default=Path("config") / "sessions.toml", help="Path to local session/cookie config.")
+    start.add_argument("--captures-dir", type=Path, default=Path("config") / "captures", help="Directory containing manual-query capture files.")
+    start.add_argument("--jd-categories", type=Path, default=DEFAULT_JD_DIR / "jd_categories.json", help="Path to cached JD category analysis.")
+    start.add_argument("--llm-config", type=Path, default=Path("config") / "llm.toml", help="Path to local LLM config. Environment variables override this file.")
+    start.add_argument("--opportunities-excel", type=Path, default=None, help="Optional legacy opportunity workbook.")
+    start.add_argument("--opportunities-sheet", default="27秋招正式批+提前批", help="Worksheet name for the industry opportunity panel.")
     dashboard.add_argument(
         "--captures-dir",
         type=Path,

@@ -342,6 +342,18 @@ def import_capture(payload: dict[str, Any], snapshot_path: Path) -> dict[str, An
         if not company:
             continue
         stable = next((str(record[k]) for k in ("recordId", "record_id", "rowId", "row_id", "id") if record.get(k) not in (None, "")), "")
+        source_updated_at = next((
+            _raw_text(record[key]) for key in (
+                "updated_at", "updatedAt", "updated_time", "update_time", "updateTime",
+                "created_at", "createdAt", "created_time", "modified_time", "last_modified_time",
+                "lastModifiedTime", "创建时间", "更新时间", "发布时间", "发布日期", "更新日期",
+            ) if record.get(key) not in (None, "")
+        ), "")
+        if not source_updated_at:
+            source_updated_at = next((
+                _clean(raw[key]) for key in ("更新时间", "更新日期", "发布时间", "发布日期", "创建时间")
+                if _clean(raw.get(key))
+            ), "")
         unique_jobs: dict[str, str] = {}
         for job in _split_jobs(jobs):
             unique_jobs.setdefault(_norm(job), job)
@@ -360,7 +372,7 @@ def import_capture(payload: dict[str, Any], snapshot_path: Path) -> dict[str, An
                         prior_matches.append(str(old_id))
                 if len(prior_matches) == 1:
                     identity = prior_matches[0]
-            rows.append({"id": identity, "company": company, "industry": _clean(raw.get("所在行业", "")), "type": _clean(raw.get("招聘类型", "")), "job": job, "location": _clean(raw.get("工作地点", "")), "apply_url": _clean(raw.get("内推链接", "")), "referral": _clean(raw.get("内推码", "")), "note": _clean(raw.get("备注", "")), "written_test": _clean(raw.get("笔试时间表", "")), "deadline": _clean(raw.get("截止日期", "")), "contact": _clean(raw.get("对接人", "")), "raw": raw})
+            rows.append({"id": identity, "company": company, "industry": _clean(raw.get("所在行业", "")), "type": _clean(raw.get("招聘类型", "")), "job": job, "location": _clean(raw.get("工作地点", "")), "apply_url": _clean(raw.get("内推链接", "")), "referral": _clean(raw.get("内推码", "")), "note": _clean(raw.get("备注", "")), "written_test": _clean(raw.get("笔试时间表", "")), "deadline": _clean(raw.get("截止日期", "")), "contact": _clean(raw.get("对接人", "")), "source_updated_at": source_updated_at, "raw": raw})
     if not rows:
         report = _capture_report_data(requests)
         _atomic_json(snapshot_path.with_name("job_catalog_capture_report.json"), report)

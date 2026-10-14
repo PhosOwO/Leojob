@@ -468,7 +468,7 @@ def test_applications_from_capture_extracts_delivery_list_shape() -> None:
 
     assert len(applications) == 1
     assert applications[0].job_title == "AI Agent开发工程师-Java方向"
-    assert applications[0].raw_status == "已投递"
+    assert applications[0].raw_status == "官网查看"
     assert applications[0].source_id == "7685793332098943278"
 
 

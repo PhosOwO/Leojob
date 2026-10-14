@@ -22,7 +22,8 @@ from jat.resume.job_digest import read_job_digests
 from jat.storage import database_session, export_workbook, list_applications
 
 def read_database_table(database_path: Path, sessions_path: Path | None = None) -> dict[str, object]:
-    records = _latest_application_per_company(list_applications(database_path))
+    all_records = list_applications(database_path)
+    records = _latest_application_per_company(all_records)
     headers = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
     try:
         sessions = load_session_configs(sessions_path) if sessions_path else {}
@@ -34,6 +35,11 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
     company_keys: list[str] = []
     row_uuids: list[str] = []
     query_enabled: list[bool] = []
+    history_counts: list[int] = []
+    counts: dict[str, int] = {}
+    for item in all_records:
+        key = normalize_company_key(str(item.get("company_key") or ""))
+        counts[key or f"record:{item.get('record_uuid')}"] = counts.get(key or f"record:{item.get('record_uuid')}", 0) + 1
     for record in records:
         company_key = str(record.get("company_key") or "")
         company = str(record.get("company") or "")
@@ -62,10 +68,22 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         row_uuids.append(str(record.get("record_uuid") or ""))
         site_urls.append(_session_login_url(session) or _site_url(company_key, "", company))
         query_enabled.append(configured)
+        history_counts.append(counts.get(normalize_company_key(company_key) or f"record:{record.get('record_uuid')}", 1))
+    histories: dict[str, list[dict[str, str]]] = {}
+    for item in all_records:
+        key = normalize_company_key(str(item.get("company_key") or ""))
+        key = key or f"record:{item.get('record_uuid')}"
+        histories.setdefault(key, []).append({
+            "company": str(item.get("company") or ""),
+            "job_title": str(item.get("job_title") or ""),
+            "official_progress": _display_official_progress(item.get("official_progress")),
+            "record_uuid": str(item.get("record_uuid") or ""),
+            "company_key": str(item.get("company_key") or ""),
+        })
     return {
         "exists": True, "sheet": "applications", "headers": headers, "rows": rows,
         "site_urls": site_urls, "company_keys": company_keys, "row_uuids": row_uuids,
-        "query_enabled": query_enabled,
+        "query_enabled": query_enabled, "history_counts": history_counts, "histories": histories,
     }
 
 

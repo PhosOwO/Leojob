@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from jat.core.models import RawApplication
+from jat.core.timestamps import normalize_timestamp
 from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
 from jat.core.response import classify_response
@@ -188,22 +189,26 @@ def applications_from_rule(
         title = _first_string_at_path(item, _candidate_paths(rule.job_title_path, rule.job_title_paths))
         status = _first_status_at_path(item, _candidate_paths(rule.status_path, rule.status_paths), rule.status_map)
         identity = _first_string_at_path(item, _candidate_paths(rule.id_path, rule.id_paths))
-        if not title or not status or (rule.id_path and not identity):
+        if not title or (rule.id_path and not identity):
             skipped += 1
-            issue = "JOB_FIELD_MISSING" if not title else "STATUS_FIELD_MISSING" if not status else "APPLICATION_ID_MISSING"
+            issue = "JOB_FIELD_MISSING" if not title else "APPLICATION_ID_MISSING"
             if diagnostics:
                 record_issue(ISSUES.get(issue, ISSUES["RECORDS_PARTIALLY_PARSED"]), company=rule.company,
                              evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path,
                                        "items_path": rule.items_path})
             continue
+        # A missing or opaque progress value does not invalidate an otherwise
+        # identifiable application record. Keep the record and link users to its
+        # personal application page instead of dropping it or inventing a stage.
+        status = status or "官网查看"
         request_index = next((index for index, value in enumerate(capture.get("requests", [])) if value is request), -1)
         extra = dict(item)
         extra["_capture_evidence"] = {"request_index": request_index,
             "request_id": request.get("requestId") or request.get("captureId") or "",
             "items_path": rule.items_path, "job_title_path": rule.job_title_path,
             "status_path": rule.status_path, "id_path": rule.id_path or "",
-            "applied_at_path": rule.applied_at_path or ""}
-        applied_at = _first_string_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths))
+            "applied_at_path": rule.applied_at_path or "", "rule_source": rule.source}
+        applied_at = normalize_timestamp(_first_value_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths)))
         if applied_at:
             extra["applied_at"] = applied_at
         applications.append(
@@ -467,11 +472,16 @@ def _mapped_status(value: object, status_map: dict[str, str] | None, path: str |
     status = _optional_string(value)
     if not status:
         return None
-    if status == "0":
-        return "已投递"
     mapped = (status_map or {}).get(status)
     if mapped:
         return mapped
+    if status.isdigit() and (path or "").lower().split(".")[-1] in {"stage_id", "stageid"}:
+        return "官网查看"
+    numeric_fallback = (status_map or {}).get("__numeric__")
+    if status.isdigit() and numeric_fallback:
+        return numeric_fallback
+    if status.isdigit():
+        return "官网查看"
     if _looks_like_unmapped_identifier(status, path):
         return None
     return status

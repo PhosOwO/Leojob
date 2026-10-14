@@ -17,7 +17,6 @@ assets/*.sqlite
 assets/*.db
 !assets/.gitkeep
 .pytest/
-.pytest-tmp/
 .venv/
 *.tgz
 *.pyc

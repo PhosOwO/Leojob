@@ -326,6 +326,8 @@ async function openSiteAndCapture(message, sender) {
     [autoSessionKey(tabId)]: {
       company: companyKey,
       companyLabel: companyInfo.label,
+      provider: companyInfo.provider,
+      mode: companyInfo.mode,
       siteUrl: siteUrl.origin
     },
     [autoDashboardKey(tabId)]: sender.tab.id,
@@ -459,6 +461,7 @@ async function handlePageCapturedRequest(tabId, payload) {
     responseJson: payload?.responseJson === undefined ? null : sanitizeStructuredData(payload.responseJson),
     responseCaptured: true,
     responseBodyCaptured: payload?.responseBodyCaptured === true,
+    responseBodySize: Number.isFinite(Number(payload?.responseBodySize)) ? Number(payload.responseBodySize) : null,
     responseParseStatus: payload?.responseParseStatus || "",
     capturedAt: payload?.capturedAt || new Date().toISOString()
   });
@@ -563,9 +566,7 @@ function isJobCatalogCaptureRequest(request) {
 function isRelevantAutoCaptureResponse(payload) {
   const status = Number(payload?.responseStatus || 0);
   if (status && (status < 200 || status >= 300)) return false;
-  if (payload?.responseParseStatus === "non_json" || payload?.responseParseStatus === "invalid_json") return false;
-  const contentType = String(payload?.responseContentType || "");
-  if (payload?.responseJson === undefined && !/json/i.test(contentType)) return false;
+  if (["empty", "unavailable", "network_error"].includes(payload?.responseParseStatus)) return false;
   let path = "";
   try { path = new URL(payload.url || "").pathname.toLowerCase(); } catch {}
   return isPersonalApplicationUrl(path);
@@ -575,7 +576,7 @@ function isPersonalApplicationUrl(value) {
   let path = String(value || "").toLowerCase();
   try { path = new URL(path).pathname.toLowerCase(); } catch {}
   if (/recommend|position\/list|job\/list|hotjob|login|captcha|search\/(?:position|job|recommend)/.test(path)) return false;
-  return /my.?apply|(?:apply|application|deliver|delivery).*(?:record|list|query|find|process)|(?:record|list|query|find|process).*(?:apply|application|deliver)/.test(path);
+  return /my.?apply|personal[-_/]?center.*applications?|(?:apply|application|deliver|delivery).*(?:record|list|query|find|process)|(?:record|list|query|find|process).*(?:apply|application|deliver)/.test(path);
 }
 
 function scheduleAutoCaptureImport(tabId, delay = AUTO_CAPTURE_IDLE_MS) {
@@ -735,7 +736,10 @@ async function importCapture(message) {
       ? applicationsFound > 0
         ? `解析出 ${applicationsFound} 条候选记录；数据库确认写入 ${databaseRowsWritten} 条。${result.summary?.message || ""}${result.summary?.diagnostics_saved === false ? "（诊断日志未能保存）" : ""}`
         : `${result.summary?.message || (ok ? "数据库已更新" : "本地已接收，但数据库或会话处理未成功")}${result.summary?.diagnostics_saved === false ? "（诊断日志未能保存）" : ""}`
-      : response.status === 401 ? "请重新连接本地助手" : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行");
+      : response.status === 401 ? "本地助手拒绝连接凭据，请重新连接本地助手"
+        : response.status >= 400
+          ? `本地助手已收到捕获，但导入失败（HTTP ${response.status}）；诊断编号 ${result.diagnostics_id || "未提供"}`
+          : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行");
     const isWarning = !ok || result.summary?.diagnostics_saved === false
       || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
     if (ok) {
@@ -859,7 +863,26 @@ function normalizeLocalPath(value) {
 async function buildCapture(tabId, pageUrl) {
   const tabUrl = new URL(pageUrl);
   const catalog = await loadCatalog();
-  const companyInfo = detectCompany(tabUrl, catalog) || companyFromHost(tabUrl);
+  const detectedCompany = detectCompany(tabUrl, catalog);
+  const autoSessionValues = await chrome.storage.session.get(autoSessionKey(tabId));
+  const autoSession = autoSessionValues[autoSessionKey(tabId)];
+  let companyInfo;
+  if (autoSession?.company) {
+    companyInfo = {
+      company: autoSession.company,
+      label: autoSession.companyLabel || detectedCompany?.label || companyFromHost(tabUrl).label,
+      provider: autoSession.provider || detectedCompany?.provider || null,
+      mode: autoSession.mode || detectedCompany?.mode || "capture"
+    };
+  } else if (detectedCompany?.company) {
+    companyInfo = detectedCompany;
+  } else {
+    companyInfo = {
+      ...companyFromHost(tabUrl),
+      provider: detectedCompany?.provider || null,
+      mode: detectedCompany?.mode || "capture"
+    };
+  }
   const requests = await getCaptureRequests(tabId);
   const intentValues = await chrome.storage.session.get(autoIntentKey(tabId));
   await diagnosticQueue;
@@ -893,6 +916,7 @@ async function buildCapture(tabId, pageUrl) {
       responseJson: request.responseJson === undefined ? null : request.responseJson,
       responseCaptured: request.responseCaptured === true,
       responseParseStatus: request.responseParseStatus || "",
+      responseBodySize: Number.isFinite(Number(request.responseBodySize)) ? Number(request.responseBodySize) : null,
       capturedAt: request.capturedAt || null
     }))
   };
@@ -1025,9 +1049,16 @@ function requestIdentity(entry) {
 }
 
 function mergeRequestEntries(left, right) {
-  const responseJson = right.responseJson === undefined ? left.responseJson : right.responseJson;
-  const responseStatus = right.responseStatus === undefined ? left.responseStatus : right.responseStatus;
-  const responseContentType = right.responseContentType === undefined ? left.responseContentType : right.responseContentType;
+  const rightHasResponseBody = right.responseBodyCaptured === true
+    || ["json", "invalid_json", "non_json", "binary", "empty"].includes(right.responseParseStatus);
+  const responseJson = right.responseJson === undefined
+    ? left.responseJson
+    : right.responseJson !== null || rightHasResponseBody ? right.responseJson : left.responseJson;
+  const responseStatus = right.responseStatus == null ? left.responseStatus : right.responseStatus;
+  const responseContentType = right.responseContentType || left.responseContentType || "";
+  const responseParseStatus = right.responseParseStatus === "body_not_captured" && left.responseParseStatus
+    ? left.responseParseStatus
+    : right.responseParseStatus || left.responseParseStatus || "";
   return {
     ...left,
     ...right,
@@ -1043,6 +1074,6 @@ function mergeRequestEntries(left, right) {
     responseContentType,
     responseJson,
     responseCaptured: right.responseCaptured === true || left.responseCaptured === true,
-    responseParseStatus: right.responseParseStatus || left.responseParseStatus || ""
+    responseParseStatus
   };
 }

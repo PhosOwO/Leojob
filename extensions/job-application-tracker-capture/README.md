@@ -15,18 +15,10 @@ Chrome 扩展页中看到 Tracker 图标后，安装完成。更新项目代码�
 
 ## 每次同步
 
-保持两个终端窗口运行：
-
-**窗口一：Dashboard**
+在一个 PowerShell 窗口同时启动 Dashboard 和本地 helper：
 
 ```powershell
-.\.venv\Scripts\job-application-tracker.exe dashboard
-```
-
-**窗口二：本地 helper**
-
-```powershell
-.\.venv\Scripts\job-application-tracker.exe session-helper
+.\.venv\Scripts\job-application-tracker.exe start
 ```
 
 然后在 Chrome 打开 Tracker Dashboard：
@@ -46,7 +38,7 @@ Dashboard 与 helper 必须使用同一个数据库；从同一个项目目录�
 
 | 情况                             | 处理方法                                                                 |
 | -------------------------------- | ------------------------------------------------------------------------ |
-| 提示 helper 不可用               | 确认第二个终端仍在运行 `session-helper`。                                |
+| 提示 helper 不可用               | 确认运行 `start` 的终端仍在运行，并检查 `.logs/` 中的本机诊断。          |
 | 没有捕获到请求                   | 在个人投递记录页重新捕获；普通职位列表不会提供个人投递记录。             |
 | 未识别到个人记录或接口结构变化   | 弹窗会清空旧请求并自动重新捕获；刷新或重新进入个人记录页后再停止并保存。 |
 | 部分记录失败或数据库写入失败     | 原请求会保留；修复数据或配置后可点「重新保存」，排查时查看 `.logs/`。    |

@@ -23,3 +23,7 @@ where = ["src"]
 "jat.company" = ["catalog.json"]
 "jat.capture" = ["rules.builtin.json"]
 
+[tool.pytest.ini_options]
+addopts = "--basetemp=.pytest/tmp"
+cache_dir = ".pytest/cache"
+

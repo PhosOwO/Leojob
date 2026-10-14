@@ -7,6 +7,7 @@ from typing import TypedDict
 
 class ResponseClassification(TypedDict, total=False):
     kind: str
+    query_available: bool
     business_code: str | int | float | None
     required_field: str
     http_status: int | None
@@ -21,7 +22,7 @@ _SUCCESS_CODES = {"0", "200", "OK", "SUCCESS", "SUCCEEDED"}
 
 
 def classify_response(request: object) -> ResponseClassification:
-    """Classify one request record; missing and explicit null response stay distinct."""
+    """Separate transport availability from response meaning and parseability."""
     if not isinstance(request, dict):
         return {"kind": "undetermined", "response_type": "unknown"}
     raw_status = request.get("responseStatus")
@@ -30,23 +31,40 @@ def classify_response(request: object) -> ResponseClassification:
     except (TypeError, ValueError):
         status = None
     response = request.get("responseJson")
+    parse_state = request.get("responseParseStatus")
     result: ResponseClassification = {"http_status": status}
+    body_nonempty = response is not None and not (
+        isinstance(response, (str, bytes)) and not response.strip()
+    )
+    if parse_state in {"invalid_json", "non_json"} and request.get("responseBodyCaptured") is True:
+        body_nonempty = True
+    if parse_state == "binary" and int(request.get("responseBodySize") or 0) > 0:
+        body_nonempty = True
+    result["query_available"] = status == 200 and body_nonempty
     if (request.get("captureKind") == "dom_probe" or str(request.get("method") or "").upper() == "DOM") and isinstance(response, dict) and response.get("domProbe") is True:
         result.update(kind="valid", response_type="page_probe")
         return result
-    if status is not None and status >= 400:
+    if status is not None and status != 200:
         result.update(kind="http_error", response_type=_response_type(response))
         return result
-    parse_state = request.get("responseParseStatus")
-    body_captured = bool(request.get("responseBodyCaptured")) or parse_state in {"json", "invalid_json", "non_json"} or "responseJson" in request and response is not None
+    body_captured = bool(request.get("responseBodyCaptured")) or parse_state in {"json", "invalid_json", "non_json", "binary", "empty"} or "responseJson" in request and response is not None
     if not body_captured:
         result.update(kind="missing_response", response_type="missing")
         return result
     if parse_state in {"invalid_json", "non_json"}:
         result.update(kind="invalid_json" if parse_state == "invalid_json" else "non_json", response_type=str(parse_state))
         return result
+    if parse_state == "binary":
+        result.update(kind="non_json", response_type="binary")
+        return result
     if parse_state == "network_error":
         result.update(kind="network_error", response_type="unavailable")
+        return result
+    if parse_state == "empty":
+        result.update(kind="missing_response", response_type="empty")
+        return result
+    if not body_nonempty:
+        result.update(kind="missing_response", response_type="empty")
         return result
     result["response_type"] = _response_type(response)
     failure = classify_business_failure(response)
@@ -79,7 +97,7 @@ def classify_response(request: object) -> ResponseClassification:
     if any("data" in obj and obj.get("data") is None for obj in candidates):
         result["kind"] = "undetermined"
         return result
-    if status is not None and 200 <= status < 300:
+    if status == 200:
         result["kind"] = "valid"
         return result
     result["kind"] = "undetermined"

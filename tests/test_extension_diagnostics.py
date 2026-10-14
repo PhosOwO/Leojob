@@ -62,6 +62,7 @@ const context = {
     lastUpload = JSON.parse(options.body);
     if (mode === "offline") throw new Error("connection failed");
     if (mode === "unauthorized") return {ok: false, status: 401, json: async () => ({ok: false})};
+    if (mode === "import-rejected") return {ok: false, status: 400, json: async () => ({ok: false, error:"导入失败", diagnostics_id:"diag-1"})};
     if (mode === "new-event") await context.queueDiagnostic(1, "BUFFER_TRUNCATED");
     return {ok: true, status: 200, json: async () => ({ok: true,
           summary: {status: mode === "parse-failure" ? "no_applications" : mode === "empty" ? "empty" : "synced", message: "结果", database_written: mode !== "empty", diagnostics_status: "success"}})};
@@ -146,13 +147,16 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
       responseStatus:200, responseJson:[], responseCaptured:true, responseBodyCaptured:true})
   ]);
   await context.upsertCapturedRequest(9, {requestId:"r-2", url:sameUrl, method:"POST", responseJson:null,
-    responseCaptured:true, responseBodyCaptured:true});
+    responseCaptured:true, responseBodyCaptured:false, responseParseStatus:"body_not_captured"});
   const paired = await context.getCaptureRequests(9);
   assert.equal(paired.length, 2);
   assert.equal(paired.find(item => item.requestId === "r-1").requestBody.page, 1);
   assert.equal(paired.find(item => item.requestId === "r-1").responseStatus, 500);
   assert.equal(paired.find(item => item.requestId === "r-2").requestBody.page, 2);
-  assert.equal(paired.find(item => item.requestId === "r-2").responseJson, null);
+  assert.deepEqual(paired.find(item => item.requestId === "r-2").responseJson, []);
+  await context.upsertCapturedRequest(9, {requestId:"r-2", url:sameUrl, method:"POST", responseJson:null,
+    responseCaptured:true, responseBodyCaptured:true, responseParseStatus:"json"});
+  assert.equal((await context.getCaptureRequests(9)).find(item => item.requestId === "r-2").responseJson, null);
   session["requests:1"] = [{url: "https://example.test/api/apply", responseJson: {applications: []}}];
       session["autoIntent:1"] = "intent-1";
   const message = {tabId: 1, pageUrl: "https://example.test/my/apply?token=private",
@@ -172,6 +176,14 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
   assert.equal(session["requests:1"].length, 1);
   assert.equal(lastUpload.diagnostics.length, 2);
   assert.equal(local.pendingDiagnostics.length, 0);
+  mode = "import-rejected";
+  result = await context.importCapture(message);
+  assert.equal(result.ok, false);
+  assert(result.message.includes("本地助手已收到捕获"));
+  assert(result.message.includes("HTTP 400"));
+  assert(result.message.includes("diag-1"));
+  assert.equal(result.message.includes("助手运行"), false);
+  assert.equal(session["requests:1"].length, 1);
   await context.queueDiagnostic(1, "LISTENER_FAILED");
   mode = "new-event";
   result = await context.importCapture(message);
@@ -272,6 +284,54 @@ vm.createContext(context); vm.runInContext(fs.readFileSync(process.argv[2],"utf8
  assert.equal(context.isPersonalApplicationUrl("/api/jobs/recommend"),false);
  await context.injectAutoCaptureForNavigation(7);
  assert.equal(injected,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''', encoding="utf-8")
+    result = subprocess.run([NODE, str(harness), str(worker)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_shared_ats_capture_does_not_require_dashboard_company_context(tmp_path: Path):
+    worker = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/service_worker.js"
+    harness = tmp_path / "shared-ats-company.cjs"
+    harness.write_text(r'''
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+const session = {
+  "autoSession:7": {company:"acme", companyLabel:"Acme", provider:"mokahr", mode:"auto", siteUrl:"https://app.mokahr.com"},
+  "requests:7": [], "requests:8": []
+};
+function storage(values) { return {async get(keys) { const result={}; for(const key of (Array.isArray(keys)?keys:[keys])) result[key]=values[key]; return result; }, async set(update){Object.assign(values,update);}, async remove(keys){for(const key of (Array.isArray(keys)?keys:[keys])) delete values[key];}}; }
+const noOpEvent = {addListener(){}};
+const context = {
+  URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+  crypto: require("node:crypto").webcrypto,
+  importScripts() {},
+  JobApplicationTrackerCompanyDetection: {detectCompany(){return {company:"",label:"MokaHR",provider:"mokahr",mode:"auto"};}},
+  chrome: {
+    webRequest: {onBeforeSendHeaders:noOpEvent,onBeforeRequest:noOpEvent,onCompleted:noOpEvent,onErrorOccurred:noOpEvent},
+    runtime: {onMessage:noOpEvent,getURL:()=>"extension://catalog"},
+    tabs: {onRemoved:noOpEvent,onUpdated:noOpEvent},
+    alarms: {onAlarm:noOpEvent,create(){},clear:async()=>{}},
+    scripting: {executeScript:async()=>{},unregisterContentScripts:async()=>{}},
+    storage: {session:storage(session),local:storage({})},
+    cookies: {onChanged:noOpEvent,getAll:async()=>[]}
+  },
+  async fetch(){return {json:async()=>({companies:[],providers:[{key:"mokahr",label:"MokaHR",domains:["app.mokahr.com"]}]})};}
+};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),context);
+(async()=>{
+  const automatic = await context.buildCapture(7,"https://app.mokahr.com/campus_apply/acme/96064");
+  assert.equal(automatic.company,"acme");
+  assert.equal(automatic.companyLabel,"Acme");
+  assert.equal(automatic.provider,"mokahr");
+  const manual = await context.buildCapture(8,"https://app.mokahr.com/campus_apply/acme/96064");
+  assert.ok(manual.company);
+  assert.equal(manual.provider,"mokahr");
+  assert.equal(context.isRelevantAutoCaptureResponse({
+    url:"https://app.mokahr.com/api/outer/ats-apply/personal-center/applications",
+    responseStatus:200, responseJson:null, responseBodyCaptured:true,
+    responseParseStatus:"non_json", responseBodySize:128
+  }),true);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''', encoding="utf-8")
     result = subprocess.run([NODE, str(harness), str(worker)], capture_output=True, text=True, timeout=30)

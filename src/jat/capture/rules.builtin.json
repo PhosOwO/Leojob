@@ -252,6 +252,54 @@
       "status_map": {},
       "kind": "list",
       "source": "builtin"
+    },
+    {
+      "company": "anker-in-jobs-feishu-cn",
+      "method": "POST",
+      "url_contains": "anker-in.jobs.feishu.cn/api/v1/search/user/applications",
+      "items_path": "data.delivery_list",
+      "job_title_path": "job_post_info.title",
+      "status_path": "current_stage.stage_id",
+      "id_path": "application_id",
+      "job_title_paths": [
+        "job_post_info.title"
+      ],
+      "status_paths": [
+        "current_stage.stage_id"
+      ],
+      "id_paths": [
+        "application_id"
+      ],
+      "status_map": {
+        "__numeric__": "官网查看"
+      },
+      "kind": "list",
+      "source": "builtin"
+    },
+    {
+      "company": "talent-baidu-com",
+      "method": "GET",
+      "url_contains": "talent.baidu.com/resume/deliver/list/new",
+      "items_path": "data",
+      "job_title_path": "postName",
+      "status_path": "statusName",
+      "id_path": "id",
+      "applied_at_path": "submitDate",
+      "job_title_paths": [
+        "postName"
+      ],
+      "status_paths": [
+        "statusName"
+      ],
+      "id_paths": [
+        "id"
+      ],
+      "applied_at_paths": [
+        "submitDate"
+      ],
+      "status_map": {},
+      "kind": "list",
+      "source": "builtin"
     }
   ]
 }

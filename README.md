@@ -14,13 +14,13 @@ python -m venv .venv
 Copy-Item config\sessions.example.toml config\sessions.toml
 ```
 
-启动面板：
+启动面板和 Chrome 扩展所需的本地 helper：
 
 ```powershell
-.\.venv\Scripts\job-application-tracker.exe dashboard
+.\.venv\Scripts\job-application-tracker.exe start
 ```
 
-浏览器打开 <http://127.0.0.1:8770>。面板和数据库都在本机运行；第一次启动会创建 `assets/applications.sqlite3`。保持启动窗口打开即可使用，结束时按 `Ctrl+C`。
+浏览器打开 <http://127.0.0.1:8770>。面板、helper 和数据库都在本机运行；第一次启动会创建 `assets/applications.sqlite3`。保持启动窗口打开即可使用，结束时按 `Ctrl+C`。
 
 如果项目根目录没有 `config/sessions.example.toml`，先跳过复制配置这一步；空配置不影响打开面板、查看和维护投递记录。
 
@@ -50,21 +50,15 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 
 官网进度捕获需要 Chrome 扩展和本地 helper；只用投递表、岗位机会和简历分析时可以跳过。
 
-1. 在一个 PowerShell 窗口启动面板：
+1. 在一个 PowerShell 窗口同时启动面板和 helper：
 
    ```powershell
-   .\.venv\Scripts\job-application-tracker.exe dashboard
+   .\.venv\Scripts\job-application-tracker.exe start
    ```
 
-2. 在另一个 PowerShell 窗口启动 helper：
+2. 在 Chrome 打开 `chrome://extensions/`，启用 **开发者模式**，选择 **加载已解压的扩展程序**，选中项目中的 `extensions/job-application-tracker-capture` 文件夹。
 
-   ```powershell
-   .\.venv\Scripts\job-application-tracker.exe session-helper
-   ```
-
-3. 在 Chrome 打开 `chrome://extensions/`，启用 **开发者模式**，选择 **加载已解压的扩展程序**，选中项目中的 `extensions/job-application-tracker-capture` 文件夹。
-
-4. 回到 Dashboard，对公司点击 **登录并更新**。登录后进入官网的个人投递记录页，等待同步提示。
+3. 回到 Dashboard，对公司点击 **登录并更新**。登录后进入官网的个人投递记录页，等待同步提示。
 
 日常流程会自动捕获，不需要打开扩展弹窗。更完整的安装细节和手动捕获方式见[扩展使用说明](extensions/job-application-tracker-capture/README.md)。抓包和会话文件可能包含登录凭据，只保留在本机，不要提交或分享。
 
@@ -96,7 +90,7 @@ Copy-Item config\llm.example.toml config\llm.toml
 | 看到的情况         | 可以怎么做                                                                   |
 | ------------------ | ---------------------------------------------------------------------------- |
 | 页面打不开         | 确认启动窗口仍在运行，再打开 `http://127.0.0.1:8770`。                       |
-| 提示 helper 不可用 | 启动 `session-helper`，并确认 Dashboard 与 helper 都从同一项目目录启动。     |
+| 提示 helper 不可用 | 确认 `start` 窗口仍在运行；若单独启动服务，Dashboard 与 helper 要使用同一数据库路径。 |
 | 官网没有更新记录   | 登录后进入个人投递记录页再等一会；仍未更新时，从该页重新执行「登录并更新」。 |
 | 岗位表同步不可用   | 检查 `TENCENT_DOCS_TOKEN` 是否已设置；设置后重新打开启动窗口。               |
 | 简历分析失败       | 检查 `config/llm.toml` 的地址、模型和密钥，并确认账户可访问该模型。          |
