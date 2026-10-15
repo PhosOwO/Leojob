@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from jat.resume.category_advice import _quote_belongs_to_section, generate_category_advice
+from jat.resume.category_advice import _generate_with_llm, _quote_belongs_to_section, build_resume_sections, generate_category_advice
 
 
 def test_quote_validation_accepts_markdown_formatting_differences() -> None:
@@ -19,6 +19,27 @@ def test_quote_validation_accepts_markdown_formatting_differences() -> None:
     assert _quote_belongs_to_section("项目说明：使用 Python 开发并交付。", resume_markdown)
     assert _quote_belongs_to_section("项目说明：使用 Python 开发并交付。", parsed_section)
     assert not _quote_belongs_to_section("项目说明：使用 Java 开发并交付。", resume_markdown)
+
+
+def test_model_prompt_sends_resume_once_and_keeps_local_anchor_validation(monkeypatch) -> None:
+    from jat.resume import category_advice
+
+    resume_markdown = "## 项目经历\n- 使用 Python 构建检索服务。"
+    resume_sections = build_resume_sections({"projects": [{"name": "检索服务", "raw_text": "使用 Python 构建检索服务。"}]})
+    captured: dict[str, object] = {}
+
+    def capture(**kwargs):
+        captured.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(category_advice, "complete_json", capture)
+    _generate_with_llm({}, [], resume_sections, llm_config_path=None, resume_markdown=resume_markdown)
+
+    user_prompt = captured["user_prompt"]
+    assert json.dumps(resume_markdown, ensure_ascii=False) in user_prompt
+    assert '"raw_text"' not in user_prompt
+    assert '"anchor_id":"project:1"' in user_prompt
+    assert _quote_belongs_to_section("使用 Python 构建检索服务。", resume_sections[0]["raw_text"])
 
 
 def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> None:

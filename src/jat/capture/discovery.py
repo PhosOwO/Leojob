@@ -70,6 +70,8 @@ class CandidateEvidence:
     id_paths: tuple[str, ...] = ()
     applied_at_paths: tuple[str, ...] = ()
     pagination_fields: list[str] = field(default_factory=list)
+    field_types: dict[str, list[str]] = field(default_factory=dict)
+    record_count: int = 0
 
 
 def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[CandidateEvidence]:
@@ -90,7 +92,11 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
         # Generic rule discovery is a fallback for personal application endpoints,
         # not a classifier for arbitrary job/recommendation lists.
         lower_path = urlparse(url).path.lower()
-        if any(word in lower_path for word in URL_NON_PERSONAL_WORDS):
+        if any(word in lower_path for word in ("recommend", "hotjob", "position/list", "job/list")) or re.search(
+            r"(?:^|/)positions/(?:simple|list|search)(?:/|$)", lower_path
+        ):
+            continue
+        if "search" in lower_path and not any(word in lower_path for word in ("application", "apply", "deliver", "record")):
             continue
         for array_path, items in _iter_arrays(response_json):
             samples = [item for item in items[:5] if isinstance(item, dict)]
@@ -125,6 +131,21 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
                     status_path=status_path,
                     id_path=id_path,
                     applied_at_path=applied_at_path or "",
+                    job_title_paths=tuple(_matching_field_paths(samples, "title", title_path)),
+                    status_paths=tuple(_matching_field_paths(samples, "status", status_path)),
+                    id_paths=tuple(_matching_field_paths(samples, "identity", id_path)),
+                    applied_at_paths=tuple(_matching_field_paths(samples, "time", applied_at_path or "")),
+                    field_types={
+                        role: {path: _path_types(samples, path) for path in paths}
+                        for role, paths in {
+                            "job_title": _matching_field_paths(samples, "title", title_path),
+                            "status": _matching_field_paths(samples, "status", status_path),
+                            "application_id": _matching_field_paths(samples, "identity", id_path),
+                            "applied_at": _matching_field_paths(samples, "time", applied_at_path or ""),
+                        }.items()
+                    },
+                    record_count=len(items),
+                    pagination_fields=_pagination_fields(request, response_json, array_path),
                 )
             )
 
@@ -137,6 +158,7 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
 
 
 def candidates_for_llm(candidates: list[CandidateEvidence]) -> list[dict[str, object]]:
+    """Return structural evidence only; never expose previews or captured values."""
     return [
         {
             "request_index": item.request_index,
@@ -145,10 +167,91 @@ def candidates_for_llm(candidates: list[CandidateEvidence]) -> list[dict[str, ob
             "score": item.score,
             "confidence": "high" if item.score >= 90 else "medium" if item.score >= 60 else "low",
             "array_path": item.array_path,
-            "evidence": item.evidence[:24],
+            "record_count": item.record_count,
+            "field_paths": {
+                "job_title": list(item.job_title_paths or ((item.job_title_path,) if item.job_title_path else ())),
+                "status": list(item.status_paths or ((item.status_path,) if item.status_path else ())),
+                "application_id": list(item.id_paths or ((item.id_path,) if item.id_path else ())),
+                "applied_at": list(item.applied_at_paths or ((item.applied_at_path,) if item.applied_at_path else ())),
+            },
+            "field_types": item.field_types,
+            "pagination_fields": list(item.pagination_fields),
         }
         for item in candidates
     ]
+
+
+def _path_types(samples: list[dict[str, object]], path: str) -> list[str]:
+    if not path:
+        return []
+    types = {_value_type(_get_relative_path(sample, path)) for sample in samples}
+    return sorted(value for value in types if value != "missing")
+
+
+def _get_relative_path(value: object, path: str) -> object:
+    current = value
+    for part in re.findall(r"[^.\[\]]+", path):
+        if isinstance(current, dict):
+            if part not in current:
+                return _MISSING
+            current = current[part]
+        elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
+            current = current[int(part)]
+        else:
+            return _MISSING
+    return current
+
+
+class _Missing:
+    pass
+
+
+_MISSING = _Missing()
+
+
+def _value_type(value: object) -> str:
+    if value is _MISSING:
+        return "missing"
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return "unknown"
+
+
+def _pagination_fields(request: dict[str, object], response: object, items_path: str) -> list[str]:
+    hints = {"page", "pageno", "pagenum", "pagesize", "size", "offset", "limit", "cursor", "nextcursor", "hasmore", "totalpages"}
+    found: list[str] = []
+
+    def visit(value: object, path: str = "") -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                key_text = str(key).lower().replace("_", "")
+                child_path = f"{path}.{key}" if path else str(key)
+                if child_path == items_path:
+                    continue
+                if key_text in hints:
+                    found.append(child_path)
+                if child is not None and isinstance(child, (dict, list)):
+                    visit(child, child_path)
+        elif isinstance(value, list):
+            for index, child in enumerate(value[:2]):
+                visit(child, f"{path}.{index}" if path else str(index))
+
+    visit(request.get("requestBody"))
+    # Inspect response metadata, but avoid treating fields inside records as pagination.
+    visit(response)
+    return list(dict.fromkeys(found))
 
 
 def _iter_arrays(value: object, path: str = "") -> list[tuple[str, list[object]]]:
@@ -235,7 +338,7 @@ def _field_paths(samples: list[dict[str, object]]) -> tuple[str, str, str, str |
     """Find concrete field paths from response values, without assuming an API schema."""
     rows = [_iter_leaf_values(sample) for sample in samples]
     all_paths = list(dict.fromkeys(path for row in rows for path, _ in row))
-    title_values = lambda p: any(_looks_like_title_value(str(v), p) for row in rows for q, v in row if q == p)
+    title_values = lambda p: any(isinstance(v, str) and _looks_like_title_value(v, p) for row in rows for q, v in row if q == p)
     status_values = lambda p: any(
         (_is_status_field(p) and isinstance(v, str) and bool(v.strip()))
         or _looks_like_status(str(v))
@@ -247,13 +350,13 @@ def _field_paths(samples: list[dict[str, object]]) -> tuple[str, str, str, str |
         title = next((p for p in all_paths if title_values(p)), None)
     status_priority = (
         "applicationstatus", "applystatus", "processstatus", "flowstatus", "flowtext",
-        "progressstage", "stage", "interviewstatus", "status",
+        "stagename", "statusname", "interviewstatus", "progressstage", "status", "stageid", "stage",
     )
     status = next((
         path for name in status_priority
         if (path := next((candidate for candidate in all_paths
                           if candidate.rsplit(".", 1)[-1].lower() == name
-                          and status_values(candidate)), None)) is not None
+                          and _has_scalar_path_value(rows, candidate)), None)) is not None
     ), None)
     if status is None:
         status = next((p for p in all_paths if _is_status_field(p) and status_values(p)), None)
@@ -266,19 +369,43 @@ def _field_paths(samples: list[dict[str, object]]) -> tuple[str, str, str, str |
 
 def _is_title_field(path: str) -> bool:
     key = path.rsplit(".", 1)[-1].lower()
-    # Identifiers often contain "job" (JobAdID, job_id); they are never titles.
-    if _is_identity_field(path) or key in {"jobid", "jobadid", "positionid", "jobcode", "positioncode"}:
+    parent = path.rsplit(".", 1)[0].lower() if "." in path else ""
+    if any(word in path.lower() for word in (
+        "city", "address", "location", "region", "province", "country", "description",
+        "responsibility", "requirement", "job_function", "recruitment_type", "recruit_type", "category",
+    )):
         return False
-    return any(word in key or word in path.lower() for word in ("title", "position", "job", "role", "岗位", "职位"))
+    if any(word in parent for word in ("process", "step", "interview", "stage")) and not any(
+        word in parent for word in ("job", "position", "岗位", "职位")
+    ):
+        return False
+    # Identifiers often contain "job" (JobAdID, job_id); they are never titles.
+    if (_is_identity_field(path) or key.endswith(("id", "uuid", "guid", "code"))
+            or key in {"jobid", "jobadid", "positionid", "jobcode", "positioncode"}):
+        return False
+    return any(word in key or word in path.lower() for word in ("title", "position", "job", "role", "post", "岗位", "职位"))
 
 
 def _is_status_field(path: str) -> bool:
     key = path.rsplit(".", 1)[-1].lower()
-    return any(word in key or word in path.lower() for word in ("status", "stage", "progress", "process", "flow", "流程", "状态", "进度"))
+    if _is_identity_field(path) or _is_time_field(path) or key.endswith(("type", "flag")):
+        return False
+    return any(word in key for word in ("status", "stage", "progress", "process", "flow", "流程", "状态", "进度"))
+
+
+def _has_scalar_path_value(rows: list[list[tuple[str, object]]], path: str) -> bool:
+    return any(
+        candidate == path and value is not _MISSING and not isinstance(value, (dict, list, bool))
+        for row in rows for candidate, value in row
+    )
 
 
 def _is_identity_field(path: str) -> bool:
     key = path.rsplit(".", 1)[-1].lower()
+    if any(word in path.lower() for word in ("job", "position", "posting", "jobad")):
+        return False
+    if "record" in path.lower() and key in {"id", "uuid", "guid", "volunteerid"}:
+        return True
     return (
         key in {"id", "uuid", "guid"}
         or (any(word in key for word in ("application", "apply", "delivery", "record", "投递", "申请"))
@@ -288,7 +415,33 @@ def _is_identity_field(path: str) -> bool:
 
 def _is_time_field(path: str) -> bool:
     key = path.rsplit(".", 1)[-1].lower()
-    return any(word in key for word in ("time", "date", "created", "deliver", "apply", "投递时间"))
+    if _is_identity_field(path):
+        return False
+    return (key in {"ctime", "mtime", "timestamp", "created", "updated", "submitted", "delivered"}
+            or any(key.endswith(suffix) for suffix in ("time", "date", "datetime", "timestamp", "时间")))
+
+
+def _matching_field_paths(samples: list[dict[str, object]], kind: str, fallback: str) -> list[str]:
+    paths = list(dict.fromkeys(path for sample in samples for path, _ in _iter_leaf_values(sample)))
+    def matches(path: str, value: object) -> bool:
+        text = str(value).strip()
+        if kind == "title":
+            return isinstance(value, str) and _looks_like_title_value(value, path)
+        if kind == "status":
+            return path == fallback or _is_status_field(path) and _has_scalar_path_value(
+                [_iter_leaf_values(sample) for sample in samples], path
+            )
+        if kind == "identity":
+            return _is_identity_field(path) and _looks_like_identity(value)
+        if kind == "time":
+            return _is_time_field(path) and _looks_like_time(text)
+        return False
+    selected = [path for path in paths if any(path == leaf and matches(path, value)
+                                               for sample in samples for leaf, value in _iter_leaf_values(sample))]
+    if fallback in selected:
+        selected.remove(fallback)
+        selected.insert(0, fallback)
+    return selected
 
 
 def _looks_like_identity(value: object) -> bool:
@@ -298,7 +451,8 @@ def _looks_like_identity(value: object) -> bool:
 
 def _personal_record_evidence(url: str, page_url: str, array_path: str, samples: list[dict[str, object]], title: str, status: str, identity: str) -> bool:
     route = urlparse(url).path.lower()
-    if any(word in route for word in ("recommend", "search", "job/list", "position/list", "hotjob", "advert")):
+    if (any(word in route for word in ("recommend", "job/list", "position/list", "hotjob", "advert"))
+            or "search" in route and not any(word in route for word in ("application", "apply", "deliver", "record"))):
         return False
     # Require record identity and status in the same object plus either a personal
     # route/data marker or an application-specific identifier field.
@@ -334,12 +488,14 @@ def _looks_like_title(text: str) -> bool:
 
 def _looks_like_title_value(text: str, path: str) -> bool:
     compact = text.strip()
+    if not _is_title_field(path):
+        return False
     if _looks_like_title(compact):
         return True
     # Many sites use local titles that do not contain a known occupation word.
     # Trust a semantically named field only when its value looks like a short label,
     # rather than arbitrary prose, a URL, or an empty placeholder.
-    if not _is_title_field(path) or not 2 <= len(compact) <= 100:
+    if not 2 <= len(compact) <= 100:
         return False
     if compact.startswith(("http://", "https://", "{")):
         return False
@@ -355,12 +511,14 @@ def _looks_like_status_code(text: str) -> bool:
 
 
 def _looks_like_time(text: str) -> bool:
-    return any(char.isdigit() for char in text) and ("-" in text or "/" in text or ":" in text)
+    return bool(re.fullmatch(r"\d{10,13}", text.strip())) or (
+        any(char.isdigit() for char in text) and ("-" in text or "/" in text or ":" in text)
+    )
 
 
 def _url_path(url: str) -> str:
     parsed = urlparse(url)
-    return parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    return parsed.path
 
 
 def _preview(text: str) -> str:

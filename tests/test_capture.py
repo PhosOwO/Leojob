@@ -632,6 +632,9 @@ def test_session_payload_from_capture_uses_nested_pdd_apply_list() -> None:
 
 
 def test_unknown_site_generic_parse_writes_and_enables_replayed_local_rule(tmp_path: Path) -> None:
+    from jat.capture.ingest import _process_rule_proposal
+    from jat.storage import pending_capture_rule_proposals
+
     payload = {
         "company": "unknownjobs", "companyLabel": "Unknown Jobs", "capture_uuid": "capture-1",
         "pageUrl": "https://jobs.example.test/me/applications",
@@ -646,7 +649,21 @@ def test_unknown_site_generic_parse_writes_and_enables_replayed_local_rule(tmp_p
 
     assert summary.status == "synced"
     assert summary.database_written is True
-    assert summary.rule_status == "enabled"
+    assert summary.rule_status == "queued"
+    task = pending_capture_rule_proposals(db)[0]
+
+    def proposal(_company, candidates):
+        candidate = candidates[0]
+        paths = candidate["field_paths"]
+        return {"selected_request_index": candidate["request_index"], "confidence": 0.95,
+            "pagination_fields": [], "reason": "synthetic fixture",
+            "rule": {"items_path": candidate["array_path"],
+                "job_title_path": paths["job_title"][0], "status_path": paths["status"][0],
+                "id_path": paths["application_id"][0],
+                "applied_at_path": paths["applied_at"][0] if paths["applied_at"] else None}}
+
+    _process_rule_proposal(db, task["proposal_id"], llm=proposal)
+    assert load_user_capture_rules(db, "unknownjobs")
     rules = load_user_capture_rules(db, "unknownjobs")
     assert len(rules) == 1
     assert rules[0].url_contains == "jobs.example.test/api/me/records"

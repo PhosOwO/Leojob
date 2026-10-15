@@ -38,6 +38,9 @@ ISSUES = {
         ("RULE_DISCOVERY_FAILED", "新公司规则发现失败", "检查模型配置、调用与返回格式", "error"),
         ("RULE_VALIDATION_FAILED", "新规则未通过本地验证", "修正规则的列表和字段路径", "error"),
         ("RULE_SAVE_FAILED", "新规则未能保存，但本次解析结果仍可导入", "检查本地规则文件的写入权限", "warning"),
+        ("RULE_PROPOSAL_PENDING", "记录已写入；通用解析规则正在后台提议和回放验证", "查看同一捕获的规则提议诊断；验证通过后才会启用", "warning"),
+        ("RULE_PROPOSAL_FAILED", "记录已写入；后台规则提议或回放验证未通过", "检查诊断原因；规则未启用，后续捕获继续使用现有解析器", "warning"),
+        ("RULE_PROPOSAL_ENABLED", "后台规则提议已通过隔离回放并启用", "后续捕获将使用已验证规则", "info"),
         ("SESSION_IMPORT_FAILED", "会话配置导入失败", "检查 config/sessions.toml 是否可写并重新登录捕获", "error"),
         ("SITE_STATUS_UPDATE_FAILED", "Dashboard已更新，站点状态未刷新", "刷新Dashboard；若仍失败，请检查文件权限", "warning"),
     ]

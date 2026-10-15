@@ -510,9 +510,19 @@ def _failure_category(code: str) -> str:
 def _query_status_for_issue(code: str) -> str:
     if code == "progress.ENDPOINT_UNCONFIGURED":
         return "not_integrated"
-    # Recovery is intentionally unified: once a query configuration exists but
-    # the official request fails, ask the user to log in and refresh the capture.
-    return "auth_failed"
+    if code in {"progress.AUTH_REJECTED", "progress.SESSION_EXPIRED", "progress.SESSION_MISSING"}:
+        return "auth_failed"
+    if code in {
+        "capture.RESPONSE_NOT_JSON", "capture.JSON_INVALID", "capture.ITEMS_PATH_MISMATCH",
+        "capture.RESPONSE_UNDETERMINED", "progress.METHOD_NOT_ALLOWED", "progress.ACCESS_DENIED",
+        "progress.REQUEST_FIELD_MISSING", "progress.RESPONSE_REJECTED", "progress.ENDPOINT_UNAVAILABLE",
+    }:
+        # These responses need a fresh browser capture or endpoint review; none
+        # of them proves that the user's authenticated session has expired.
+        return "manual_required"
+    # Timeouts, rate limits, and connectivity errors are retryable availability
+    # failures. Keep them distinct from authentication failures.
+    return "unavailable"
 
 
 def _load_manual_capture(

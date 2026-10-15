@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlparse
 
 from jat.capture.discovery import CandidateEvidence, candidates_for_llm
 from jat.capture.rules import CaptureRule
@@ -23,10 +24,12 @@ SYSTEM_PROMPT = """
 - 输出严格 JSON 对象，不要解释正文。
 - rule.items_path 是列表路径。
 - rule.job_title_path/status_path/id_path/applied_at_path 是相对于列表 item 的路径。
-- job_title_path 必须指向岗位名称本身（如“Java开发工程师”），不能是 JobId、JobAdID、岗位编码、申请 ID、UUID 等标识符。请根据样本值验证：岗位名通常是可读的职位名称，不是 UUID 或纯数字。
-- status_path 必须指向官网明确返回的进度文本；空值或未映射的数字代码应视为“未能解析”，不能把数字代码直接当作官网进度。
+- job_title_path 必须指向岗位名称本身（如“Java开发工程师”），不能是 JobId、JobAdID、岗位编码、申请 ID、UUID 等标识符。输入只包含路径和类型，不包含样本值；不得假定看到了值。
+- status_path 指向官网进度字段。它可以是文本、数字或空值；数字、空值和未知文本由解析器安全展示为“官网查看”，不得猜测或生成阶段映射。
 - 如果同一个列表 item 存在多种结构，可以返回 job_title_paths/status_paths/id_paths/applied_at_paths 数组，按优先级从高到低排列。
 - pagination_fields 非空时，捕获可能只覆盖部分记录。不要推断完整分页规则；必须把分页处理标为未验证。
+- 只有证据明确时才选择候选；confidence 必须是 0 到 1 的数值，低于 0.75 时不要提议规则。
+- 不得返回捕获证据中不存在的字段路径；没有官网投递记录 ID 时 id_path 返回 null。
 """.strip()
 
 
@@ -53,6 +56,7 @@ def propose_rule_with_llm(
                     "output_schema": {
                         "selected_request_index": "number",
                         "confidence": "0-1 number",
+                        "pagination_fields": "string[]",
                         "rule": {
                             "items_path": "string",
                             "job_title_path": "string",
@@ -91,6 +95,19 @@ def _rule_from_payload(
     if candidate is None:
         raise ResumeLlmError("模型选择的请求不在候选列表中。")
 
+    try:
+        confidence = float(payload.get("confidence"))
+    except (TypeError, ValueError):
+        raise ResumeLlmError("模型未返回有效 confidence。")
+    if not 0.75 <= confidence <= 1:
+        raise ResumeLlmError("模型置信度低于规则提议阈值。")
+    pagination_fields = payload.get("pagination_fields")
+    if pagination_fields is not None and (not isinstance(pagination_fields, list)
+            or any(not isinstance(item, str) for item in pagination_fields)):
+        raise ResumeLlmError("模型返回的 pagination_fields 格式无效。")
+    if candidate.pagination_fields or pagination_fields:
+        raise ResumeLlmError("候选接口存在未验证的分页字段，暂不生成单页规则。")
+
     rule_payload = payload.get("rule")
     if not isinstance(rule_payload, dict):
         raise ResumeLlmError("模型未返回 rule 对象。")
@@ -103,7 +120,7 @@ def _rule_from_payload(
     return CaptureRule(
         company=company,
         method=candidate.method,
-        url_contains=candidate.url_path,
+        url_contains=urlparse(candidate.url).netloc + urlparse(candidate.url).path,
         items_path=items_path,
         job_title_path=job_title_paths[0],
         status_path=status_paths[0],

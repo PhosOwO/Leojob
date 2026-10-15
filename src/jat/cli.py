@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import threading
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_helper import run_session_helper_from_args
 from jat.dashboard.data import sync_database
 from jat.storage import export_workbook
+from jat.metrics import collect_metrics, format_metrics
 
 
 DEFAULT_OPPORTUNITIES_PATH = Path("assets") / "27秋招信息整理.xlsx"
@@ -25,6 +27,10 @@ def main() -> None:
         return
     if getattr(args, "command", None) == "inspect-capture":
         inspect_capture_from_args(args)
+        return
+    if getattr(args, "command", None) == "metrics":
+        report = collect_metrics(diagnostics_dir=args.diagnostics_dir, since=args.since, feature=args.feature)
+        print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else format_metrics(report))
         return
     if getattr(args, "command", None) == "export-excel":
         export_workbook(args.database, args.output)
@@ -124,6 +130,18 @@ def parse_args() -> argparse.Namespace:
         help="Directory containing <company>-latest.json capture files.",
     )
     inspect_capture_parser.add_argument("--capture", type=Path, help="Specific capture JSON file to inspect.")
+
+    metrics = subparsers.add_parser(
+        "metrics",
+        help="Summarize local diagnostic logs without printing their evidence or personal data.",
+    )
+    metrics.add_argument("--since", default="7d", help="Time window: 7d, 24h, or YYYY-MM-DD.")
+    metrics.add_argument(
+        "--feature", choices=("all", "capture", "sync", "progress", "resume_analysis"),
+        default="all", help="Only include one feature.",
+    )
+    metrics.add_argument("--diagnostics-dir", type=Path, help="Diagnostics root; defaults to the local .logs directory.")
+    metrics.add_argument("--json", action="store_true", help="Print the aggregate report as JSON.")
 
     dashboard = subparsers.add_parser(
         "dashboard",

@@ -7,12 +7,18 @@ import tomllib
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib import error, request
+from typing import Callable
 
 from jat.resume.llm_diagnostics import LlmInteractionLog, endpoint_metadata
 
 
 class ResumeLlmError(RuntimeError):
+    pass
+
+
+class ResumeLlmStreamUnsupported(ResumeLlmError):
     pass
 
 
@@ -57,6 +63,7 @@ def complete_json(
     config: LlmConfig | None = None,
     config_path: Path | None = None,
     diagnostic_operation: str | None = None,
+    thinking_mode: str | None = None,
 ) -> dict[str, object]:
     journal = LlmInteractionLog(diagnostic_operation) if diagnostic_operation else None
     try:
@@ -84,6 +91,7 @@ def complete_json(
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
         }
+        payload.update(_thinking_parameters(llm_config.base_url, thinking_mode))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = request.Request(
             f"{llm_config.base_url}/chat/completions",
@@ -185,6 +193,119 @@ def complete_json(
             raise ResumeLlmError("大模型连续两次未返回合法 JSON，请重试或检查模型配置。") from exc
 
     raise ResumeLlmError("大模型连续两次未返回合法 JSON，请重试或检查模型配置。")
+
+
+def complete_json_stream(
+    *, system_prompt: str, user_prompt: str, on_comment: Callable[[dict[str, object]], None],
+    config_path: Path | None = None, thinking_mode: str | None = None,
+) -> tuple[dict[str, object], int, int]:
+    """Read OpenAI-compatible SSE, forwarding only complete comments from its JSON content."""
+    llm_config = load_llm_config(config_path)
+    journal = LlmInteractionLog("category_advice")
+    endpoint_host, endpoint_path = endpoint_metadata(llm_config.base_url)
+    payload = {"model": llm_config.model, "messages": [{"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt}], "temperature": 0.2,
+        "response_format": {"type": "json_object"}, "stream": True}
+    payload.update(_thinking_parameters(llm_config.base_url, thinking_mode))
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = request.Request(f"{llm_config.base_url}/chat/completions", data=body, headers={
+        "Authorization": f"Bearer {llm_config.api_key}", "Content-Type": "application/json",
+        "Accept": "text/event-stream"}, method="POST")
+    started = time.monotonic()
+    try:
+        response = request.urlopen(req, timeout=llm_config.timeout_seconds)
+    except error.HTTPError as exc:
+        journal.record("request", model=llm_config.model, endpoint_host=endpoint_host,
+            endpoint_path=endpoint_path, request_bytes=len(body), http_status=exc.code,
+            outcome="stream_unsupported" if exc.code in {400, 404, 405, 422} else "error",
+            error_type=type(exc).__name__)
+        if exc.code in {400, 404, 405, 422}:
+            raise ResumeLlmStreamUnsupported("模型服务不支持兼容的流式响应。") from exc
+        raise ResumeLlmError(f"大模型请求失败：HTTP {exc.code}") from exc
+    except error.URLError as exc:
+        raise ResumeLlmError(f"大模型请求失败：{exc}") from exc
+    content = ""
+    emitted = 0
+    first_ms = 0
+    try:
+        for raw_line in response:
+            line = raw_line.decode("utf-8").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                packet = json.loads(data)
+                delta = packet["choices"][0].get("delta", {})
+                piece = delta.get("content", "")
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+                continue
+            if isinstance(piece, str) and piece:
+                content += piece
+                for comment in _complete_comment_objects(content, emitted):
+                    on_comment(comment)
+                    emitted += 1
+                    if not first_ms:
+                        first_ms = round((time.monotonic() - started) * 1000)
+    except (TimeoutError, OSError) as exc:
+        raise ResumeLlmError("模型流式响应中断，请重新分析；已收到的批注未作为完整结果保存。") from exc
+    finally:
+        response.close()
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    result = parse_json_content(content)
+    journal.record("response", model=llm_config.model, endpoint_host=endpoint_host,
+        endpoint_path=endpoint_path, request_bytes=len(body), response_bytes=len(content.encode("utf-8")),
+        finish_reason="stop", elapsed_ms=elapsed_ms, first_comment_ms=first_ms,
+        full_request_ms=elapsed_ms, streamed_comment_count=emitted, outcome="json_ok",
+        response_key_count=len(result))
+    return result, first_ms, elapsed_ms
+
+
+def _thinking_parameters(base_url: str, thinking_mode: str | None) -> dict[str, object]:
+    if thinking_mode is None:
+        return {}
+    if thinking_mode not in {"thinking", "non_thinking"}:
+        raise ResumeLlmError("思考模式无效，请重新选择。")
+    host = (urlsplit(base_url).hostname or "").lower()
+    if host != "api.deepseek.com" and not host.endswith(".deepseek.com"):
+        if thinking_mode == "non_thinking":
+            raise ResumeLlmError("当前模型服务不支持切换到非思考模式。")
+        return {}
+    return {"thinking": {"type": "enabled" if thinking_mode == "thinking" else "disabled"}}
+
+
+def _complete_comment_objects(content: str, skip: int) -> list[dict[str, object]]:
+    """Scan only closed top-level objects inside the comments array; never parse partial JSON."""
+    key = re.search(r'"comments"\s*:\s*\[', content)
+    if not key:
+        return []
+    pos = key.end()
+    found: list[dict[str, object]] = []
+    depth = 0
+    start = -1
+    quoted = escaped = False
+    while pos < len(content):
+        char = content[pos]
+        if quoted:
+            if escaped: escaped = False
+            elif char == "\\": escaped = True
+            elif char == '"': quoted = False
+        elif char == '"': quoted = True
+        elif char == "{":
+            if depth == 0: start = pos
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0 and start >= 0:
+                try:
+                    item = json.loads(content[start:pos + 1])
+                    if isinstance(item, dict): found.append(item)
+                except json.JSONDecodeError:
+                    pass
+                start = -1
+        pos += 1
+    return found[skip:]
 
 
 def _load_llm_config_file(config_path: Path | None) -> dict[str, object]:

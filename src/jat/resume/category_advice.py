@@ -7,7 +7,7 @@ from typing import Callable
 
 from jat.jd.categories import JdCategory, read_jd_categories
 from jat.resume.job_digest import JobDigest, digest_for_llm, find_job_digest, read_job_digests
-from jat.resume.llm import complete_json
+from jat.resume.llm import complete_json, complete_json_stream, ResumeLlmStreamUnsupported
 from jat.resume.parse import parse_resume_text
 from jat.resume.prompts import CATEGORY_ADVICE_SYSTEM_PROMPT, CATEGORY_ADVICE_USER_PROMPT
 
@@ -24,6 +24,8 @@ def generate_category_advice(
     llm_config_path: Path | None = None,
     llm: AdviceLlm | None = None,
     custom_skill: str = "",
+    on_comment: Callable[[dict[str, object]], None] | None = None,
+    thinking_mode: str = "thinking",
 ) -> dict[str, object]:
     categories = read_jd_categories(categories_path)
     category = next((item for item in categories if item.id == category_id), None)
@@ -40,6 +42,16 @@ def generate_category_advice(
     job_data = [digest_for_llm(job, max_chars=1400) for job in category_jobs]
     resume_data = parsed_resume.to_dict()
     resume_sections = build_resume_sections(resume_data)
+    streamed_count = 0
+    def validated_comment(item: dict[str, object]) -> None:
+        nonlocal streamed_count
+        normalized = _normalize_comments([item], {s["anchor_id"] for s in resume_sections},
+            {s["anchor_id"]: s for s in resume_sections}, resume_text)
+        if on_comment and normalized:
+            streamed_count += 1
+            normalized[0]["id"] = f"c{streamed_count}"
+            on_comment(normalized[0])
+
     raw_advice = llm(category_data, job_data, resume_data) if llm else _generate_with_llm(
         category_data,
         job_data,
@@ -47,6 +59,8 @@ def generate_category_advice(
         resume_markdown=resume_text,
         llm_config_path=llm_config_path,
         custom_skill=custom_skill,
+        on_comment=validated_comment if on_comment else None,
+        thinking_mode=thinking_mode,
     )
     return {
         "parsed_resume": resume_data,
@@ -211,18 +225,37 @@ def _generate_with_llm(
     llm_config_path: Path | None,
     resume_markdown: str = "",
     custom_skill: str = "",
+    on_comment: Callable[[dict[str, object]], None] | None = None,
+    thinking_mode: str = "thinking",
 ) -> dict[str, object]:
-    return complete_json(
-        system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT,
-        user_prompt=CATEGORY_ADVICE_USER_PROMPT.format(
+    user_prompt = CATEGORY_ADVICE_USER_PROMPT.format(
             category_json=json.dumps(category_data, ensure_ascii=False, indent=2),
             jobs_json=json.dumps(job_data, ensure_ascii=False, indent=2),
-            resume_sections_json=json.dumps(resume_sections, ensure_ascii=False, indent=2),
+            # Keep the complete source once. The local section text remains available
+            # to validate returned quotes but need not be repeated in the request.
+            resume_sections_json=json.dumps(
+                [{key: value for key, value in section.items() if key != "raw_text"} for section in resume_sections],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
             resume_markdown_json=json.dumps(resume_markdown, ensure_ascii=False),
             custom_skill_json=json.dumps(custom_skill[:20000], ensure_ascii=False),
-        ),
+        )
+    if on_comment:
+        try:
+            result, _first_ms, _elapsed_ms = complete_json_stream(
+                system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT, user_prompt=user_prompt,
+                on_comment=on_comment, config_path=llm_config_path, thinking_mode=thinking_mode)
+            return result
+        except ResumeLlmStreamUnsupported:
+            return complete_json(system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT, user_prompt=user_prompt,
+                config_path=llm_config_path, diagnostic_operation="category_advice", thinking_mode=thinking_mode)
+    return complete_json(
+        system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
         config_path=llm_config_path,
         diagnostic_operation="category_advice",
+        thinking_mode=thinking_mode,
     )
 
 
@@ -302,7 +335,7 @@ def _normalize_comments(
                 "target_quote": target_quote,
                 "type": comment_type,
                 "priority": priority,
-                "title": _limit(_text(item.get("title")), 16),
+                "title": _limit(_strip_leading_number(_text(item.get("title"))), 16),
                 "summary": _limit(_text(item.get("summary")), 60),
                 "reason": _limit(_text(item.get("reason")) or _text(item.get("summary")), 160),
                 "actions": [_limit(text, 30) for text in _string_list(item.get("actions"))[:4]],
@@ -311,12 +344,12 @@ def _normalize_comments(
                     "suggested": _text(rewrite.get("suggested")),
                 },
                 "details": {
-                    "jd_evidence": _string_list(details.get("jd_evidence"))[:2],
-                    "resume_evidence": _string_list(details.get("resume_evidence"))[:2],
+                    "jd_evidence": [_limit(text, 60) for text in _string_list(details.get("jd_evidence"))[:2]],
+                    "resume_evidence": [_limit(text, 60) for text in _string_list(details.get("resume_evidence"))[:2]],
                     "risk": _limit(_text(details.get("risk")), 60),
                 },
-                "missing_evidence": _string_list(item.get("missing_evidence"))[:4],
-                "interview_questions": _string_list(item.get("interview_questions"))[:4],
+                "missing_evidence": [_limit(text, 60) for text in _string_list(item.get("missing_evidence"))[:4]],
+                "interview_questions": [_limit(text, 60) for text in _string_list(item.get("interview_questions"))[:4]],
                 "status": "pending",
             }
         )
@@ -329,6 +362,10 @@ def _comment_counts(comments: list[dict[str, object]]) -> dict[str, int]:
         anchor_id = str(comment.get("anchor_id") or "")
         counts[anchor_id] = counts.get(anchor_id, 0) + 1
     return counts
+
+
+def _strip_leading_number(value: str) -> str:
+    return re.sub(r"^\s*(?:\d+[、)]\s*|\d+[.．]\s+|[一二三四五六七八九十]+[、.．]\s*)", "", value)
 
 
 def _valid_quote(quote: str, anchor_id: str, resume_sections_by_id: dict[str, dict[str, str]]) -> str:

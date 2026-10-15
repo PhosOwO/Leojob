@@ -9,7 +9,27 @@ from openpyxl import load_workbook
 from jat.dashboard import data as dashboard_data
 from jat.dashboard.page import html_page
 from jat.storage import connect_database, database_session, list_applications
-from jat.sync.workbook import SyncSummary
+from jat.sync.workbook import SyncSummary, _query_status_for_issue
+from jat.progress.site_status import UI_STATUS
+
+
+def test_query_failure_state_distinguishes_auth_from_unrecognized_responses() -> None:
+    assert _query_status_for_issue("progress.AUTH_REJECTED") == "auth_failed"
+    assert _query_status_for_issue("progress.SESSION_MISSING") == "auth_failed"
+    assert _query_status_for_issue("capture.RESPONSE_NOT_JSON") == "manual_required"
+    assert _query_status_for_issue("capture.ITEMS_PATH_MISMATCH") == "manual_required"
+    assert _query_status_for_issue("progress.METHOD_NOT_ALLOWED") == "manual_required"
+    assert _query_status_for_issue("progress.CONNECTION_FAILED") == "unavailable"
+    assert UI_STATUS["auth_failed"] == "认证失败"
+    assert UI_STATUS["manual_required"] == "需手动更新"
+    assert UI_STATUS["unavailable"] == "暂不可查询"
+
+
+def test_manual_refresh_state_offers_browser_capture_in_dashboard() -> None:
+    page = html_page()
+    assert 'syncState === "认证失败" || syncState === "需手动更新" || !queryEnabled' in page
+    assert 'if (siteUrl && needsBrowserRefresh)' in page
+    assert '重新捕获当前官网响应并更新' in page
 
 
 def test_dashboard_refreshes_progress_after_returning_to_tab() -> None:

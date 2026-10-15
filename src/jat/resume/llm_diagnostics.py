@@ -39,6 +39,7 @@ class LlmInteractionLog:
             "attempt", "model", "endpoint_host", "endpoint_path", "request_bytes",
             "response_bytes", "http_status", "finish_reason", "elapsed_ms",
             "outcome", "error_type", "response_key_count",
+            "first_comment_ms", "full_request_ms", "streamed_comment_count",
         ):
             value = fields.get(key)
             if isinstance(value, (str, int, float, bool)) or value is None:

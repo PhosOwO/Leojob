@@ -435,6 +435,19 @@ def _build_handler(
                 return
 
             if route == "/api/resume/category-advice":
+                streaming = self.headers.get("Accept", "").startswith("text/event-stream")
+                if streaming:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache, no-transform")
+                    self.send_header("Connection", "close")
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+
+                def send_event(name: str, value: dict[str, object]) -> None:
+                    data = f"event: {name}\ndata: {json.dumps(value, ensure_ascii=False)}\n\n".encode("utf-8")
+                    self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
+                    self.wfile.flush()
                 try:
                     payload = self._read_json_body()
                     category_id = str(payload.get("category_id") or "").strip()
@@ -471,14 +484,34 @@ def _build_handler(
                         categories_path=jd_categories_path,
                         llm_config_path=llm_config_path,
                         custom_skill=skill_content,
+                        on_comment=(lambda item: send_event("comment", {"comment": item})) if streaming else None,
+                        thinking_mode=str(payload.get("thinking_mode") or "thinking"),
                     )
-                    self._send_json(200, {"ok": True, **result})
+                    if streaming:
+                        send_event("complete", {"ok": True, **result})
+                    else:
+                        self._send_json(200, {"ok": True, **result})
                 except ResumeLlmError as exc:
-                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    if streaming:
+                        try: send_event("error", {"ok": False, "error": str(exc)})
+                        except OSError: pass
+                    else: self._send_json(400, {"ok": False, "error": str(exc)})
                 except ValueError as exc:
-                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    if streaming:
+                        try: send_event("error", {"ok": False, "error": str(exc)})
+                        except OSError: pass
+                    else: self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
-                    self._send_json(500, {"ok": False, "error": str(exc)})
+                    if streaming:
+                        try: send_event("error", {"ok": False, "error": "分析请求失败，请重试。"})
+                        except OSError: pass
+                    else: self._send_json(500, {"ok": False, "error": str(exc)})
+                if streaming:
+                    try:
+                        self.wfile.write(b"0\r\n\r\n")
+                        self.wfile.flush()
+                    except OSError:
+                        pass
                 return
 
             if route == "/api/resume/skills":

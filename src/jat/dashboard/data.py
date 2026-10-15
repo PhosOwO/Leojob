@@ -32,6 +32,7 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
     catalog = default_catalog()
     rows: list[list[str]] = []
     site_urls: list[str] = []
+    applied_dates: list[str] = []
     company_keys: list[str] = []
     row_uuids: list[str] = []
     query_enabled: list[bool] = []
@@ -66,6 +67,7 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         ])
         company_keys.append(company_key)
         row_uuids.append(str(record.get("record_uuid") or ""))
+        applied_dates.append(str(record.get("applied_at") or "NONE"))
         site_urls.append(_session_login_url(session) or _site_url(company_key, "", company))
         query_enabled.append(configured)
         history_counts.append(counts.get(normalize_company_key(company_key) or f"record:{record.get('record_uuid')}", 1))
@@ -77,12 +79,14 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
             "company": str(item.get("company") or ""),
             "job_title": str(item.get("job_title") or ""),
             "official_progress": _display_official_progress(item.get("official_progress")),
+            "applied_at": str(item.get("applied_at") or "NONE"),
             "record_uuid": str(item.get("record_uuid") or ""),
             "company_key": str(item.get("company_key") or ""),
         })
     return {
         "exists": True, "sheet": "applications", "headers": headers, "rows": rows,
         "site_urls": site_urls, "company_keys": company_keys, "row_uuids": row_uuids,
+        "applied_dates": applied_dates,
         "query_enabled": query_enabled, "history_counts": history_counts, "histories": histories,
     }
 

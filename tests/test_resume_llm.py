@@ -6,7 +6,7 @@ from urllib.request import Request
 
 import pytest
 
-from jat.resume.llm import LlmConfig, ResumeLlmError, complete_json, load_llm_config, parse_json_content
+from jat.resume.llm import LlmConfig, ResumeLlmError, complete_json, load_llm_config, parse_json_content, _complete_comment_objects
 
 
 def test_load_llm_config_reads_toml_file(tmp_path: Path, monkeypatch) -> None:
@@ -69,6 +69,13 @@ def test_parse_json_content_accepts_common_llm_wrappers(content: str, expected: 
 def test_parse_json_content_rejects_missing_json_object() -> None:
     with pytest.raises(ResumeLlmError, match="不是合法 JSON"):
         parse_json_content("我无法生成。")
+
+
+def test_stream_scanner_emits_only_closed_comment_objects() -> None:
+    partial = '{"comments":[{"title":"完整","reason":"包含 } 符号"},{"title":"未完成"'
+    assert _complete_comment_objects(partial, 0) == [{"title": "完整", "reason": "包含 } 符号"}]
+    completed = partial + "}]}"
+    assert _complete_comment_objects(completed, 1) == [{"title": "未完成"}]
 
 
 def test_complete_json_retries_once_after_invalid_model_json(monkeypatch) -> None:

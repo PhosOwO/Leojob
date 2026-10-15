@@ -45,9 +45,12 @@ def connect_database(path: Path) -> sqlite3.Connection:
             jd_data TEXT NOT NULL DEFAULT '{}',
             extra_data TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            job_id TEXT NOT NULL DEFAULT 'NONE',
+            applied_at TEXT NOT NULL DEFAULT 'NONE'
         )"""
     )
+    _migrate_application_metadata_columns(connection)
     connection.execute("CREATE INDEX IF NOT EXISTS idx_applications_company_title ON applications(company_key, job_title)")
     connection.execute(
         """CREATE TABLE IF NOT EXISTS app_metadata (
@@ -62,6 +65,15 @@ def connect_database(path: Path) -> sqlite3.Connection:
             rule_json TEXT NOT NULL, source_capture_uuid TEXT NOT NULL,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             PRIMARY KEY(rule_id, version)
+        )"""
+    )
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS capture_rule_proposals (
+            proposal_id TEXT PRIMARY KEY, company_key TEXT NOT NULL, source_capture_uuid TEXT NOT NULL,
+            capture_path TEXT NOT NULL, sessions_path TEXT NOT NULL, llm_config_path TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL CHECK(status IN ('queued','running','enabled','rejected','failed')),
+            detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(company_key, source_capture_uuid)
         )"""
     )
     connection.execute(
@@ -351,6 +363,56 @@ def save_user_capture_rule(path: Path, rule: Any, *, rule_id: str, source_captur
     return version
 
 
+def enqueue_capture_rule_proposal(
+    path: Path, *, proposal_id: str, company_key: str, source_capture_uuid: str,
+    capture_path: Path, sessions_path: Path, llm_config_path: Path | None,
+) -> str:
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    with database_session(path) as connection:
+        connection.execute(
+            """INSERT OR IGNORE INTO capture_rule_proposals
+            (proposal_id,company_key,source_capture_uuid,capture_path,sessions_path,llm_config_path,status,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,'queued',?,?)""",
+            (proposal_id, company_key, source_capture_uuid, str(capture_path), str(sessions_path),
+             str(llm_config_path or ""), now, now),
+        )
+        row = connection.execute(
+            "SELECT proposal_id,status FROM capture_rule_proposals WHERE company_key=? AND source_capture_uuid=?",
+            (company_key, source_capture_uuid),
+        ).fetchone()
+        if row is not None and row[1] == "failed":
+            connection.execute(
+                "UPDATE capture_rule_proposals SET status='queued',detail='',updated_at=? WHERE proposal_id=?",
+                (now, row[0]),
+            )
+    return str(row[0])
+
+
+def get_capture_rule_proposal(path: Path, proposal_id: str) -> dict[str, Any] | None:
+    with database_session(path) as connection:
+        row = connection.execute("SELECT * FROM capture_rule_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def pending_capture_rule_proposals(path: Path) -> list[dict[str, Any]]:
+    with database_session(path) as connection:
+        rows = connection.execute(
+            "SELECT * FROM capture_rule_proposals WHERE status IN ('queued','running') ORDER BY created_at"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_capture_rule_proposal(path: Path, proposal_id: str, status: str, detail: str = "") -> None:
+    if status not in {"queued", "running", "enabled", "rejected", "failed"}:
+        raise ValueError("invalid capture rule proposal status")
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    with database_session(path) as connection:
+        connection.execute(
+            "UPDATE capture_rule_proposals SET status=?,detail=?,updated_at=? WHERE proposal_id=?",
+            (status, detail[:500], now, proposal_id),
+        )
+
+
 def set_user_capture_rule_status(path: Path, rule_id: str, version: int, status: str) -> None:
     if status not in {"active", "disabled"}:
         raise ValueError("invalid user rule status")
@@ -635,16 +697,27 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
     created = existing[0] if existing else now
     jd = {key: row.get(key) for key in ("jd_source", "jd_description", "jd_responsibilities", "jd_requirements", "jd_bonus", "jd_location", "jd_project", "jd_data") if row.get(key) is not None}
     extra = _json_object(row.get("extra_data", {}))
+    extracted_job_id, extracted_applied_at = _application_metadata(extra)
+    job_id = _text(row.get("job_id"))
+    applied_at = _text(row.get("applied_at"))
+    if not job_id or job_id == "NONE":
+        job_id = extracted_job_id
+    if not applied_at or applied_at == "NONE":
+        applied_at = extracted_applied_at
     values = [
         row["record_uuid"], row["company_key"], row["company"], row["job_title"],
         row.get("application_status"), row.get("official_progress"), row.get("sync_status"), row.get("last_queried_at"),
         jd.get("jd_source"), jd.get("jd_description"), jd.get("jd_responsibilities"), jd.get("jd_requirements"),
         jd.get("jd_bonus"), jd.get("jd_location"), jd.get("jd_project"),
         json.dumps(jd.get("jd_data", {}), ensure_ascii=False, default=str),
-        json.dumps(extra, ensure_ascii=False, default=str), created, now,
+        json.dumps(extra, ensure_ascii=False, default=str), created, now, job_id, applied_at,
     ]
     connection.execute(
-        """INSERT INTO applications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """INSERT INTO applications (
+            record_uuid,company_key,company,job_title,application_status,official_progress,sync_status,last_queried_at,
+            jd_source,jd_description,jd_responsibilities,jd_requirements,jd_bonus,jd_location,jd_project,jd_data,
+            extra_data,created_at,updated_at,job_id,applied_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(record_uuid) DO UPDATE SET company=excluded.company,
         job_title=excluded.job_title, application_status=COALESCE(excluded.application_status,applications.application_status),
         official_progress=COALESCE(excluded.official_progress,applications.official_progress),
@@ -658,8 +731,87 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
         jd_project=COALESCE(excluded.jd_project,applications.jd_project),
         jd_data=CASE WHEN excluded.jd_data='{}' THEN applications.jd_data ELSE excluded.jd_data END,
         extra_data=CASE WHEN excluded.extra_data='{}' THEN applications.extra_data ELSE excluded.extra_data END,
+        job_id=CASE WHEN excluded.job_id='NONE' THEN applications.job_id ELSE excluded.job_id END,
+        applied_at=CASE WHEN excluded.applied_at='NONE' THEN applications.applied_at ELSE excluded.applied_at END,
         updated_at=excluded.updated_at""", values,
     )
+
+
+def _migrate_application_metadata_columns(connection: sqlite3.Connection) -> None:
+    columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(applications)")}
+    if "job_id" not in columns:
+        connection.execute("ALTER TABLE applications ADD COLUMN job_id TEXT NOT NULL DEFAULT 'NONE'")
+    if "applied_at" not in columns:
+        connection.execute("ALTER TABLE applications ADD COLUMN applied_at TEXT NOT NULL DEFAULT 'NONE'")
+
+    rows = connection.execute(
+        "SELECT record_uuid,extra_data,job_id,applied_at FROM applications WHERE job_id='NONE' OR applied_at='NONE'"
+    ).fetchall()
+    for row in rows:
+        job_id, applied_at = _application_metadata(_json_object(row["extra_data"]))
+        connection.execute(
+            "UPDATE applications SET job_id=?,applied_at=? WHERE record_uuid=?",
+            (job_id if row["job_id"] == "NONE" else row["job_id"],
+             applied_at if row["applied_at"] == "NONE" else row["applied_at"], row["record_uuid"]),
+        )
+
+
+def _application_metadata(extra: dict[str, Any]) -> tuple[str, str]:
+    fields: list[tuple[str, Any]] = []
+
+    def visit(value: Any, prefix: str = "") -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                path = f"{prefix}.{key}" if prefix else str(key)
+                fields.append((path, child))
+                visit(child, path)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, prefix)
+
+    visit(extra)
+    job_id_keys = ("applypositionid", "positionid", "jobid", "jobadid", "jobcode")
+    job_id = _first_metadata_value(fields, job_id_keys)
+    applied_at_keys = (
+        "appliedat", "applicationtime", "applytime", "createtime", "submitdate",
+        "deliverydate", "addtime", "createdate",
+    )
+    applied_at = _first_metadata_value(fields, applied_at_keys)
+    return job_id or "NONE", _normalize_application_time(applied_at) if applied_at else "NONE"
+
+
+def _first_metadata_value(fields: list[tuple[str, Any]], keys: tuple[str, ...]) -> str:
+    normalized = lambda value: "".join(char.lower() for char in value if char.isalnum())
+    for key in keys:
+        for path, value in fields:
+            if normalized(path.rsplit(".", 1)[-1]) != key:
+                continue
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                text = str(value).strip()
+                if text and text.upper() != "NONE":
+                    return text
+    return ""
+
+
+def _normalize_application_time(value: str) -> str:
+    from datetime import timezone
+
+    try:
+        numeric = float(value)
+        if numeric > 10_000_000_000:
+            numeric /= 1000
+        if numeric > 100_000_000:
+            return datetime.fromtimestamp(numeric, timezone.utc).replace(microsecond=0).isoformat()
+    except (ValueError, OverflowError, OSError):
+        pass
+    text = value.strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed.replace(microsecond=0).isoformat(sep=" ")
 
 
 def _jd_fields(match: dict[str, Any] | None) -> dict[str, Any]:

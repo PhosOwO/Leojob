@@ -12,6 +12,8 @@ EVIDENCE_KEYS = {
     "candidate_count", "capture_uuid", "raw_status", "source", "failure_kind", "score",
     "confidence", "status_mapped", "fallback", "parsed_count", "stage_name", "recovered_count",
     "content_type", "response_keys", "data_type", "response_type", "response_classification", "request_id", "required_field", "exception_message", "sqlite_errorname", "sqlite_errorcode",
+    "duration_ms", "operation_status", "outcome", "parse_status", "database_status",
+    "sync_state_status", "written_count", "failed_count", "rows_seen", "dry_run",
 }
 
 

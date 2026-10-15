@@ -96,3 +96,5 @@ Copy-Item config\llm.example.toml config\llm.toml
 | 简历分析失败       | 检查 `config/llm.toml` 的地址、模型和密钥，并确认账户可访问该模型。          |
 
 需要查看错误分类、诊断日志位置或数据库同步细节时，参见[诊断与开发参考](docs/diagnostics.md)。
+
+指标定义与评估流程见[技术指标与评估口径](docs/evaluation-metrics.md)。

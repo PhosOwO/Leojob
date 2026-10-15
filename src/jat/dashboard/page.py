@@ -489,6 +489,7 @@ def html_page() -> str:
     .analysis-mode-toggle { box-sizing: border-box; height: 36px !important; min-height: 36px !important; margin: 0 !important; }
     .resume-toolbar-row button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; padding: 0 10px; font-size: 12px; line-height: 1; }
     .resume-category-select { width: 150px; padding: 0 28px 0 9px; font-size: 12px; }
+    .resume-thinking-mode { width: 108px; padding: 0 24px 0 8px; font-size: 12px; }
     .resume-file-name { display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
     #refreshCategoriesButton { width: 30px; min-width: 30px; padding: 0; border-color: #d9e3e8; background: #fff; color: #526672; font-size: 15px; }
     .analysis-mode-control { position: relative; flex: 0 0 auto; }
@@ -730,6 +731,8 @@ def html_page() -> str:
       background: #fff;
       padding: 12px;
     }
+    .streaming-placeholder { color: var(--muted-text); border-style: dashed; background: #f8fafb; }
+    .is-streaming-preview { cursor: default !important; }
     .comment-list .comment-card {
       cursor: pointer;
       transition: border-color 0.16s ease, box-shadow 0.16s ease;
@@ -848,19 +851,6 @@ def html_page() -> str:
     .quote-highlight:focus-visible { border: 0 !important; outline: 0 !important; box-shadow: none !important; }
     .quote-highlight.is-selected { background: #F1F8FC; border: 0 !important; outline: 0 !important; box-shadow: none !important; }
     .quote-highlight.is-selected * { color: #1f2933 !important; -webkit-text-fill-color: #1f2933; }
-    .comment-index {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 22px;
-      min-width: 22px;
-      height: 22px;
-      border-radius: 999px;
-      background: #2f80ed;
-      color: #fff;
-      font-size: 12px;
-      font-weight: 700;
-    }
     .comment-badge.must {
       background: var(--danger-bg);
       color: var(--danger-text);
@@ -1142,12 +1132,12 @@ def html_page() -> str:
     .application-history-panel { display: grid; gap: 6px; padding: 8px 0; border: 1px solid var(--panel-border); border-radius: 8px; background: #fff; }
     .application-history-heading { margin: 0; padding: 0 10px; color: var(--muted-text); font-size: 12px; font-weight: 700; }
     .application-history-list { display: grid; gap: 0; }
-    .application-history-item { display: grid; grid-template-columns: 1.1fr 1.7fr 1.1fr 2fr 1.25fr; align-items: center; gap: 0; min-height: 42px; padding: 5px 0; border-top: 1px solid #edf1f4; }
+    .application-history-item { display: grid; grid-template-columns: 3fr 0.9fr 1.6fr 1.25fr; align-items: center; gap: 0; min-height: 42px; padding: 5px 10px; border-top: 1px solid #edf1f4; }
     .application-history-item:first-child { border-top: 0; }
     .application-history-item .job-title { max-width: 100%; }
     .application-history-progress { color: #40535f; font-size: 14px; }
-    .application-history-spacer { min-width: 0; }
-    .application-history-jd { grid-column: 2 / -1; min-width: 0; padding-right: 10px; }
+    .application-history-spacer { display: none; }
+    .application-history-jd { grid-column: 1 / -1; min-width: 0; padding-right: 10px; }
     .job-cell {
       display: flex;
       align-items: center;
@@ -1155,7 +1145,9 @@ def html_page() -> str:
       min-width: 0;
       white-space: nowrap;
     }
-    .job-cell .job-title { flex: 1 1 auto; max-width: 42ch; }
+    .job-cell-content { display:flex; align-items:center; flex:1 1 auto; flex-wrap:wrap; gap:4px 7px; min-width:0; white-space:normal; }
+    .job-cell .job-title { flex:0 1 auto; max-width:none; overflow:visible; overflow-wrap:anywhere; text-overflow:clip; white-space:normal; }
+    .job-date-tag { flex:0 0 auto; padding:2px 7px; border-radius:10px; background:#eef5f2; color:#426354; font-size:11px; line-height:1.5; white-space:nowrap; }
     .company-input {
       box-sizing: border-box;
       position: relative;
@@ -1381,7 +1373,6 @@ def html_page() -> str:
       .resume-review-workspace > .comment-list { position: static; height: min(62vh, 680px); min-height: 300px; }
       .review-summary { align-items: flex-start; flex-wrap: wrap; }
       .review-summary > button { margin-left: 0; }
-      .job-cell .job-title { max-width: 30ch; }
       .jd-grid { grid-template-columns: 1fr; }
       .jd-panel-header { flex-direction: column; }
       .jd-link { align-self: flex-start; }
@@ -1512,7 +1503,12 @@ def html_page() -> str:
                   </details>
                 </div>
               </div>
+              <select id="resumeThinkingMode" class="resume-thinking-mode" aria-label="模型思考模式" title="选择模型是否进行思考">
+                <option value="thinking">思考模式</option>
+                <option value="non_thinking">普通模式</option>
+              </select>
               <button id="generateAdviceButton" type="button">简历分析</button>
+              <button id="cancelAdviceButton" type="button" hidden>取消分析</button>
               <button id="deleteResumeButton" type="button">重置</button>
             </div>
           </div>
@@ -1583,6 +1579,8 @@ def html_page() -> str:
     const resumeFileName = document.querySelector("#resumeFileName");
     const uploadResumeButton = document.querySelector("#uploadResumeButton");
     const generateAdviceButton = document.querySelector("#generateAdviceButton");
+    const cancelAdviceButton = document.querySelector("#cancelAdviceButton");
+    let activeResumeAnalysisController = null;
     const deleteResumeButton = document.querySelector("#deleteResumeButton");
     const editResumeMarkdownButton = document.querySelector("#editResumeMarkdownButton");
     const exportResumeMarkdownButton = document.querySelector("#exportResumeMarkdownButton");
@@ -1592,6 +1590,11 @@ def html_page() -> str:
     const cancelResumeMarkdownButton = document.querySelector("#cancelResumeMarkdownButton");
     const adviceOutput = document.querySelector("#adviceOutput");
     const resumeSkillSelect = document.querySelector("#resumeSkillSelect");
+    const resumeThinkingMode = document.querySelector("#resumeThinkingMode");
+    try {
+      const savedThinkingMode = localStorage.getItem("resumeThinkingMode");
+      if (["thinking", "non_thinking"].includes(savedThinkingMode)) resumeThinkingMode.value = savedThinkingMode;
+    } catch (_) {}
     const resumeSkillDefault = document.querySelector("#resumeSkillDefault");
     const importSkillButton = document.querySelector("#importSkillButton");
     const skillFile = document.querySelector("#skillFile");
@@ -1824,15 +1827,49 @@ def html_page() -> str:
         return;
       }
       generateAdviceButton.disabled = true;
-      adviceOutput.replaceChildren(renderAdviceEmpty("制作中..."));
+      cancelAdviceButton.hidden = false;
+      activeResumeAnalysisController = new AbortController();
+      const requestStarted = performance.now();
+      let firstCommentMs = null;
+        const streamingPanel = createStreamingAdvicePanel(category?.label || "当前岗位");
+        adviceOutput.replaceChildren(streamingPanel.root);
       setStatus("正在分析", "生成中", "");
       try {
         const response = await fetch("/api/resume/category-advice", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ category_id: categoryId, resume_text: text, skill_ids: Array.from(resumeSkillSelect.selectedOptions, option => option.value) }),
+          headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+          signal: activeResumeAnalysisController.signal,
+          body: JSON.stringify({ category_id: categoryId, resume_text: text, skill_ids: Array.from(resumeSkillSelect.selectedOptions, option => option.value), thinking_mode: resumeThinkingMode.value }),
         });
-        const result = await response.json();
+        if (!response.ok || !response.body) throw new Error("无法启动简历分析流，请重试。");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let result = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+          let boundary;
+          while ((boundary = buffer.indexOf("\\n\\n")) >= 0) {
+            const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+            const event = frame.match(/^event:\s*(.+)$/m)?.[1];
+            const line = frame.match(/^data:\s*(.+)$/m)?.[1];
+            if (!line) continue;
+            const payload = JSON.parse(line);
+            if (event === "comment") {
+              if (firstCommentMs === null) firstCommentMs = Math.round(performance.now() - requestStarted);
+              streamingPanel.comments.push(payload.comment || {});
+              renderStreamingComments(streamingPanel);
+              setStatus(`已生成 ${streamingPanel.comments.length} 条批注，正在继续分析`, "分析中", "");
+            } else if (event === "complete") result = payload;
+            else if (event === "error") throw new Error(payload.error || "简历分析失败，未获得完整结果。");
+          }
+          if (done) break;
+        }
+        if (!result) throw new Error("分析连接中断，结果不完整，请重新分析。");
+        const fullRequestMs = Math.round(performance.now() - requestStarted);
+        const firstValidCommentMs = firstCommentMs ?? (result.advice?.comments?.length ? fullRequestMs : null);
+        console.info("resume_analysis_timing", { first_valid_comment_ms: firstValidCommentMs, full_request_ms: fullRequestMs });
         if (!result.ok) throw new Error(result.error || "建议生成失败");
         result.advice.category_id = categoryId;
         result.advice.category_label = category?.label || "";
@@ -1852,13 +1889,53 @@ def html_page() -> str:
           setStatus("分析已暂存", "已生成", "is-success");
         }
       } catch (error) {
+        const message = error.name === "AbortError" ? "分析已取消，已收到的批注不构成完整结果。请重新分析以获取完整结果。" : error.message;
         if (activeCategoryId === categoryId) {
-          adviceOutput.replaceChildren(renderAdviceEmpty(error.message));
+          adviceOutput.replaceChildren(renderAdviceEmpty(message));
         }
-        setStatus(error.message, "失败", "is-error");
+        setStatus(message, error.name === "AbortError" ? "已取消" : "失败", "is-error");
       } finally {
+        activeResumeAnalysisController = null;
+        cancelAdviceButton.hidden = true;
         generateAdviceButton.disabled = false;
       }
+    }
+
+    function createStreamingAdvicePanel(categoryLabel) {
+      const root = document.createElement("div");
+      const summary = document.createElement("article"); summary.className = "review-summary";
+      const pill = document.createElement("span"); pill.className = "decision-pill revise"; pill.textContent = "正在分析";
+      const copy = document.createElement("div"); copy.className = "review-summary-copy";
+      const heading = document.createElement("h3"); heading.textContent = `${categoryLabel} · 正在生成简历批注`;
+      const detail = document.createElement("p"); detail.textContent = "简历已就位，右侧批注会在完成校验后逐项出现。";
+      copy.append(heading, detail); summary.append(pill, copy); root.appendChild(summary);
+      const workspace = document.createElement("section"); workspace.className = "resume-review-workspace";
+      const documentView = document.createElement("div"); documentView.className = "resume-review-document";
+      const documentSection = document.createElement("article"); documentSection.className = "resume-review-section";
+      documentSection.id = "resume-markdown-document";
+      const content = renderResumeMarkdown(currentResumeMarkdown, [], null); content.classList.add("resume-section-content");
+      documentSection.appendChild(content); documentView.appendChild(documentSection);
+      const proposals = document.createElement("div"); proposals.className = "comment-list"; proposals.id = "resumeProposals"; proposals.setAttribute("aria-live", "polite");
+      const placeholder = document.createElement("article"); placeholder.className = "comment-card streaming-placeholder";
+      placeholder.textContent = "正在检查简历段落与岗位要求…"; proposals.appendChild(placeholder);
+      workspace.append(documentView, proposals); root.appendChild(workspace);
+      return { root, proposals, comments: [], advice: { comments: [] } };
+    }
+
+    function renderStreamingComments(panel) {
+      panel.advice.comments = panel.comments;
+      currentResumeAnnotationMap = buildResumeAnnotationMap(currentResumeMarkdown, panel.comments);
+      panel.proposals.replaceChildren();
+      panel.comments.forEach((comment, index) => {
+        renderProposalCard(panel.advice, comment, panel.proposals, false, currentResumeAnnotationMap);
+        const card = panel.proposals.lastElementChild;
+        card.classList.add("is-streaming-preview");
+        card.setAttribute("aria-disabled", "true");
+        card.querySelectorAll("button").forEach(button => { button.disabled = true; });
+        card.style.pointerEvents = "none";
+      });
+      const pending = document.createElement("article"); pending.className = "comment-card streaming-placeholder";
+      pending.textContent = "继续生成其余批注…"; panel.proposals.appendChild(pending);
     }
 
     function renderCategories() {
@@ -2093,12 +2170,12 @@ def html_page() -> str:
 
     function renderProposalCard(advice, comment, list, processed = false, annotationMap = currentResumeAnnotationMap) {
       const entry = annotationMap?.entries.get(comment.id);
-      const index = entry?.displayIndex;
+      const isLocated = !!entry?.hits?.length;
       const card = document.createElement("article"); card.className = "comment-card proposal-card"; card.id = `proposal-${comment.id}`;
       if (comment.status === "stale") card.classList.add("is-stale"); if (comment.status === "accepted") card.classList.add("is-accepted");
       if (comment.id === activeCommentId) card.classList.add("is-selected");
       card.addEventListener("click", event => { if (!event.target.closest("button")) selectProposal(comment); });
-      const heading = document.createElement("h3"); heading.textContent = `${Number.isInteger(index) ? `${index + 1}.` : processed ? "已处理 ·" : "未定位 ·"} ${comment.title || "修改建议"}`; card.appendChild(heading);
+      const heading = document.createElement("h3"); heading.textContent = `${!isLocated ? processed ? "已处理 · " : "未定位 · " : ""}${comment.title || "修改建议"}`; card.appendChild(heading);
       const quote = proposalQuote(comment); const matches = entry?.hits || [];
       const stale = comment.status === "stale" || (comment.status === "pending" && (!!entry?.conflict || (!!quote && matches.length === 0)));
       const replacementMatches = findOccurrences(currentResumeMarkdown, comment.rewrite?.original || "");
@@ -2122,7 +2199,7 @@ def html_page() -> str:
       }
       const labels = { accepted: "已应用", rejected: "已忽略", ignored: "已忽略", stale: "已过期" };
       const status = document.createElement("p"); status.className = "comment-detail";
-      status.textContent = stale ? (entry?.conflict ? "定位与其他批注重叠，无法安全定位，请重新分析。" : "提案已过期或无法定位：对应原文已变化，请重新分析。") : replacementMismatch ? "原文可定位，但替换文本与 Markdown 格式无法安全对应，请重新分析。" : (!Number.isInteger(index) && !labels[comment.status] ? "无法定位原文，请重新分析。" : (labels[comment.status] || (matches.length > 1 && selected < 0 ? "待选择位置" : "待处理"))); card.appendChild(status);
+      status.textContent = stale ? (entry?.conflict ? "定位与其他批注重叠，无法安全定位，请重新分析。" : "提案已过期或无法定位：对应原文已变化，请重新分析。") : replacementMismatch ? "原文可定位，但替换文本与 Markdown 格式无法安全对应，请重新分析。" : (!isLocated && !labels[comment.status] ? "无法定位原文，请重新分析。" : (labels[comment.status] || (matches.length > 1 && selected < 0 ? "待选择位置" : "待处理"))); card.appendChild(status);
       const actions = document.createElement("div"); actions.className = "comment-actions";
       if (comment.status === "accepted") {
         const undo = renderSmallButton("↶", undoResumeEdit, "撤销此条修改"); undo.classList.add("icon-action", "proposal-undo-button"); undo.disabled = resumeUndo.length === 0 || resumeUndo.at(-1)?.comment !== comment; actions.appendChild(undo);
@@ -2130,7 +2207,7 @@ def html_page() -> str:
         actions.appendChild(renderSmallButton("恢复建议", () => { comment.status = "pending"; comment.selected_occurrence = undefined; renderAdvice(advice); }));
       } else {
         const apply = renderSmallButton("应用改写", () => acceptProposal(advice, comment), "先核对原文与建议文本，再应用到当前简历");
-        apply.disabled = stale || replacementMismatch || !Number.isInteger(index) || comment.status !== "pending" || !comment.rewrite?.original || !comment.rewrite?.suggested || (matches.length > 1 && selected < 0);
+        apply.disabled = stale || replacementMismatch || !isLocated || comment.status !== "pending" || !comment.rewrite?.original || !comment.rewrite?.suggested || (matches.length > 1 && selected < 0);
         const ignore = renderSmallButton("忽略", () => { comment.status = "ignored"; if (activeCommentId === comment.id) activeCommentId = ""; renderAdvice(advice); }); ignore.disabled = comment.status !== "pending";
         actions.append(apply, ignore);
       }
@@ -2293,7 +2370,7 @@ def html_page() -> str:
           renderAdvice(advice);
         }, "查看全部批注"));
         block.appendChild(row);
-        block.appendChild(renderCommentCard(advice, active, activeIndex + 1));
+        block.appendChild(renderCommentCard(advice, active));
         return block;
       }
 
@@ -2306,7 +2383,7 @@ def html_page() -> str:
       }
       const list = document.createElement("div");
       list.className = "comment-list";
-      for (const [index, comment] of pageComments.entries()) {
+      for (const comment of pageComments) {
         const item = document.createElement("div");
         item.className = "comment-card";
         if (comment.status === "done") item.classList.add("is-done");
@@ -2320,7 +2397,6 @@ def html_page() -> str:
         row.className = "comment-title-row";
         const meta = document.createElement("div");
         meta.className = "comment-meta";
-        meta.appendChild(renderCommentIndex(index + 1));
         const heading = document.createElement("h3");
         heading.textContent = comment.title || "批注";
         meta.appendChild(heading);
@@ -2337,7 +2413,7 @@ def html_page() -> str:
       return block;
     }
 
-    function renderCommentCard(advice, comment, index = 1) {
+    function renderCommentCard(advice, comment) {
       const card = document.createElement("div");
       card.className = "comment-card";
       if (comment.status === "done") card.classList.add("is-done");
@@ -2347,7 +2423,6 @@ def html_page() -> str:
       row.className = "comment-title-row";
       const meta = document.createElement("div");
       meta.className = "comment-meta";
-      meta.appendChild(renderCommentIndex(index));
       const heading = document.createElement("h3");
       heading.textContent = comment.title || "批注";
       meta.appendChild(heading);
@@ -2445,13 +2520,6 @@ def html_page() -> str:
       return !section || section.kind === "basic" || section.anchor_id === "basic:info";
     }
 
-    function renderCommentIndex(value) {
-      const marker = document.createElement("span");
-      marker.className = "comment-index";
-      marker.textContent = String(value);
-      return marker;
-    }
-
     function appendLabel(parent, text) {
       const label = document.createElement("p");
       label.className = "comment-section-label";
@@ -2492,7 +2560,7 @@ def html_page() -> str:
       const blocks = parseResumeMarkdownBlocks(text);
       const allComments = (comments || []).filter(comment => !["ignored", "rejected"].includes(comment.status));
       const sourceOrder = allComments.filter(comment => comment.status !== "stale");
-      const entries = new Map(allComments.map((comment, originalIndex) => [comment.id, { comment, originalIndex, hits: [], conflict: false, displayIndex: undefined }]));
+      const entries = new Map(allComments.map((comment, originalIndex) => [comment.id, { comment, originalIndex, hits: [], conflict: false }]));
       for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
         const block = blocks[blockIndex];
         const searchable = markdownSearchText(block.text);
@@ -2530,15 +2598,13 @@ def html_page() -> str:
         if (bh) return 1;
         return entries.get(a.id).originalIndex - entries.get(b.id).originalIndex;
       });
-      let number = 0;
       for (const comment of orderedComments) {
         const entry = entries.get(comment.id);
         entry.hits.sort((a, b) => a.blockIndex - b.blockIndex || a.start - b.start);
-        if (entry.hits.length) entry.displayIndex = number++;
         entry.hits.forEach((hit, occurrence) => { hit.occurrence = occurrence; });
       }
       const hitsByBlock = blocks.map(() => []);
-      for (const entry of entries.values()) for (const hit of entry.hits) hitsByBlock[hit.blockIndex].push({ ...hit, displayIndex: entry.displayIndex });
+      for (const entry of entries.values()) for (const hit of entry.hits) hitsByBlock[hit.blockIndex].push(hit);
       for (const hits of hitsByBlock) hits.sort((a, b) => a.start - b.start || b.end - a.end);
       return { blocks, entries, orderedComments, hitsByBlock };
     }
@@ -3221,7 +3287,7 @@ def html_page() -> str:
             if (historyToggle) companyCell.appendChild(historyToggle);
             td.appendChild(companyCell);
           } else if (table.headers[valueIndex] === "岗位") {
-            td.appendChild(renderJobCell(value, rowKey, match));
+            td.appendChild(renderJobCell(value, rowKey, match, table.applied_dates?.[originalIndex] || ""));
           } else if (table.headers[valueIndex] === "同步状态") {
             td.appendChild(renderSiteState(value, table.lastQueries?.[start + pageIndex] || ""));
           } else if (table.headers[valueIndex] === "官网进度") {
@@ -3271,7 +3337,7 @@ def html_page() -> str:
             const companySpacer = document.createElement("div");
             companySpacer.className = "application-history-spacer";
             historyItem.appendChild(companySpacer);
-            historyItem.appendChild(renderJobCell(item.job_title || "未命名岗位", `history:${item.record_uuid}`, historyMatch));
+            historyItem.appendChild(renderJobCell(item.job_title || "未命名岗位", `history:${item.record_uuid}`, historyMatch, item.applied_at || ""));
             const progress = document.createElement("div");
             progress.className = "application-history-progress";
             progress.appendChild(renderOfficialProgress(item.official_progress, table.site_urls?.[originalIndex] || ""));
@@ -3345,13 +3411,13 @@ def html_page() -> str:
 
     function columnWeight(header, headers) {
       const weights = {
-        "公司": 1.1,
-        "岗位": 1.7,
+        "公司": 1.0,
+        "岗位": 2.0,
         "城市": 0.9,
         "投递阶段": 1.1,
         "投递日期": 0.9,
-        "官网进度": 1.1,
-        "同步状态": 2,
+        "官网进度": 0.9,
+        "同步状态": 1.6,
         "最近同步时间": 1.4,
         "操作": 1.25,
       };
@@ -3363,19 +3429,22 @@ def html_page() -> str:
     function renderRowActions(siteUrl, companyKey, syncState, queryEnabled, recordUuid) {
       const actions = document.createElement("div");
       actions.className = "row-actions";
-      if (queryEnabled && recordUuid && syncState !== "认证失败") {
+      const needsBrowserRefresh = syncState === "认证失败" || syncState === "需手动更新" || !queryEnabled;
+      if (queryEnabled && recordUuid && !needsBrowserRefresh) {
         const query = document.createElement("button");
         query.type = "button";
-        query.textContent = syncState === "不可查询" ? "重试" : "查状态";
-        query.title = syncState === "不可查询" ? "重新查询官网并更新这条投递记录" : "只查询并更新这条投递记录";
+        query.textContent = ["暂不可查询", "查询失败", "不可查询"].includes(syncState) ? "重试" : "查状态";
+        query.title = ["暂不可查询", "查询失败", "不可查询"].includes(syncState) ? "重新查询官网并更新这条投递记录" : "只查询并更新这条投递记录";
         query.addEventListener("click", () => queryRecordStatus(recordUuid, query));
         actions.appendChild(query);
       }
-      if (siteUrl && (syncState === "认证失败" || !queryEnabled)) {
+      if (siteUrl && needsBrowserRefresh) {
         const login = document.createElement("button");
         login.type = "button";
         login.textContent = "登录并更新";
-        login.title = "在 Chrome 中打开个人投递记录页；登录后浏览时自动重新采集并更新";
+        login.title = syncState === "需手动更新"
+          ? "在 Chrome 中打开个人投递记录页，重新捕获当前官网响应并更新"
+          : "在 Chrome 中打开个人投递记录页；登录后浏览时自动重新采集并更新";
         login.addEventListener("click", () => startLoginCapture(siteUrl, companyKey, login));
         actions.appendChild(login);
       }
@@ -3680,13 +3749,24 @@ def html_page() -> str:
       }
     }
 
-    function renderJobCell(value, rowKey, match) {
+    function renderJobCell(value, rowKey, match, appliedAt = "") {
       const wrap = document.createElement("div");
       wrap.className = "job-cell";
       const title = document.createElement("span");
       title.className = "job-title";
       title.textContent = value;
       title.title = value;
+
+      const content = document.createElement("div");
+      content.className = "job-cell-content";
+      content.appendChild(title);
+      const appliedDate = String(appliedAt || "").match(/^(\\d{4}-\\d{2}-\\d{2})/);
+      if (appliedDate) {
+        const dateTag = document.createElement("span");
+        dateTag.className = "job-date-tag";
+        dateTag.textContent = `投递于 ${appliedDate[1]}`;
+        content.appendChild(dateTag);
+      }
 
       const toggle = document.createElement("button");
       toggle.className = "jd-toggle";
@@ -3702,7 +3782,7 @@ def html_page() -> str:
         renderTable(currentTable);
       });
       wrap.appendChild(toggle);
-      wrap.appendChild(title);
+      wrap.appendChild(content);
       return wrap;
     }
 
@@ -4077,6 +4157,9 @@ def html_page() -> str:
       renderCachedAdvice();
     });
     resumeSkillSelect.addEventListener("change", updateAnalysisModeLabel);
+    resumeThinkingMode.addEventListener("change", () => {
+      try { localStorage.setItem("resumeThinkingMode", resumeThinkingMode.value); } catch (_) {}
+    });
     analysisModeSummary.addEventListener("click", () => {
       const expanded = analysisModeSummary.getAttribute("aria-expanded") === "true";
       analysisModeSummary.setAttribute("aria-expanded", String(!expanded));
@@ -4101,6 +4184,7 @@ def html_page() -> str:
       resumeFile.click();
     });
     generateAdviceButton.addEventListener("click", generateAdvice);
+    cancelAdviceButton.addEventListener("click", () => activeResumeAnalysisController?.abort());
     deleteResumeButton.addEventListener("click", () => {
       uploadedResumeText = "";
       currentResumeMarkdown = "";

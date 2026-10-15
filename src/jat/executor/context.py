@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import traceback
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -110,12 +111,14 @@ def stage(name: str, *, company: str | None = None, record_uuid: str | None = No
     token = _current.set(ExecutionContext(context.collector, name,
                                         context.company if company is None else company,
                                         context.record_uuid if record_uuid is None else record_uuid))
+    started_ns = time.monotonic_ns()
     try:
         record_stage(name, "started")
         yield
-        record_stage(name, "succeeded")
+        record_stage(name, "succeeded", evidence={"duration_ms": _elapsed_ms(started_ns)})
     except Exception as exc:
-        record_stage(name, "failed", evidence={"exception_type": type(exc).__name__})
+        record_stage(name, "failed", evidence={"exception_type": type(exc).__name__,
+                                                "duration_ms": _elapsed_ms(started_ns)})
         raise
     finally:
         _current.reset(token)
@@ -140,6 +143,10 @@ def diagnosed(feature: str, name: str):
                 run.completed = getattr(summary, "database_rows_written", getattr(summary, "rows_updated", 0))
                 if getattr(summary, "status", "synced") not in {"synced", "empty"}:
                     run.failed += 1
+                metrics = _summary_metrics(feature, summary)
+                if metrics:
+                    record_issue(IssueSpec("executor.OPERATION_RESULT", "操作结果", "", severity="info"),
+                                 evidence=metrics)
             summary = replace(summary, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
             return (result[0], summary) if isinstance(result, tuple) else summary
         return wrapped
@@ -155,14 +162,16 @@ def operation(*, feature: str, name: str, directory: Path):
         return
     collector = Collector(feature, name, directory)
     token = _current.set(ExecutionContext(collector))
+    started_ns = time.monotonic_ns()
     failure = None
     try:
         record_stage(name, "started")
         yield collector
-        record_stage(name, "succeeded")
+        record_stage(name, "succeeded", evidence={"duration_ms": _elapsed_ms(started_ns)})
     except Exception as exc:
         failure = exc
-        record_stage(name, "failed", evidence={"exception_type": type(exc).__name__})
+        record_stage(name, "failed", evidence={"exception_type": type(exc).__name__,
+                                                "duration_ms": _elapsed_ms(started_ns)})
         # Stage handlers may already have captured the same escaping exception.
         record_exception(exc)
         collector.failed += 1
@@ -178,3 +187,31 @@ def operation(*, feature: str, name: str, directory: Path):
         if failure is not None:
             failure.diagnostics_saved = collector.saved
         _current.reset(token)
+
+
+def _elapsed_ms(started_ns: int) -> int:
+    return round((time.monotonic_ns() - started_ns) / 1_000_000)
+
+
+def _summary_metrics(feature: str, summary: object) -> dict[str, object]:
+    """Select numeric/status-only result fields for local metric aggregation."""
+    if feature == "capture":
+        names = ("status", "parse_status", "database_status", "sync_state_status",
+                 "requests_seen", "json_responses", "applications_found", "database_rows_written")
+        values = {name: getattr(summary, name) for name in names if hasattr(summary, name)}
+        if "status" in values:
+            values["operation_status"] = values.pop("status")
+        if "database_rows_written" in values:
+            values["written_count"] = values.pop("database_rows_written")
+        return values
+    if feature == "sync":
+        failure_details = getattr(summary, "failure_details", None) or []
+        return {
+            "operation_status": "dry_run" if getattr(summary, "dry_run", False) else
+                                "partial" if failure_details else "success",
+            "rows_seen": int(getattr(summary, "rows_seen", 0)),
+            "rows_updated": int(getattr(summary, "rows_updated", 0)),
+            "failed_count": len(failure_details),
+            "dry_run": bool(getattr(summary, "dry_run", False)),
+        }
+    return {}

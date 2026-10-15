@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jat.capture.importer import import_capture_payload, session_payload_from_capture
-from jat.capture.ingest import ingest_capture_payload
+from jat.capture.ingest import ingest_capture_payload, resume_pending_capture_rule_proposals
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
 from jat.storage import update_job_application_intent
 from jat.executor import operation, record_exception, stage
@@ -24,6 +24,8 @@ def run_session_helper_from_args(args: argparse.Namespace) -> None:
     sessions_path = args.sessions.resolve()
     database_path = args.database.resolve()
     llm_config_path = args.llm_config.resolve()
+    if not args.no_auto_ingest:
+        resume_pending_capture_rule_proposals(database_path)
 
     handler_type = _build_handler(
         sessions_path=sessions_path,

@@ -3,23 +3,34 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+import hashlib
+import json
+import threading
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 
 from jat.capture import applications_from_capture
 from jat.capture.discovery import discover_candidates
-from jat.capture.importer import import_capture_payload, normalize_capture_payload, session_payload_from_capture
+from jat.capture.importer import import_capture_payload, normalize_capture_payload
 from jat.capture.llm_discovery import RuleProposalLlm
-from jat.capture.rules import CaptureRule, applications_from_rules, applications_from_rule, empty_rule, load_all_rules, validate_rule
+from jat.capture.llm_discovery import propose_rule_with_llm
+from jat.capture.rules import CaptureRule, applications_from_rules, applications_from_rule, empty_rule, load_all_rules
 from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.models import RawApplication
-from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_stage, record_step, recover_issues, stage
+from jat.executor import DiagnosticError, current_operation, diagnosed, operation, record_exception, record_issue, record_stage, record_step, recover_issues, stage
 from jat.capture.diagnostics import ISSUES, inspect_responses
+from jat.executor.diagnostics.store import default_directory
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
-from jat.storage import database_session, load_user_capture_rules, save_user_capture_rule, upsert_capture_applications
-import hashlib
+from jat.storage import (database_session, enqueue_capture_rule_proposal, get_capture_rule_proposal,
+                         load_user_capture_rules, pending_capture_rule_proposals, save_user_capture_rule,
+                         update_capture_rule_proposal, upsert_capture_applications)
 import re
 from jat.core.response import classify_response
+from uuid import uuid4
+
+
+_proposal_threads_lock = threading.Lock()
+_proposal_threads: set[tuple[str, str]] = set()
 
 
 SUMMARY_MESSAGES = {
@@ -143,6 +154,17 @@ def ingest_capture_payload(
     if not applications:
         record_stage("field_validation", "skipped", company=company)
         record_stage("database_write", "skipped", company=company)
+        queued_rule_status = "not_attempted"
+        if discover_candidates(payload):
+            proposal_id = _queue_rule_proposal(
+                payload=payload, capture_path=capture_path, company=company,
+                database_path=database_path, sessions_path=sessions_path,
+                llm_config_path=llm_config_path, llm=llm,
+            )
+            queued_rule_status = "queued"
+            record_issue(ISSUES["RULE_PROPOSAL_PENDING"], company=company,
+                         evidence={"proposal_id": proposal_id, "capture_uuid": _capture_uuid(payload),
+                                   "applications_found": 0, "database_rows_written": 0})
         if failure_status == "empty":
             status = "empty"
         elif failure_status in {"llm_failed", "rule_failed", "session_import_failed", "endpoint_conflict"}:
@@ -151,12 +173,17 @@ def ingest_capture_payload(
             status = _diagnostic_failure_status() or ("missing_response_body" if _has_suspicious_request_without_body(payload) else (failure_status or "no_applications"))
         return capture_path, CaptureIngestSummary(
             status=status,
-            message=summary_message(status),
+            message=("捕获已保存；当前尚未识别出可写入记录，规则正在后台提议并回放验证"
+                     if queued_rule_status == "queued" else summary_message(status)),
             requests_seen=requests_seen,
             json_responses=json_responses,
             applications_found=0,
             database_rows_written=0,
             parse_status=parse_status, session_status=session_status, database_status="skipped",
+            rule_status=queued_rule_status,
+            workflow_status="proposal_queued" if queued_rule_status == "queued" else "capture_saved",
+            validation_status="pending" if queued_rule_status == "queued" else "not_run",
+            workflow_events=("captured", "rule_proposal_queued") if queued_rule_status == "queued" else ("captured",),
         )
 
     recover_issues({"capture.ITEMS_PATH_MISMATCH", "capture.ENDPOINT_CONFLICT"},
@@ -186,26 +213,15 @@ def ingest_capture_payload(
         and item.extra["_capture_evidence"].get("rule_source") not in {"builtin", "user"}
         for item in applications
     ):
-        rule_status = _save_replayed_user_rule(payload, company, applications, database_path)
-        if rule_status == "enabled" and not session_imported:
-            request_index = _application_request_index(applications)
-            requests = payload.get("requests")
-            sample_request = requests[request_index] if isinstance(requests, list) and isinstance(request_index, int) and 0 <= request_index < len(requests) else None
-            sample_url = str(sample_request.get("url") or "") if isinstance(sample_request, dict) else ""
-            sample_method = str(sample_request.get("method") or "GET").upper() if isinstance(sample_request, dict) else ""
-            active_rule = next((item for item in load_user_capture_rules(database_path, company)
-                                if item.source == "user" and item.method == sample_method and item.url_contains in sample_url), None)
-            generated_session = _session_payload_from_rule(payload, active_rule, request_index=request_index) if active_rule else None
-            if generated_session is not None:
-                try:
-                    with stage("session_save", company=company):
-                        import_session_payload_to_sessions(payload=generated_session, sessions_path=sessions_path)
-                    session_imported = True
-                    session_status = "saved"
-                    record_step("通用解析规则已接入本地站点查询配置")
-                except Exception as exc:
-                    session_status = "failed"
-                    record_exception(exc, issue=ISSUES["SESSION_IMPORT_FAILED"])
+        proposal_id = _queue_rule_proposal(
+            payload=payload, capture_path=capture_path, company=company,
+            database_path=database_path, sessions_path=sessions_path,
+            llm_config_path=llm_config_path, llm=llm,
+        )
+        rule_status = "queued"
+        record_issue(ISSUES["RULE_PROPOSAL_PENDING"], company=company,
+                     evidence={"proposal_id": proposal_id, "capture_uuid": _capture_uuid(payload),
+                               "applications_found": len(applications), "database_rows_written": updated})
     sync_state_status = "not_applicable"
     result_status = (failure_status if failure_status == "session_import_failed" else
                      "database_write_partial" if write_failures else
@@ -228,7 +244,7 @@ def ingest_capture_payload(
         result_status = "site_status_write_failed"
     return capture_path, CaptureIngestSummary(
         status=result_status,
-        message=summary_message(result_status),
+        message=summary_message(result_status) + ("；官网查询规则正在后台提议并验证" if rule_status == "queued" else ""),
         requests_seen=requests_seen,
         json_responses=json_responses,
         applications_found=len(applications),
@@ -242,7 +258,8 @@ def ingest_capture_payload(
         workflow_status="recorded" if updated > 0 else "write_failed",
         validation_status="passed" if updated > 0 else "failed",
         workflow_events=("captured", "candidate_parsed", "validated", "database_written",
-                         *(("rule_draft_created", "rule_replay_verified", "rule_enabled") if rule_status == "enabled" else ("rule_not_enabled",))),
+                         *(("rule_proposal_queued",) if rule_status == "queued" else
+                           ("rule_draft_created", "rule_replay_verified", "rule_enabled") if rule_status == "enabled" else ("rule_not_enabled",))),
     )
 
 
@@ -326,13 +343,14 @@ def _extract_applications(
         record_step("通用解析回退成功，前序规则失败已恢复", evidence={"applications_found": len(applications)})
         source_evidence = next((item.extra.get("_capture_evidence") for item in applications
                                 if isinstance(item.extra, dict) and isinstance(item.extra.get("_capture_evidence"), dict)), {})
-        return applications, "", session_payload_from_capture(payload,
-            request_index=source_evidence.get("request_index") if isinstance(source_evidence, dict) else None)
+        # Generic parsing is sufficient for this capture's immediate database write.
+        # Query configuration is saved later, only after the asynchronous rule proposal replays.
+        return applications, "", None
 
     candidates = discover_candidates(payload)
     record_step("候选接口筛选完成，进入规则发现回退", evidence={"candidate_count": len(candidates), "fallback": "rule_discovery"})
     for candidate in candidates:
-        record_step("候选接口证据", evidence={"url": candidate.url, "method": candidate.method,
+        record_step("候选接口证据", evidence={"url_path": candidate.url_path, "method": candidate.method,
                     "items_path": candidate.array_path, "request_index": candidate.request_index,
                     "score": candidate.score, "confidence": "high" if candidate.score >= 90 else "medium" if candidate.score >= 60 else "low"})
     if not candidates:
@@ -377,106 +395,145 @@ def _application_request_index(applications: list[RawApplication]) -> int | None
     return None
 
 
-def _save_replayed_user_rule(
-    capture: dict[str, object], company: str, applications: list[RawApplication], database_path: Path,
+def _queue_rule_proposal(
+    *, payload: dict[str, object], capture_path: Path, company: str,
+    database_path: Path, sessions_path: Path, llm_config_path: Path | None,
+    llm: RuleProposalLlm | None,
 ) -> str:
-    """Derive a narrowly scoped local rule from parser evidence and enable it only after replay."""
-    try:
-        evidence = next((app.extra.get("_capture_evidence") for app in applications
-                         if isinstance(app.extra, dict) and isinstance(app.extra.get("_capture_evidence"), dict)), None)
-        if not isinstance(evidence, dict):
-            return "rejected_insufficient_evidence"
-        pagination_fields = evidence.get("pagination_fields")
-        if isinstance(pagination_fields, list) and pagination_fields:
-            record_step("捕获提示存在分页字段，暂不启用单页规则", evidence={
-                "pagination_field_count": len(pagination_fields),
+    capture_uuid = _capture_uuid(payload)
+    proposal_id = hashlib.sha256(f"{company}|{capture_uuid}".encode()).hexdigest()[:24]
+    proposal_id = enqueue_capture_rule_proposal(
+        database_path, proposal_id=proposal_id, company_key=company, source_capture_uuid=capture_uuid,
+        capture_path=capture_path, sessions_path=sessions_path, llm_config_path=llm_config_path,
+    )
+    if llm_config_path is not None or llm is not None:
+        _start_rule_proposal(database_path, proposal_id, llm=llm)
+    return proposal_id
+
+
+def resume_pending_capture_rule_proposals(database_path: Path) -> None:
+    """Resume durable proposal jobs after the local helper starts."""
+    for task in pending_capture_rule_proposals(database_path):
+        _start_rule_proposal(database_path, str(task["proposal_id"]))
+
+
+def _start_rule_proposal(database_path: Path, proposal_id: str, *, llm: RuleProposalLlm | None = None) -> None:
+    key = (str(database_path.resolve()), proposal_id)
+    with _proposal_threads_lock:
+        if key in _proposal_threads:
+            return
+        _proposal_threads.add(key)
+
+    def run() -> None:
+        try:
+            _process_rule_proposal(database_path, proposal_id, llm=llm)
+        finally:
+            with _proposal_threads_lock:
+                _proposal_threads.discard(key)
+
+    threading.Thread(target=run, daemon=True, name=f"jat-rule-proposal-{proposal_id[:8]}").start()
+
+
+def _process_rule_proposal(
+    database_path: Path, proposal_id: str, *, llm: RuleProposalLlm | None = None,
+) -> None:
+    task = get_capture_rule_proposal(database_path, proposal_id)
+    if not task or task["status"] in {"enabled", "rejected", "failed"}:
+        return
+    update_capture_rule_proposal(database_path, proposal_id, "running")
+    captures_dir = Path(str(task["capture_path"])).parent
+    with operation(feature="capture", name="rule_proposal", directory=default_directory(captures_dir.parent)):
+        company = str(task["company_key"])
+        capture_path = Path(str(task["capture_path"]))
+        try:
+            capture = json.loads(capture_path.read_text(encoding="utf-8"))
+            if not isinstance(capture, dict):
+                raise ValueError("capture payload must be an object")
+            discovered = discover_candidates(capture)
+            if not discovered:
+                update_capture_rule_proposal(database_path, proposal_id, "rejected", "no_structural_candidates")
+                record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
+                             evidence={"proposal_id": proposal_id, "reason": "no_structural_candidates"})
+                return
+            candidates = [candidate for candidate in discovered if not candidate.pagination_fields]
+            if not candidates:
+                update_capture_rule_proposal(database_path, proposal_id, "rejected", "pagination_unverified")
+                record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
+                             evidence={"proposal_id": proposal_id, "reason": "pagination_unverified"})
+                return
+
+            # Discovery sees only this capture. No builtin or user rule is loaded
+            # into candidate ranking or replay, so an existing rule cannot validate itself.
+            record_step("规则提议以隔离模式开始", evidence={
+                "proposal_id": proposal_id, "candidate_count": len(discovered),
+                "pagination_candidates_excluded": len(discovered) - len(candidates),
             })
-            return "rejected_pagination_unverified"
-        request_index = evidence.get("request_index")
-        requests = capture.get("requests")
-        if not isinstance(requests, list) or not isinstance(request_index, int) or not 0 <= request_index < len(requests):
-            return "rejected_missing_request"
-        request = requests[request_index]
-        if not isinstance(request, dict):
-            return "rejected_missing_request"
-        url = str(request.get("url") or "")
-        parsed = urlparse(url)
-        path = parsed.path
-        paths = [str(evidence.get(name) or "") for name in ("array_path", "job_title_path", "status_path", "id_path")]
-        job_title_paths = _evidence_paths(evidence, "job_title_paths", paths[1])
-        status_paths = _evidence_paths(evidence, "status_paths", paths[2])
-        id_paths = _evidence_paths(evidence, "id_paths", paths[3])
-        applied_at_paths = _evidence_paths(evidence, "applied_at_paths", str(evidence.get("applied_at_path") or ""))
-        all_rule_paths = [*paths[:1], *job_title_paths, *status_paths, *id_paths, *applied_at_paths]
-        if (not parsed.hostname or not path or not job_title_paths or not status_paths
-                or (paths[0] and not _safe_rule_path(paths[0]))
-                or any(not _safe_rule_path(value) for value in all_rule_paths if value)):
-            return "rejected_unsafe_or_broad"
-        if not id_paths:
-            record_step("捕获未提供可验证的官网投递记录 ID，暂不启用主动查询规则")
-            return "rejected_missing_application_id"
-        path_parts = [part for part in path.lower().split("/") if part]
-        personal_collection_route = (
-            path_parts[-1:] in (["my"], ["mine"])
-            and any(part in {"apply", "application", "process", "delivery", "record"} for part in path_parts[-3:])
-        )
-        if len(path_parts) < 2 or (len(path_parts[-1]) < 3 and not personal_collection_route):
-            return "rejected_broad_match"
-        # Generic parsing deliberately preserves numeric workflow codes as UNKNOWN.
-        # Give the replay rule the same interpretation so an otherwise valid record
-        # does not fail verification just because its site uses an unmapped code.
-        response_items = _capture_value_at_path(request.get("responseJson"), paths[0])
-        status_map: dict[str, str] = {}
-        if isinstance(response_items, list):
-            for item in response_items:
-                if not isinstance(item, dict):
-                    continue
-                raw_status = _capture_value_at_path(item, paths[2])
-                if raw_status is not None and re.fullmatch(r"\d+", str(raw_status).strip()):
-                    code = str(raw_status).strip()
-                    status_map[code] = "官网查看" if any(app.raw_status == "官网查看" for app in applications) else ("已投递" if code == "0" else "UNKNOWN")
-                    if any(app.raw_status == "官网查看" for app in applications):
-                        status_map["__numeric__"] = "官网查看"
-        rule = CaptureRule(
-            company=company, method=str(request.get("method") or "GET").upper(), url_contains=parsed.hostname + path,
-            items_path=paths[0], job_title_path=paths[1], status_path=paths[2], id_path=paths[3],
-            applied_at_path=applied_at_paths[0] if applied_at_paths else None,
-            job_title_paths=tuple(job_title_paths), status_paths=tuple(status_paths),
-            id_paths=tuple(id_paths), applied_at_paths=tuple(applied_at_paths),
-            status_map=status_map or None, source="user",
-        )
-        record_step("本地规则已由捕获字段路径生成", evidence={"host": parsed.hostname, "path": path,
-                    "items_path": rule.items_path, "job_title_path": rule.job_title_path,
-                    "status_path": rule.status_path, "id_path": rule.id_path})
-        replayed = applications_from_rule(capture, rule, diagnostics=False, request_index=request_index)
-        expected = {(item.source_id, item.job_title, item.raw_status) for item in applications}
-        actual = {(item.source_id, item.job_title, item.raw_status) for item in replayed}
-        if not replayed or not expected.issubset(actual):
-            record_step("规则样本回放未能重现已验证记录，草案已丢弃")
-            return "replay_failed"
-        digest = hashlib.sha256(f"{company}|{parsed.hostname}|{rule.method}|{path}".encode()).hexdigest()[:24]
-        version = save_user_capture_rule(database_path, rule, rule_id=digest, source_capture_uuid=_capture_uuid(capture))
-        record_step("用户级解析规则已通过同样本回放并启用", evidence={"rule_id": digest, "version": version,
-                    "host": parsed.hostname, "path": path, "items_path": rule.items_path,
-                    "job_title_path": rule.job_title_path, "status_path": rule.status_path, "id_path": rule.id_path})
-        return "enabled"
-    except Exception as exc:
-        record_exception(exc, issue=ISSUES["RULE_SAVE_FAILED"])
-        return "failed"
+            rule = propose_rule_with_llm(
+                company=company, candidates=candidates,
+                config_path=Path(str(task["llm_config_path"])) if task.get("llm_config_path") else None,
+                llm=llm,
+            )
+            selected = next((candidate for candidate in candidates
+                             if candidate.method == rule.method
+                             and candidate.array_path == rule.items_path
+                             and rule.url_contains in urlparse(candidate.url).netloc + urlparse(candidate.url).path), None)
+            if selected is None or not rule.id_path:
+                raise ValueError("proposal lacks an evidence-backed request or official application ID path")
+            from jat.capture.discovery import _is_identity_field
+            if (rule.job_title_path not in selected.job_title_paths
+                    or rule.status_path not in selected.status_paths
+                    or rule.id_path not in selected.id_paths
+                    or not _is_identity_field(rule.id_path)
+                    or rule.applied_at_path and rule.applied_at_path not in selected.applied_at_paths):
+                raise ValueError("proposed field paths are not supported by the discovered sample structure")
+            if selected.pagination_fields:
+                raise ValueError("pagination is present but unverified")
+            requests = capture.get("requests")
+            if not isinstance(requests, list) or not 0 <= selected.request_index < len(requests):
+                raise ValueError("selected request is missing")
+            request = requests[selected.request_index]
+            items = _capture_value_at_path(request.get("responseJson"), rule.items_path) if isinstance(request, dict) else None
+            if not isinstance(items, list) or not items or any(not isinstance(item, dict) for item in items):
+                raise ValueError("proposed list path does not resolve to a complete record array")
+            replayed = applications_from_rule(capture, rule, diagnostics=False, request_index=selected.request_index)
+            if len(replayed) != len(items) or any(not app.source_id or not _valid_proposed_title(app.job_title) for app in replayed):
+                raise ValueError("proposed rule did not parse every sample row with a stable ID and readable title")
+            if len({app.source_id for app in replayed}) != len(replayed):
+                raise ValueError("proposed application ID path collides within the sample")
+            session_payload = _session_payload_from_rule(capture, rule, request_index=selected.request_index)
+            if session_payload is None:
+                raise ValueError("validated rule has no safe query session configuration")
+
+            upsert_capture_applications(
+                database_path, replayed, company_label=_company_label(capture),
+                capture_uuid=str(task["source_capture_uuid"]), capture_host=_capture_host(capture),
+                captures_dir=capture_path.parent,
+            )
+            record_step("异步回放记录已幂等写入 SQL", evidence={"record_count": len(replayed)})
+            import_session_payload_to_sessions(payload=session_payload, sessions_path=Path(str(task["sessions_path"])))
+            with database_session(database_path) as connection:
+                connection.execute("UPDATE applications SET sync_status='queryable',updated_at=datetime('now') WHERE company_key=?",
+                                   (company,))
+
+            parsed = urlparse(selected.url)
+            rule_id = hashlib.sha256(f"{company}|{parsed.netloc}|{rule.method}|{parsed.path}".encode()).hexdigest()[:24]
+            version = save_user_capture_rule(database_path, rule, rule_id=rule_id,
+                                             source_capture_uuid=str(task["source_capture_uuid"]))
+            update_capture_rule_proposal(database_path, proposal_id, "enabled", f"{rule_id}:{version}")
+            record_issue(ISSUES["RULE_PROPOSAL_ENABLED"], company=company,
+                         evidence={"proposal_id": proposal_id, "rule_id": rule_id, "version": version,
+                                   "request_index": selected.request_index, "record_count": len(replayed)})
+        except Exception as exc:
+            update_capture_rule_proposal(database_path, proposal_id, "failed", type(exc).__name__)
+            record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
+                         evidence={"proposal_id": proposal_id, "failure_type": type(exc).__name__})
 
 
-def _safe_rule_path(value: str) -> bool:
-    if len(value) > 240 or not re.fullmatch(r"[\w\u4e00-\u9fff.$\[\]-]+", value):
+def _valid_proposed_title(value: str) -> bool:
+    text = " ".join(str(value or "").split())
+    if not 2 <= len(text) <= 100 or text.isdigit():
         return False
-    return not any(word in value.lower() for word in ("cookie", "token", "password", "passwd", "secret", "authorization", "email", "phone", "mobile"))
-
-
-def _evidence_paths(evidence: dict[str, object], key: str, fallback: str) -> list[str]:
-    value = evidence.get(key)
-    paths = [str(item).strip() for item in value if str(item).strip()] if isinstance(value, list) else []
-    if not paths and fallback:
-        paths = [fallback]
-    return list(dict.fromkeys(paths))
+    return not bool(re.fullmatch(r"[0-9a-fA-F-]{32,}", text)) and not text.startswith(("http://", "https://"))
 
 
 def _capture_value_at_path(value: object, path: str) -> object:
@@ -541,11 +598,11 @@ def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule, *,
 
     applications: dict[str, object] = {
         "method": rule.method,
-        "url": parsed.path + (f"?{parsed.query}" if parsed.query else ""),
+        "url": _safe_request_path(url),
         "items_path": rule.items_path,
         "job_title_path": rule.job_title_path,
         "status_path": rule.status_path,
-        "source_url": str(capture.get("pageUrl") or ""),
+        "source_url": _safe_personal_page_url(str(capture.get("pageUrl") or "")),
     }
     if rule.id_path:
         applications["id_path"] = rule.id_path
@@ -587,14 +644,40 @@ def _session_payload_from_rule(capture: dict[str, object], rule: CaptureRule, *,
         allowed_headers = {"cookie", "authorization", "ajsessionid", "csrftoken", "x-csrf-token", "x-xsrf-token", "content-type", "accept", "accept-language", "origin", "referer", "user-agent", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "x-appkey", "x-channel", "x-csrf", "x-usertype", "x-requested-with"}
         clean_headers = {str(key).lower(): str(value) for key, value in headers.items()
                          if str(key).lower() in allowed_headers and str(value).strip()}
-        if not _has_auth_header(clean_headers):
+        if not clean_headers:
             return None
         session_payload["headers"] = clean_headers
+        # Browser-generated authentication (especially Cookie) may not be
+        # exposed in the captured JS request headers. For incomplete captures,
+        # session import merges these safe request headers with the existing
+        # local credentials instead of discarding the entire refresh.
         session_payload["headers_complete"] = request.get("requestHeadersComplete") is True
     else:
         return None
 
     return session_payload
+
+
+def _safe_request_path(url: str) -> str:
+    parsed = urlparse(url)
+    query = parse_qsl(parsed.query, keep_blank_values=True)
+    safe_query = [(key, value) for key, value in query if not _is_sensitive_query_key(key)]
+    path = parsed.path or "/"
+    return path + (f"?{urlencode(safe_query)}" if safe_query else "")
+
+
+def _safe_personal_page_url(url: str) -> str:
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+
+
+def _is_sensitive_query_key(key: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+    return any(token in normalized for token in (
+        "token", "auth", "cookie", "session", "secret", "password", "credential", "signature", "jwt",
+    )) or normalized in {"code", "key"}
 
 
 def _request_for_rule(capture: dict[str, object], rule: CaptureRule, *, require_empty: bool = False) -> dict[str, object] | None:
@@ -611,13 +694,6 @@ def _request_for_rule(capture: dict[str, object], rule: CaptureRule, *, require_
                 continue
             return request
     return None
-
-
-def _has_auth_header(headers: dict[str, str]) -> bool:
-    return any(
-        str(headers.get(name) or "").strip()
-        for name in ["cookie", "authorization", "csrftoken", "x-csrf", "x-csrf-token", "x-xsrf-token", "ajsessionid"]
-    )
 
 
 def _capture_counts(payload: dict[str, object]) -> tuple[int, int]:
