@@ -1471,7 +1471,7 @@ def html_page() -> str:
       <div class="resume-body">
         <section class="resume-main">
           <div class="resume-file-panel">
-            <input id="resumeFile" type="file" accept=".txt,.md,text/plain,text/markdown">
+            <input id="resumeFile" type="file" accept=".txt,.md,.doc,.docx,text/plain,text/markdown,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
             <div class="resume-toolbar-row">
               <div class="resume-control-group">
                 <label for="resumeCategorySelect" class="resume-control-label">投递岗位</label>
@@ -1484,8 +1484,9 @@ def html_page() -> str:
                 <button id="uploadResumeButton" type="button">上传</button>
               </div>
               <div class="resume-toolbar">
-                <button id="editResumeMarkdownButton" type="button">编辑 md</button>
-                <button id="exportResumeMarkdownButton" type="button">导出</button>
+                <button id="editResumeMarkdownButton" type="button">编辑简历</button>
+                <button id="exportResumeMarkdownButton" type="button">导出 md</button>
+                <button id="exportResumeWordButton" type="button">导出 Word</button>
               </div>
               <div class="analysis-mode-control">
                 <button id="analysisModeSummary" class="analysis-mode-toggle" type="button" aria-expanded="false" aria-controls="analysisModePopover">分析模式 · 默认策略</button>
@@ -1513,13 +1514,13 @@ def html_page() -> str:
             </div>
           </div>
           <div id="resumeSourceEditor" class="resume-source-editor" hidden>
-            <label for="resumeSourceTextarea">简历 Markdown 原文</label>
+            <label for="resumeSourceTextarea">简历可编辑内容</label>
             <textarea id="resumeSourceTextarea" spellcheck="false"></textarea>
             <div class="resume-source-editor-actions">
               <button id="saveResumeMarkdownButton" type="button">保存当前文本</button>
               <button id="cancelResumeMarkdownButton" type="button">取消</button>
             </div>
-            <small>保存会更新当前页面的简历内容；已有修改将过期，需要重新分析！</small>
+            <small>Word 内容会转换为可编辑文本；保存后可重新分析，并可导出为 Markdown 或保留原排版的 Word。</small>
           </div>
           <div id="adviceOutput" class="advice-sections"></div>
         </section>
@@ -1584,6 +1585,7 @@ def html_page() -> str:
     const deleteResumeButton = document.querySelector("#deleteResumeButton");
     const editResumeMarkdownButton = document.querySelector("#editResumeMarkdownButton");
     const exportResumeMarkdownButton = document.querySelector("#exportResumeMarkdownButton");
+    const exportResumeWordButton = document.querySelector("#exportResumeWordButton");
     const resumeSourceEditor = document.querySelector("#resumeSourceEditor");
     const resumeSourceTextarea = document.querySelector("#resumeSourceTextarea");
     const saveResumeMarkdownButton = document.querySelector("#saveResumeMarkdownButton");
@@ -1609,6 +1611,9 @@ def html_page() -> str:
     let activeCommentId = "";
     let uploadedResumeText = "";
     let currentResumeMarkdown = "";
+    let originalResumeDocxBase64 = "";
+    let originalResumeFormat = "md";
+    let wordRewriteOperations = [];
     let currentResumeAnnotationMap = null;
     let resumeScrollSyncFrame = 0;
     let resumeScrollSyncTimer = null;
@@ -1751,6 +1756,34 @@ def html_page() -> str:
       } catch {
         throw new Error(`${action}：服务响应格式无效（HTTP ${response.status}），请重启本地 Dashboard 后重试。`);
       }
+    }
+
+    async function fileToBase64(file) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      const chunkSize = 32768;
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+      }
+      return btoa(binary);
+    }
+
+    function base64ToBlob(encoded, contentType) {
+      const binary = atob(encoded);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      return new Blob([bytes], {type: contentType});
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
     }
 
     async function startApplicationEvents() {
@@ -2038,6 +2071,7 @@ def html_page() -> str:
         const isSelected = mark.dataset.commentId === comment.id && Number(mark.dataset.occurrence) === comment.selected_occurrence;
         mark.classList.toggle("is-selected", isSelected);
       });
+      refreshProposalSelectionControls(comment);
       const proposalList = document.querySelector("#resumeProposals");
       const proposalCard = document.getElementById(`proposal-${comment.id}`);
       if (source === "scroll") {
@@ -2074,6 +2108,31 @@ def html_page() -> str:
           scrollWithin(documentScroller, mark, "start");
           resumeScrollSyncTimer = setTimeout(resumeSync, 900);
         }
+      }
+    }
+
+    function refreshProposalSelectionControls(comment) {
+      const card = document.getElementById(`proposal-${comment.id}`);
+      if (!card) return;
+      const entry = currentResumeAnnotationMap?.entries.get(comment.id);
+      const matches = entry?.hits || [];
+      const selected = Number.isInteger(comment.selected_occurrence) ? comment.selected_occurrence : -1;
+      card.querySelectorAll(".proposal-location-list button").forEach(button => {
+        const isSelected = Number(button.dataset.occurrence) === selected;
+        button.classList.toggle("is-selected", isSelected);
+        button.setAttribute("aria-pressed", String(isSelected));
+      });
+      const quote = proposalQuote(comment);
+      const isLocated = matches.length > 0;
+      const stale = comment.status === "stale" || (comment.status === "pending" && !!quote && !isLocated);
+      const noChange = comment.status === "pending" && !!comment.rewrite?.original && comment.rewrite.original === comment.rewrite?.suggested;
+      const status = card.querySelector(".proposal-status");
+      if (status && comment.status === "pending" && !stale && isLocated) {
+        status.textContent = noChange ? "建议文本与原文相同，无需应用。" : (matches.length > 1 && selected < 0 ? "待选择位置" : "待处理");
+      }
+      const apply = card.querySelector('[data-action="apply-rewrite"]');
+      if (apply) {
+        apply.disabled = stale || noChange || !isLocated || comment.status !== "pending" || !comment.rewrite?.original || !comment.rewrite?.suggested || (matches.length > 1 && selected < 0);
       }
     }
 
@@ -2177,9 +2236,8 @@ def html_page() -> str:
       card.addEventListener("click", event => { if (!event.target.closest("button")) selectProposal(comment); });
       const heading = document.createElement("h3"); heading.textContent = `${!isLocated ? processed ? "已处理 · " : "未定位 · " : ""}${comment.title || "修改建议"}`; card.appendChild(heading);
       const quote = proposalQuote(comment); const matches = entry?.hits || [];
-      const stale = comment.status === "stale" || (comment.status === "pending" && (!!entry?.conflict || (!!quote && matches.length === 0)));
-      const replacementMatches = findOccurrences(currentResumeMarkdown, comment.rewrite?.original || "");
-      const replacementMismatch = comment.status === "pending" && !!comment.rewrite?.original && replacementMatches.length !== matches.length;
+      const stale = comment.status === "stale" || (comment.status === "pending" && !!quote && matches.length === 0);
+      const noChange = comment.status === "pending" && !!comment.rewrite?.original && comment.rewrite.original === comment.rewrite?.suggested;
       if (stale && !["accepted", "rejected", "ignored"].includes(comment.status)) comment.status = "stale";
       appendParagraphWithClass(card, `${priorityLabel(comment.priority)} · ${comment.summary || ""}`, "comment-summary");
       if (comment.rewrite?.original || comment.rewrite?.suggested) {
@@ -2194,12 +2252,15 @@ def html_page() -> str:
         appendParagraphWithClass(card, `原文出现 ${matches.length} 次，请选择要修改的位置。`, "comment-detail");
         const locations = document.createElement("div"); locations.className = "proposal-location-list";
         matches.forEach((hit, matchIndex) => {
-          locations.appendChild(renderSmallButton(`位置 ${matchIndex + 1}：${hit.context}`, () => selectProposal(comment, matchIndex)));
+          const location = renderSmallButton(`位置 ${matchIndex + 1}：${hit.context}`, () => selectProposal(comment, matchIndex));
+          location.dataset.occurrence = String(matchIndex);
+          location.setAttribute("aria-pressed", "false");
+          locations.appendChild(location);
         }); card.appendChild(locations);
       }
       const labels = { accepted: "已应用", rejected: "已忽略", ignored: "已忽略", stale: "已过期" };
-      const status = document.createElement("p"); status.className = "comment-detail";
-      status.textContent = stale ? (entry?.conflict ? "定位与其他批注重叠，无法安全定位，请重新分析。" : "提案已过期或无法定位：对应原文已变化，请重新分析。") : replacementMismatch ? "原文可定位，但替换文本与 Markdown 格式无法安全对应，请重新分析。" : (!isLocated && !labels[comment.status] ? "无法定位原文，请重新分析。" : (labels[comment.status] || (matches.length > 1 && selected < 0 ? "待选择位置" : "待处理"))); card.appendChild(status);
+      const status = document.createElement("p"); status.className = "comment-detail proposal-status";
+      status.textContent = stale ? "提案已过期或无法定位：对应原文已变化，请重新分析。" : noChange ? "建议文本与原文相同，无需应用。" : (!isLocated && !labels[comment.status] ? "无法定位原文，请重新分析。" : (labels[comment.status] || (matches.length > 1 && selected < 0 ? "待选择位置" : "待处理"))); card.appendChild(status);
       const actions = document.createElement("div"); actions.className = "comment-actions";
       if (comment.status === "accepted") {
         const undo = renderSmallButton("↶", undoResumeEdit, "撤销此条修改"); undo.classList.add("icon-action", "proposal-undo-button"); undo.disabled = resumeUndo.length === 0 || resumeUndo.at(-1)?.comment !== comment; actions.appendChild(undo);
@@ -2207,7 +2268,8 @@ def html_page() -> str:
         actions.appendChild(renderSmallButton("恢复建议", () => { comment.status = "pending"; comment.selected_occurrence = undefined; renderAdvice(advice); }));
       } else {
         const apply = renderSmallButton("应用改写", () => acceptProposal(advice, comment), "先核对原文与建议文本，再应用到当前简历");
-        apply.disabled = stale || replacementMismatch || !isLocated || comment.status !== "pending" || !comment.rewrite?.original || !comment.rewrite?.suggested || (matches.length > 1 && selected < 0);
+        apply.dataset.action = "apply-rewrite";
+        apply.disabled = stale || noChange || !isLocated || comment.status !== "pending" || !comment.rewrite?.original || !comment.rewrite?.suggested || (matches.length > 1 && selected < 0);
         const ignore = renderSmallButton("忽略", () => { comment.status = "ignored"; if (activeCommentId === comment.id) activeCommentId = ""; renderAdvice(advice); }); ignore.disabled = comment.status !== "pending";
         actions.append(apply, ignore);
       }
@@ -2215,44 +2277,68 @@ def html_page() -> str:
     }
 
     function acceptProposal(advice, comment) {
-      const original = comment.rewrite?.original || ""; const matches = findOccurrences(currentResumeMarkdown, original);
+      const original = comment.rewrite?.original || "";
       const mappedHits = currentResumeAnnotationMap?.entries.get(comment.id)?.hits || [];
-      if (!original || !comment.rewrite?.suggested || !matches.length || matches.length !== mappedHits.length) { comment.status = "stale"; renderAdvice(advice); return; }
-      if (matches.length > 1 && !Number.isInteger(comment.selected_occurrence)) { selectProposal(comment); return; }
-      const index = matches.length > 1 ? comment.selected_occurrence : 0; const start = matches[index];
-      const updated = currentResumeMarkdown.slice(0, start) + comment.rewrite.suggested + currentResumeMarkdown.slice(start + original.length);
-      resumeUndo.push({ original_text: currentResumeMarkdown, applied_text: updated, comment });
+      if (!original || !comment.rewrite?.suggested || !mappedHits.length) { comment.status = "stale"; renderAdvice(advice); return; }
+      if (original === comment.rewrite.suggested) { setStatus("建议文本与原文相同，没有可应用的变化。", "无需修改", "is-warning"); return; }
+      if (mappedHits.length > 1 && !Number.isInteger(comment.selected_occurrence)) { selectProposal(comment); return; }
+      const index = mappedHits.length > 1 ? comment.selected_occurrence : 0;
+      const hit = mappedHits[index];
+      if (!hit || !Number.isInteger(hit.sourceStart) || !Number.isInteger(hit.sourceEnd)) { comment.status = "stale"; renderAdvice(advice); return; }
+      const start = hit.sourceStart;
+      const updated = currentResumeMarkdown.slice(0, start) + comment.rewrite.suggested + currentResumeMarkdown.slice(hit.sourceEnd);
+      if (updated === currentResumeMarkdown) { setStatus("未产生文本变化，请重新分析该建议。", "未修改", "is-warning"); return; }
+      resumeUndo.push({
+        original_text: currentResumeMarkdown,
+        applied_text: updated,
+        comment,
+        word_operation_count: wordRewriteOperations.length,
+      });
+      if (originalResumeDocxBase64) {
+        wordRewriteOperations.push({type: "rewrite", original, suggested: comment.rewrite.suggested, occurrence: index});
+      }
       currentResumeMarkdown = uploadedResumeText = updated; advice.source_markdown = updated; comment.status = "accepted"; comment.applied_text = comment.rewrite.suggested;
-      comment.selected_occurrence = findOccurrences(updated, comment.applied_text).findIndex(position => position === start);
-      for (const item of advice.comments.filter(item => item.id !== comment.id && item.status === "pending")) { item.selected_occurrence = undefined; const q = proposalQuote(item); if (q && !updated.includes(q)) item.status = "stale"; }
+      comment.applied_occurrence = index;
+      comment.selected_occurrence = 0;
       for (const cached of Object.values(adviceCache)) {
         cached.advice.source_markdown = updated;
-        for (const item of cached.advice.comments.filter(item => item.status === "pending")) { item.selected_occurrence = undefined; const q = proposalQuote(item); if (q && !updated.includes(q)) item.status = "stale"; }
+        refreshPendingProposalStates(cached.advice, updated);
       }
       activeCommentId = comment.id; renderAdvice(advice);
-      const documentScroller = document.querySelector(".resume-review-document");
-      const appliedMark = document.getElementById(`quote-${comment.id}-${Math.max(0, comment.selected_occurrence)}`);
-      if (documentScroller && appliedMark) scrollWithin(documentScroller, appliedMark, "start");
+      setStatus(`已应用改写：第 ${index + 1} 个匹配位置已更新。`, "已应用", "is-success");
+      requestAnimationFrame(() => {
+        const documentScroller = document.querySelector(".resume-review-document");
+        const appliedMark = document.getElementById(`quote-${comment.id}-${Math.max(0, comment.selected_occurrence)}`);
+        if (documentScroller && appliedMark) scrollWithin(documentScroller, appliedMark, "start");
+      });
     }
 
     function undoResumeEdit() {
       const edit = resumeUndo.at(-1); if (!edit) return;
       if (currentResumeMarkdown !== edit.applied_text) { setStatus("接受后的文本已变化，无法安全撤销。请重新分析。", "需确认", "is-warning"); return; }
       resumeUndo.pop();
+      if (Number.isInteger(edit.word_operation_count)) wordRewriteOperations.length = edit.word_operation_count;
       currentResumeMarkdown = uploadedResumeText = edit.original_text; edit.comment.status = "pending"; edit.comment.selected_occurrence = undefined; delete edit.comment.applied_text;
       for (const cached of Object.values(adviceCache)) {
         cached.advice.source_markdown = currentResumeMarkdown;
-        for (const comment of cached.advice.comments.filter(x => x.status === "stale")) if (proposalQuote(comment) && currentResumeMarkdown.includes(proposalQuote(comment))) comment.status = "pending";
+        refreshPendingProposalStates(cached.advice, currentResumeMarkdown, true);
       }
       const cached = adviceCache[activeCategoryId]; if (cached) renderAdvice(cached.advice);
     }
 
     function syncAdviceWithCurrentResume(advice) {
       advice.source_markdown = currentResumeMarkdown;
-      const positions = buildResumeAnnotationMap(currentResumeMarkdown, advice.comments || []);
-      for (const comment of (advice.comments || []).filter(item => item.status === "pending")) {
+      refreshPendingProposalStates(advice, currentResumeMarkdown);
+    }
+
+    function refreshPendingProposalStates(advice, text, reviveStale = false) {
+      const comments = advice.comments || [];
+      if (reviveStale) for (const comment of comments.filter(item => item.status === "stale")) comment.status = "pending";
+      const positions = buildResumeAnnotationMap(text, comments);
+      for (const comment of comments.filter(item => item.status === "pending")) {
+        comment.selected_occurrence = undefined;
         const entry = positions.entries.get(comment.id);
-        if (!entry?.hits.length || entry.conflict) comment.status = "stale";
+        if (!entry?.hits.length) comment.status = "stale";
       }
     }
 
@@ -2540,17 +2626,23 @@ def html_page() -> str:
 
     function parseResumeMarkdownBlocks(text) {
       const blocks = [];
-      for (const rawLine of unescapeMarkdown(text).split(/\\r?\\n/)) {
+      const source = String(text || "");
+      const linePattern = /[^\\r\\n]+/g;
+      let lineMatch;
+      while ((lineMatch = linePattern.exec(source))) {
+        const rawLine = lineMatch[0];
         const trimmed = rawLine.trim();
         if (!trimmed) continue;
-        const heading = trimmed.match(/^#{1,4}\s+(.+)$/);
-        if (heading) blocks.push({ type: "heading", text: heading[1] });
+        const leading = rawLine.length - rawLine.trimStart().length;
+        const lineStart = lineMatch.index + leading;
+        const heading = trimmed.match(/^(#{1,4}\s+)(.+)$/);
+        if (heading) blocks.push({ type: "heading", text: heading[2], sourceStart: lineStart + heading[1].length });
         else {
-          const bullet = trimmed.match(/^[-*]\s+(.+)$/);
-          const ordered = trimmed.match(/^\d+[.)]\s+(.+)$/);
-          if (bullet) blocks.push({ type: "ul", text: bullet[1] });
-          else if (ordered) blocks.push({ type: "ol", text: ordered[1] });
-          else blocks.push({ type: "p", text: trimmed });
+          const bullet = trimmed.match(/^([-*]\s+)(.+)$/);
+          const ordered = trimmed.match(/^(\d+[.)]\s+)(.+)$/);
+          if (bullet) blocks.push({ type: "ul", text: bullet[2], sourceStart: lineStart + bullet[1].length });
+          else if (ordered) blocks.push({ type: "ol", text: ordered[2], sourceStart: lineStart + ordered[1].length });
+          else blocks.push({ type: "p", text: trimmed, sourceStart: lineStart });
         }
       }
       return blocks;
@@ -2578,19 +2670,16 @@ def html_page() -> str:
             const end = searchable.offsets[visibleEnd - 1] + 1;
             const bounds = expandHighlightBounds(block.text, start, end);
             const context = block.text.slice(Math.max(0, start - 24), Math.min(block.text.length, end + 24)).replace(/\s+/g, " ");
-            entry.hits.push({ comment, blockIndex, start: bounds.start, end: bounds.end, visibleStart, context });
+            entry.hits.push({
+              comment, blockIndex, start: bounds.start, end: bounds.end, visibleStart, context,
+              sourceStart: block.sourceStart + start,
+              sourceEnd: block.sourceStart + end,
+            });
             from = visibleStart + 1;
           }
         }
       }
 
-      const located = [...entries.values()].flatMap(entry => entry.hits.map(hit => ({ entry, hit })));
-      for (let i = 0; i < located.length; i++) for (let j = i + 1; j < located.length; j++) {
-        const a = located[i], b = located[j];
-        if (a.hit.blockIndex !== b.hit.blockIndex) continue;
-        if (a.hit.start < b.hit.end && b.hit.start < a.hit.end) { a.entry.conflict = true; b.entry.conflict = true; }
-      }
-      for (const entry of entries.values()) if (entry.conflict) entry.hits = [];
       const orderedComments = [...allComments].sort((a, b) => {
         const ah = entries.get(a.id)?.hits[0], bh = entries.get(b.id)?.hits[0];
         if (ah && bh) return ah.blockIndex - bh.blockIndex || ah.start - bh.start || entries.get(a.id).originalIndex - entries.get(b.id).originalIndex;
@@ -4188,6 +4277,9 @@ def html_page() -> str:
     deleteResumeButton.addEventListener("click", () => {
       uploadedResumeText = "";
       currentResumeMarkdown = "";
+      originalResumeDocxBase64 = "";
+      originalResumeFormat = "md";
+      wordRewriteOperations = [];
       currentResumeAnnotationMap = null;
       currentResumeByAnchor = {};
       resumeUndo = [];
@@ -4202,16 +4294,37 @@ def html_page() -> str:
     resumeFile.addEventListener("change", async () => {
       const file = resumeFile.files && resumeFile.files[0];
       if (!file) return;
-      uploadedResumeText = await file.text();
-      currentResumeMarkdown = uploadedResumeText;
-      currentResumeAnnotationMap = null;
-      currentResumeByAnchor = {};
-      resumeUndo = [];
-      adviceCache = {};
-      adviceOutput.replaceChildren();
-      resumeFileName.textContent = file.name;
-      resumeFileName.title = file.name;
-      setStatus("上传完成", "已读取", "is-success");
+      uploadResumeButton.disabled = true;
+      setStatus("正在读取简历……", "读取中", "");
+      try {
+        if (file.size > 10 * 1024 * 1024) throw new Error("简历文件不能超过 10 MB。");
+        const contentBase64 = await fileToBase64(file);
+        const response = await fetch("/api/resume/import", {
+          method: "POST",
+          headers: {"content-type": "application/json"},
+          body: JSON.stringify({filename: file.name, content_base64: contentBase64}),
+        });
+        const result = await readJsonResponse(response, "简历读取失败");
+        if (!response.ok || !result.ok) throw new Error(result.error || "简历读取失败");
+        uploadedResumeText = result.markdown;
+        currentResumeMarkdown = result.markdown;
+        originalResumeDocxBase64 = result.source_docx_base64 || "";
+        originalResumeFormat = result.source_format || "md";
+        wordRewriteOperations = [];
+        currentResumeAnnotationMap = null;
+        currentResumeByAnchor = {};
+        resumeUndo = [];
+        adviceCache = {};
+        adviceOutput.replaceChildren();
+        resumeFileName.textContent = file.name;
+        resumeFileName.title = file.name;
+        setStatus(`上传完成，已读取 ${file.name}`, "已读取", "is-success");
+      } catch (error) {
+        resumeFile.value = "";
+        setStatus(error.message || "简历读取失败", "读取失败", "is-error");
+      } finally {
+        uploadResumeButton.disabled = false;
+      }
     });
     editResumeMarkdownButton.addEventListener("click", () => {
       if (!currentResumeMarkdown && uploadedResumeText) currentResumeMarkdown = uploadedResumeText;
@@ -4223,6 +4336,7 @@ def html_page() -> str:
     saveResumeMarkdownButton.addEventListener("click", () => {
       const updated = resumeSourceTextarea.value;
       if (updated === currentResumeMarkdown) { resumeSourceEditor.hidden = true; return; }
+      if (originalResumeDocxBase64) wordRewriteOperations.push({type: "manual", before: currentResumeMarkdown, after: updated});
       currentResumeMarkdown = uploadedResumeText = updated;
       resumeUndo = [];
       for (const cached of Object.values(adviceCache)) {
@@ -4240,6 +4354,32 @@ def html_page() -> str:
       link.href = url; link.download = `${(resumeFileName.textContent || "简历").replace(/\.[^.]+$/, "")}.md`;
       document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
       setStatus("Markdown 已导出到本地。", "已导出", "is-success");
+    });
+    exportResumeWordButton.addEventListener("click", async () => {
+      if (!currentResumeMarkdown) { setStatus("请先上传简历。", "待上传", "is-warning"); return; }
+      exportResumeWordButton.disabled = true;
+      try {
+        setStatus(originalResumeDocxBase64 ? "正在保留原排版并写入修改……" : "正在生成 Word 简历……", "导出中", "");
+        const response = await fetch("/api/resume/export-docx", {
+          method: "POST",
+          headers: {"content-type": "application/json"},
+          body: JSON.stringify({
+            resume_text: currentResumeMarkdown,
+            source_format: originalResumeFormat,
+            source_docx_base64: originalResumeDocxBase64,
+            rewrite_operations: wordRewriteOperations,
+          }),
+        });
+        const result = await readJsonResponse(response, "Word 导出失败");
+        if (!response.ok || !result.ok) throw new Error(result.error || "Word 导出失败");
+        const blob = base64ToBlob(result.content_base64, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        downloadBlob(blob, `${(resumeFileName.textContent || "简历").replace(/\.[^.]+$/, "")}.docx`);
+        setStatus(originalResumeDocxBase64 ? "Word 简历已按原排版导出。" : "Word 简历已导出到本地。", "已导出", "is-success");
+      } catch (error) {
+        setStatus(error.message || "Word 导出失败", "导出失败", "is-error");
+      } finally {
+        exportResumeWordButton.disabled = false;
+      }
     });
     clearLegacyAdviceCache();
     loadResumeSkills().catch(error => setStatus(error.message, "失败", "is-error"));
