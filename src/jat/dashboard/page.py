@@ -508,6 +508,15 @@ def html_page() -> str:
     .analysis-mode-popover .skill-manager > button { width: auto; min-height: 32px; margin: 0 !important; padding: 0 11px; line-height: 1.2; }
     .analysis-mode-popover .skill-list:empty { display: none; margin: 0; }
     .analysis-mode-popover #resumeSkillHelp[hidden] { display: none !important; margin: 0; }
+    .resume-export-control { position: relative; flex: 0 0 auto; }
+    .resume-export-toggle { gap: 7px; }
+    .resume-export-toggle::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+    .resume-export-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+    .resume-export-menu { position: absolute; z-index: 24; top: calc(100% + 6px); left: 0; display: grid; gap: 2px; width: 178px; padding: 6px; border: 1px solid #dbe4e9; border-radius: 8px; background: #fff; box-shadow: 0 8px 20px rgba(27,39,51,.12); }
+    .resume-export-menu[hidden] { display: none; }
+    .resume-export-menu button { width: 100%; justify-content: flex-start; border-color: transparent; background: #fff; color: #314550; }
+    .resume-export-menu button:hover,
+    .resume-export-menu button:focus { border-color: #d8e8ee; background: #f2f8fa; }
     .resume-file-panel > .resume-toolbar { grid-column: auto; grid-row: auto; }
     .resume-file-panel {
       display: grid;
@@ -1485,8 +1494,15 @@ def html_page() -> str:
               </div>
               <div class="resume-toolbar">
                 <button id="editResumeMarkdownButton" type="button">编辑简历</button>
-                <button id="exportResumeMarkdownButton" type="button">导出 md</button>
-                <button id="exportResumeWordButton" type="button">导出 Word</button>
+                <div class="resume-export-control">
+                  <button id="exportResumeButton" class="resume-export-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="resumeExportMenu">导出</button>
+                  <div id="resumeExportMenu" class="resume-export-menu" role="menu" hidden>
+                    <button type="button" role="menuitem" data-export-format="doc">Word 97-2003（.doc）</button>
+                    <button type="button" role="menuitem" data-export-format="docx">Word（.docx）</button>
+                    <button type="button" role="menuitem" data-export-format="md">Markdown（.md）</button>
+                    <button type="button" role="menuitem" data-export-format="pdf">PDF（.pdf）</button>
+                  </div>
+                </div>
               </div>
               <div class="analysis-mode-control">
                 <button id="analysisModeSummary" class="analysis-mode-toggle" type="button" aria-expanded="false" aria-controls="analysisModePopover">分析模式 · 默认策略</button>
@@ -1520,7 +1536,7 @@ def html_page() -> str:
               <button id="saveResumeMarkdownButton" type="button">保存当前文本</button>
               <button id="cancelResumeMarkdownButton" type="button">取消</button>
             </div>
-            <small>Word 内容会转换为可编辑文本；保存后可重新分析，并可导出为 Markdown 或保留原排版的 Word。</small>
+            <small>Word 内容会转换为可编辑文本；保存后可重新分析，并可导出为 DOC、DOCX、Markdown 或 PDF。</small>
           </div>
           <div id="adviceOutput" class="advice-sections"></div>
         </section>
@@ -1584,8 +1600,8 @@ def html_page() -> str:
     let activeResumeAnalysisController = null;
     const deleteResumeButton = document.querySelector("#deleteResumeButton");
     const editResumeMarkdownButton = document.querySelector("#editResumeMarkdownButton");
-    const exportResumeMarkdownButton = document.querySelector("#exportResumeMarkdownButton");
-    const exportResumeWordButton = document.querySelector("#exportResumeWordButton");
+    const exportResumeButton = document.querySelector("#exportResumeButton");
+    const resumeExportMenu = document.querySelector("#resumeExportMenu");
     const resumeSourceEditor = document.querySelector("#resumeSourceEditor");
     const resumeSourceTextarea = document.querySelector("#resumeSourceTextarea");
     const saveResumeMarkdownButton = document.querySelector("#saveResumeMarkdownButton");
@@ -4261,12 +4277,18 @@ def html_page() -> str:
         analysisModePopover.hidden = true;
         resumeSkillHelp.hidden = true;
       }
+      if (!event.target.closest(".resume-export-control")) {
+        exportResumeButton.setAttribute("aria-expanded", "false");
+        resumeExportMenu.hidden = true;
+      }
     });
     document.addEventListener("keydown", event => {
       if (event.key === "Escape") {
         analysisModeSummary.setAttribute("aria-expanded", "false");
         analysisModePopover.hidden = true;
         resumeSkillHelp.hidden = true;
+        exportResumeButton.setAttribute("aria-expanded", "false");
+        resumeExportMenu.hidden = true;
       }
     });
     uploadResumeButton.addEventListener("click", () => {
@@ -4347,40 +4369,51 @@ def html_page() -> str:
       const cached = adviceCache[activeCategoryId]; if (cached) renderAdvice(cached.advice);
       setStatus("简历文本已更新，请重新分析后再应用建议。", "需重新分析", "is-warning");
     });
-    exportResumeMarkdownButton.addEventListener("click", () => {
-      if (!currentResumeMarkdown) { setStatus("请先上传简历。", "待上传", "is-warning"); return; }
-      const blob = new Blob([currentResumeMarkdown], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob); const link = document.createElement("a");
-      link.href = url; link.download = `${(resumeFileName.textContent || "简历").replace(/\.[^.]+$/, "")}.md`;
-      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
-      setStatus("Markdown 已导出到本地。", "已导出", "is-success");
+    exportResumeButton.addEventListener("click", () => {
+      const expanded = exportResumeButton.getAttribute("aria-expanded") === "true";
+      exportResumeButton.setAttribute("aria-expanded", String(!expanded));
+      resumeExportMenu.hidden = expanded;
+      if (!expanded) resumeExportMenu.querySelector("[data-export-format]")?.focus();
     });
-    exportResumeWordButton.addEventListener("click", async () => {
+    resumeExportMenu.addEventListener("click", event => {
+      const option = event.target.closest("[data-export-format]");
+      if (option) exportResume(option.dataset.exportFormat);
+    });
+    async function exportResume(outputFormat) {
       if (!currentResumeMarkdown) { setStatus("请先上传简历。", "待上传", "is-warning"); return; }
-      exportResumeWordButton.disabled = true;
+      const labels = {doc: "Word 97-2003", docx: "Word", md: "Markdown", pdf: "PDF"};
+      const label = labels[outputFormat] || "简历";
+      exportResumeButton.setAttribute("aria-expanded", "false");
+      resumeExportMenu.hidden = true;
+      exportResumeButton.disabled = true;
+      for (const option of resumeExportMenu.querySelectorAll("button")) option.disabled = true;
       try {
-        setStatus(originalResumeDocxBase64 ? "正在保留原排版并写入修改……" : "正在生成 Word 简历……", "导出中", "");
-        const response = await fetch("/api/resume/export-docx", {
+        const preservingLayout = originalResumeDocxBase64 && outputFormat !== "md";
+        setStatus(preservingLayout ? `正在保留原排版并生成 ${label}……` : `正在生成 ${label} 简历……`, "导出中", "");
+        const response = await fetch("/api/resume/export", {
           method: "POST",
           headers: {"content-type": "application/json"},
           body: JSON.stringify({
+            output_format: outputFormat,
             resume_text: currentResumeMarkdown,
             source_format: originalResumeFormat,
             source_docx_base64: originalResumeDocxBase64,
             rewrite_operations: wordRewriteOperations,
           }),
         });
-        const result = await readJsonResponse(response, "Word 导出失败");
-        if (!response.ok || !result.ok) throw new Error(result.error || "Word 导出失败");
-        const blob = base64ToBlob(result.content_base64, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-        downloadBlob(blob, `${(resumeFileName.textContent || "简历").replace(/\.[^.]+$/, "")}.docx`);
-        setStatus(originalResumeDocxBase64 ? "Word 简历已按原排版导出。" : "Word 简历已导出到本地。", "已导出", "is-success");
+        const result = await readJsonResponse(response, `${label} 导出失败`);
+        if (!response.ok || !result.ok) throw new Error(result.error || `${label} 导出失败`);
+        const blob = base64ToBlob(result.content_base64, result.mime_type || "application/octet-stream");
+        const extension = result.extension || `.${outputFormat}`;
+        downloadBlob(blob, `${(resumeFileName.textContent || "简历").replace(/\.[^.]+$/, "")}${extension}`);
+        setStatus(preservingLayout ? `${label} 简历已保留原排版并导出。` : `${label} 简历已导出到本地。`, "已导出", "is-success");
       } catch (error) {
-        setStatus(error.message || "Word 导出失败", "导出失败", "is-error");
+        setStatus(error.message || `${label} 导出失败`, "导出失败", "is-error");
       } finally {
-        exportResumeWordButton.disabled = false;
+        exportResumeButton.disabled = false;
+        for (const option of resumeExportMenu.querySelectorAll("button")) option.disabled = false;
       }
-    });
+    }
     clearLegacyAdviceCache();
     loadResumeSkills().catch(error => setStatus(error.message, "失败", "is-error"));
     loadDashboard().catch(error => {

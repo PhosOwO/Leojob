@@ -29,7 +29,7 @@ from jat.jd.manual_import import import_manual_jd
 from jat.resume.category_advice import generate_category_advice
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
-from jat.resume.documents import ResumeDocumentError, export_resume_docx, import_resume_document_full
+from jat.resume.documents import ResumeDocumentError, export_resume_document, import_resume_document_full
 from jat.resume.skills import delete_skill, list_skills, save_skill
 from jat.storage import application_change_event_cursor, application_change_events_after, applications_as_matches, archive_application, create_job_application_intent, job_application_companies, job_application_links, job_intent_states, link_job_application, update_job_application_intent
 
@@ -235,7 +235,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -462,7 +462,7 @@ def _build_handler(
                     self._send_json(500, {"ok": False, "error": "读取简历失败，请检查文件后重试。"})
                 return
 
-            if route == "/api/resume/export-docx":
+            if route in {"/api/resume/export", "/api/resume/export-docx"}:
                 try:
                     payload = self._read_json_body(max_bytes=16_000_000)
                     source_encoded = str(payload.get("source_docx_base64") or "")
@@ -477,7 +477,9 @@ def _build_handler(
                     operations = payload.get("rewrite_operations") or []
                     if not isinstance(operations, list) or not all(isinstance(item, dict) for item in operations):
                         raise ResumeDocumentError("Word 修改记录无效，请重新上传后再试。")
-                    content = export_resume_docx(
+                    output_format = "docx" if route == "/api/resume/export-docx" else str(payload.get("output_format") or "")
+                    exported = export_resume_document(
+                        output_format,
                         str(payload.get("source_format") or "md"),
                         str(payload.get("resume_text") or ""),
                         source_docx=source_docx,
@@ -485,12 +487,15 @@ def _build_handler(
                     )
                     self._send_json(200, {
                         "ok": True,
-                        "content_base64": base64.b64encode(content).decode("ascii"),
+                        "content_base64": base64.b64encode(exported.content).decode("ascii"),
+                        "output_format": exported.output_format,
+                        "mime_type": exported.mime_type,
+                        "extension": exported.extension,
                     })
                 except (ResumeDocumentError, ValueError) as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception:
-                    self._send_json(500, {"ok": False, "error": "生成 Word 简历失败，请重试。"})
+                    self._send_json(500, {"ok": False, "error": "生成简历文件失败，请重试。"})
                 return
 
             if route == "/api/resume/category-advice":

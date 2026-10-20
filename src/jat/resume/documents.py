@@ -35,6 +35,14 @@ class ImportedResumeDocument:
     source_docx: bytes | None = None
 
 
+@dataclass(frozen=True)
+class ExportedResumeDocument:
+    content: bytes
+    output_format: str
+    mime_type: str
+    extension: str
+
+
 class ResumeDocumentStrategy(Protocol):
     """Strategy contract for one family of resume document formats."""
 
@@ -160,6 +168,99 @@ _RESUME_STRATEGIES: tuple[ResumeDocumentStrategy, ...] = (
 )
 
 
+class ResumeExportStrategy(Protocol):
+    """Strategy contract for one downloadable resume format."""
+
+    output_format: str
+    mime_type: str
+    extension: str
+
+    def export(
+        self,
+        source_format: str,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+        output_converter: Callable[[Path, Path, str], Path] | None = None,
+    ) -> bytes: ...
+
+
+class MarkdownResumeExportStrategy:
+    output_format = "md"
+    mime_type = "text/markdown;charset=utf-8"
+    extension = ".md"
+
+    def export(
+        self,
+        source_format: str,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+        output_converter: Callable[[Path, Path, str], Path] | None = None,
+    ) -> bytes:
+        del source_format, source_docx, operations, output_converter
+        if not markdown.strip():
+            raise ResumeDocumentError("没有可导出的简历内容。")
+        return markdown.encode("utf-8")
+
+
+class DocxResumeExportStrategy:
+    output_format = "docx"
+    mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    extension = ".docx"
+
+    def export(
+        self,
+        source_format: str,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+        output_converter: Callable[[Path, Path, str], Path] | None = None,
+    ) -> bytes:
+        del output_converter
+        return export_resume_docx(source_format, markdown, source_docx=source_docx, operations=operations)
+
+
+class ConvertedResumeExportStrategy:
+    def __init__(self, output_format: str, mime_type: str, extension: str) -> None:
+        self.output_format = output_format
+        self.mime_type = mime_type
+        self.extension = extension
+
+    def export(
+        self,
+        source_format: str,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+        output_converter: Callable[[Path, Path, str], Path] | None = None,
+    ) -> bytes:
+        updated_docx = export_resume_docx(
+            source_format, markdown, source_docx=source_docx, operations=operations,
+        )
+        converter = output_converter or convert_docx_output
+        with tempfile.TemporaryDirectory(prefix="jat-resume-export-") as temporary_dir:
+            workdir = Path(temporary_dir)
+            source = workdir / "resume.docx"
+            source.write_bytes(updated_docx)
+            converted = converter(source, workdir, self.output_format)
+            if not converted.is_file():
+                raise ResumeDocumentError(f"{self.output_format.upper()} 文件转换失败。")
+            return converted.read_bytes()
+
+
+_RESUME_EXPORT_STRATEGIES: tuple[ResumeExportStrategy, ...] = (
+    MarkdownResumeExportStrategy(),
+    DocxResumeExportStrategy(),
+    ConvertedResumeExportStrategy("doc", "application/msword", ".doc"),
+    ConvertedResumeExportStrategy("pdf", "application/pdf", ".pdf"),
+)
+
+
 def resolve_resume_strategy(filename_or_format: str) -> ResumeDocumentStrategy:
     value = str(filename_or_format or "").strip().lower()
     suffix = Path(value).suffix if Path(value).suffix else f".{value.lstrip('.')}"
@@ -204,6 +305,39 @@ def export_resume_docx(
 ) -> bytes:
     strategy = resolve_resume_strategy(source_format or "md")
     return strategy.export_docx(markdown, source_docx=source_docx, operations=operations)
+
+
+def resolve_resume_export_strategy(output_format: str) -> ResumeExportStrategy:
+    normalized = str(output_format or "").strip().lower().lstrip(".")
+    for strategy in _RESUME_EXPORT_STRATEGIES:
+        if strategy.output_format == normalized:
+            return strategy
+    raise ResumeDocumentError("仅支持导出 .md、.doc、.docx 和 .pdf 格式。")
+
+
+def export_resume_document(
+    output_format: str,
+    source_format: str,
+    markdown: str,
+    *,
+    source_docx: bytes | None = None,
+    operations: Sequence[Mapping[str, object]] = (),
+    output_converter: Callable[[Path, Path, str], Path] | None = None,
+) -> ExportedResumeDocument:
+    strategy = resolve_resume_export_strategy(output_format)
+    content = strategy.export(
+        source_format,
+        markdown,
+        source_docx=source_docx,
+        operations=operations,
+        output_converter=output_converter,
+    )
+    return ExportedResumeDocument(
+        content=content,
+        output_format=strategy.output_format,
+        mime_type=strategy.mime_type,
+        extension=strategy.extension,
+    )
 
 
 def docx_to_markdown(content: bytes) -> str:
@@ -574,6 +708,75 @@ def _convert_with_microsoft_word(source: Path, output_dir: Path) -> Path:
         if word is not None:
             word.Quit()
         pythoncom.CoUninitialize()
+    return target
+
+
+def convert_docx_output(source: Path, output_dir: Path, output_format: str) -> Path:
+    normalized = str(output_format or "").strip().lower().lstrip(".")
+    if normalized not in {"doc", "pdf"}:
+        raise ResumeDocumentError("Word 转换仅支持 DOC 和 PDF。")
+
+    errors: list[str] = []
+    try:
+        return _convert_docx_with_microsoft_word(source, output_dir, normalized)
+    except Exception as exc:
+        errors.append(f"Microsoft Word：{exc}")
+
+    soffice = _find_soffice()
+    if soffice:
+        convert_to = "pdf" if normalized == "pdf" else "doc:MS Word 97"
+        try:
+            process = subprocess.run(
+                [str(soffice), "--headless", "--convert-to", convert_to, "--outdir", str(output_dir), str(source)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            converted = output_dir / f"{source.stem}.{normalized}"
+            if process.returncode == 0 and converted.is_file():
+                return converted
+            errors.append(f"LibreOffice：{process.stderr.strip() or process.stdout.strip() or '转换失败'}")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            errors.append(f"LibreOffice：{exc}")
+
+    detail = "；".join(item for item in errors if item)
+    label = "旧版 DOC" if normalized == "doc" else "PDF"
+    message = f"导出 {label} 需要安装 Microsoft Word（Windows）或 LibreOffice。"
+    if detail:
+        message += f" 转换详情：{detail}"
+    raise ResumeDocumentError(message)
+
+
+def _convert_docx_with_microsoft_word(source: Path, output_dir: Path, output_format: str) -> Path:
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError as exc:
+        raise RuntimeError("未安装 Microsoft Word 转换组件") from exc
+
+    target = output_dir / f"{source.stem}.{output_format}"
+    pythoncom.CoInitialize()
+    word = None
+    document = None
+    try:
+        word = win32com.client.DispatchEx("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = 0
+        word.AutomationSecurity = 3
+        document = word.Documents.Open(str(source.resolve()), ReadOnly=True, AddToRecentFiles=False)
+        if output_format == "pdf":
+            document.ExportAsFixedFormat(str(target.resolve()), 17)
+        else:
+            document.SaveAs2(str(target.resolve()), FileFormat=0)
+    finally:
+        if document is not None:
+            document.Close(False)
+        if word is not None:
+            word.Quit()
+        pythoncom.CoUninitialize()
+    if not target.is_file():
+        raise RuntimeError("Microsoft Word 未生成目标文件")
     return target
 
 

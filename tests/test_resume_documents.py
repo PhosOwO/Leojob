@@ -23,6 +23,7 @@ from jat.resume.documents import (
     ResumeDocumentError,
     apply_resume_edits_to_docx,
     docx_to_markdown,
+    export_resume_document,
     export_resume_docx,
     import_resume_document,
     import_resume_document_full,
@@ -138,6 +139,40 @@ def test_layout_preserving_export_changes_text_without_rebuilding_styles() -> No
     assert reopened.tables[0].style.name == "Light Shading Accent 1"
 
 
+def test_export_strategies_support_md_docx_doc_and_pdf(tmp_path: Path) -> None:
+    source = _formatted_docx()
+    operations = [{
+        "type": "rewrite",
+        "original": "日采集500篇资讯，覆盖80个公众号",
+        "suggested": "日采集600篇资讯，覆盖100个公众号",
+        "occurrence": 0,
+    }]
+    converted_sources: dict[str, bytes] = {}
+
+    def converter(docx_path: Path, output_dir: Path, output_format: str) -> Path:
+        converted_sources[output_format] = docx_path.read_bytes()
+        target = output_dir / f"resume.{output_format}"
+        target.write_bytes(b"%PDF-1.7\n" if output_format == "pdf" else bytes.fromhex("D0CF11E0A1B11AE1") + b"doc")
+        return target
+
+    markdown = export_resume_document("md", "docx", "# 当前简历", source_docx=source, operations=operations)
+    docx = export_resume_document("docx", "docx", "", source_docx=source, operations=operations)
+    legacy = export_resume_document("doc", "docx", "", source_docx=source, operations=operations, output_converter=converter)
+    pdf = export_resume_document("pdf", "docx", "", source_docx=source, operations=operations, output_converter=converter)
+
+    assert markdown.content.decode("utf-8") == "# 当前简历"
+    assert markdown.extension == ".md"
+    assert "日采集600篇资讯" in docx_to_markdown(docx.content)
+    assert legacy.content.startswith(bytes.fromhex("D0CF11E0A1B11AE1"))
+    assert pdf.content.startswith(b"%PDF")
+    assert all("日采集600篇资讯" in docx_to_markdown(content) for content in converted_sources.values())
+
+
+def test_export_rejects_unknown_format() -> None:
+    with pytest.raises(ResumeDocumentError, match="仅支持导出"):
+        export_resume_document("html", "md", "resume")
+
+
 def test_word_export_handles_duplicate_normalized_and_manual_rewrites() -> None:
     document = Document()
     document.add_paragraph("重复内容")
@@ -162,9 +197,13 @@ def test_dashboard_exposes_word_import_rewrite_and_export() -> None:
     page = html_page()
 
     assert ".doc,.docx" in page
-    assert 'id="exportResumeWordButton"' in page
+    assert page.count('id="exportResumeButton"') == 1
+    assert 'id="exportResumeMarkdownButton"' not in page
+    assert 'id="exportResumeWordButton"' not in page
+    for output_format in ("doc", "docx", "md", "pdf"):
+        assert f'data-export-format="{output_format}"' in page
     assert 'fetch("/api/resume/import"' in page
-    assert 'fetch("/api/resume/export-docx"' in page
+    assert 'fetch("/api/resume/export"' in page
     assert "sourceStart: block.sourceStart + start" in page
     assert "rewrite_operations: wordRewriteOperations" in page
     assert "replacementMismatch" not in page
@@ -201,7 +240,8 @@ def test_dashboard_word_endpoints_export_applied_rewrite(tmp_path: Path) -> None
             "filename": "resume.docx",
             "content_base64": base64.b64encode(_sample_docx()).decode("ascii"),
         })
-        exported = post("/api/resume/export-docx", {
+        exported = post("/api/resume/export", {
+            "output_format": "docx",
             "resume_text": imported["markdown"],
             "source_format": imported["source_format"],
             "source_docx_base64": imported["source_docx_base64"],
@@ -213,6 +253,16 @@ def test_dashboard_word_endpoints_export_applied_rewrite(tmp_path: Path) -> None
         })
 
         assert "Python 平台工程师" in docx_to_markdown(base64.b64decode(exported["content_base64"]))
+        assert exported["mime_type"] == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        assert exported["extension"] == ".docx"
+
+        markdown = post("/api/resume/export", {
+            "output_format": "md",
+            "resume_text": "# 已改写简历",
+            "source_format": "md",
+        })
+        assert base64.b64decode(markdown["content_base64"]).decode("utf-8") == "# 已改写简历"
+        assert markdown["extension"] == ".md"
     finally:
         server.shutdown()
         server.server_close()

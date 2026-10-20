@@ -44,7 +44,7 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 
 ### 用已有 JD 评审简历
 
-先收集 JD（见下方「可选：采集 JD 和简历分析」），再进入 **简历分析**。上传 `.md` 或 `.txt` 简历，选择岗位分类并运行分析；逐条检查建议后再应用，必要时可撤销。简历原文和当前编辑只保留在页面内存，刷新页面会清空。
+先收集 JD（见下方「可选：采集 JD 和简历分析」），再进入 **简历分析**。可上传 `.md`、`.txt`、`.doc` 或 `.docx` 简历，选择岗位分类并运行分析；逐条检查建议后再应用，必要时可撤销。完成后通过统一的 **导出** 菜单下载 `.md`、`.doc`、`.docx` 或 `.pdf`；从 Word 导入时会在原排版中应用改写后再导出。简历原文和当前编辑只保留在页面内存，刷新页面会清空。
 
 ## 安装 Chrome 扩展
 
@@ -73,10 +73,10 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 要使用简历分析，需要配置一个兼容 OpenAI API 的模型服务：
 
 ```powershell
-Copy-Item config\llm.example.toml config\llm.toml
+New-Item config\llm.toml -ItemType File
 ```
 
-编辑 `config/llm.toml` 中的服务地址、密钥和模型名称，然后重启 Dashboard，在「简历分析」中点击 **刷新分类**。只有点击分析时，当前简历、该分类的 JD 和评审规则才会发送给配置的模型服务。不要提交 `config/llm.toml`。
+在 `config/llm.toml` 中填写 `base_url`、`api_key`、`model` 和 `timeout_seconds`，然后重启 Dashboard，在「简历分析」中点击 **刷新分类**。只有点击分析时，当前简历、该分类的 JD 和评审规则才会发送给配置的模型服务。不要提交 `config/llm.toml`。
 
 ## 数据和隐私
 
