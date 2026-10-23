@@ -44,7 +44,9 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 
 ### 用已有 JD 评审简历
 
-先收集 JD（见下方「可选：采集 JD 和简历分析」），再进入 **简历分析**。可上传 `.md`、`.txt`、`.doc` 或 `.docx` 简历，选择岗位分类并运行分析；逐条检查建议后再应用，必要时可撤销。完成后通过统一的 **导出** 菜单下载 `.md`、`.doc`、`.docx` 或 `.pdf`；从 Word 导入时会在原排版中应用改写后再导出。简历原文和当前编辑只保留在页面内存，刷新页面会清空。
+先收集 JD（见下方「可选：采集 JD 和简历分析」），再进入 **简历分析**。可上传 `.md`、`.txt`、`.json`（JSON Resume 标准）、`.doc` 或 `.docx` 简历，选择岗位分类并运行分析；逐条检查建议后再应用，必要时可撤销。完成后通过统一的 **导出** 菜单下载 `.md`、`.json`、`.doc`、`.docx` 或 `.pdf`；从 Word 导入时会在原排版中应用改写后再导出，JSON Resume 格式可导入 Reactive Resume 等标准工具。简历原文和当前编辑只保留在页面内存，刷新页面会清空。
+
+**本地体检** 不调用大模型、不需要配置 `config/llm.toml`，点击后即时完成：联系方式、时间段、段落结构给出 0–100 的体检分（阻断性问题会限制总分封顶，文风建议只提示不扣分），并在已选岗位分类下统计 JD 关键词覆盖——哪些 JD 术语简历已覆盖、哪些缺失、哪些出现频率远高于 JD 本身。体检与评审共享同一份本地统计：分析时模型会拿到这份已验证的关键词事实作为依据。关键词覆盖数与体检分分开统计，覆盖不代表匹配度。
 
 ## 安装 Chrome 扩展
 
@@ -70,13 +72,13 @@ Copy-Item config\sessions.example.toml config\sessions.toml
 .\.venv\Scripts\job-application-tracker.exe collect-jds
 ```
 
-要使用简历分析，需要配置一个兼容 OpenAI API 的模型服务：
+要使用简历分析，需要配置一个兼容 OpenAI API 的模型服务（本地体检、简历导入导出和 JD 关键词覆盖统计不需要模型服务）：
 
 ```powershell
 New-Item config\llm.toml -ItemType File
 ```
 
-在 `config/llm.toml` 中填写 `base_url`、`api_key`、`model` 和 `timeout_seconds`，然后重启 Dashboard，在「简历分析」中点击 **刷新分类**。只有点击分析时，当前简历、该分类的 JD 和评审规则才会发送给配置的模型服务。不要提交 `config/llm.toml`。
+在 `config/llm.toml` 中填写 `base_url`、`api_key`、`model` 和 `timeout_seconds`，然后重启 Dashboard，在「简历分析」中点击 **刷新分类**。只有点击分析时，当前简历、该分类的 JD、本地关键词统计和评审规则才会发送给配置的模型服务。不要提交 `config/llm.toml`。
 
 ## 数据和隐私
 

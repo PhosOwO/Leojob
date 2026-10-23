@@ -740,6 +740,56 @@ def html_page() -> str:
       background: #fff;
       padding: 12px;
     }
+    .local-report { display: grid; gap: 14px; }
+    .local-report-score {
+      display: flex; align-items: center; gap: 16px; padding: 14px 16px;
+      border: 1px solid #e3e9ed; border-radius: 10px; background: #fff;
+      box-shadow: 0 2px 8px rgba(27,39,51,.035);
+    }
+    .local-report-score-number {
+      min-width: 64px; text-align: center; font-size: 34px; font-weight: 700; line-height: 1;
+      color: #1f7a4d;
+    }
+    .local-report-score-number.is-warning { color: #b26a00; }
+    .local-report-score-number.is-error { color: #c0392b; }
+    .local-report-score-meta { display: grid; gap: 4px; min-width: 0; }
+    .local-report-score-meta strong { font-size: 15px; color: #243746; }
+    .local-report-score-meta small { color: #60727d; font-size: 12px; line-height: 1.5; }
+    .local-report-categories { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .local-report-category {
+      display: grid; gap: 5px; padding: 9px 11px; border: 1px solid #e3e9ed;
+      border-radius: 8px; background: #fff; font-size: 12px;
+    }
+    .local-report-category-head { display: flex; justify-content: space-between; color: #243746; font-weight: 600; }
+    .local-report-category-head span:last-child { color: #60727d; font-weight: 700; }
+    .local-report-category-bar { height: 5px; border-radius: 999px; background: #edf1f5; overflow: hidden; }
+    .local-report-category-bar i { display: block; height: 100%; border-radius: 999px; background: #2f80ed; }
+    .local-report-category-bar i.is-warning { background: #e67e22; }
+    .local-report-category-bar i.is-error { background: #c0392b; }
+    .local-report-category small { color: #7b8993; }
+    .local-report-coverage { padding: 12px 14px; border: 1px solid #e3e9ed; border-radius: 8px; background: #fff; display: grid; gap: 9px; }
+    .local-report-coverage h4 { margin: 0; font-size: 13px; color: #243746; }
+    .local-report-coverage p { margin: 0; color: #60727d; font-size: 12px; line-height: 1.6; }
+    .coverage-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .coverage-chip {
+      display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+      border: 1px solid #dbe8ed; background: #f4fafc; color: #236a80; font-size: 12px;
+    }
+    .coverage-chip.is-missing { border-color: #f3d6d0; background: #fdf3f1; color: #a04030; }
+    .coverage-chip.is-stuffed { border-color: #f0e0c8; background: #fdf8ee; color: #946200; }
+    .coverage-group-label { margin: 2px 0 0; color: #7b8993; font-size: 12px; font-weight: 600; }
+    .local-report-finding { display: grid; gap: 4px; padding: 11px 13px; border: 1px solid #e5eaf0; border-radius: 8px; background: #fff; }
+    .local-report-finding-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .local-report-finding-head strong { font-size: 13.5px; color: #243746; }
+    .local-report-finding p { margin: 0; color: #4a5b66; font-size: 12.5px; line-height: 1.65; }
+    .severity-badge {
+      display: inline-flex; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .severity-badge.blocker { border-color: #f3cfc9; background: #fdf0ee; color: #b03a2e; }
+    .severity-badge.warning { border-color: #f0e2c6; background: #fdf7ea; color: #9c6708; }
+    .severity-badge.tip { border-color: #dbe8ed; background: #f2f8fb; color: #2c7a94; }
+    .severity-badge.pass { border-color: #cde8d8; background: #f0faf4; color: #1e7a4d; }
     .streaming-placeholder { color: var(--muted-text); border-style: dashed; background: #f8fafb; }
     .is-streaming-preview { cursor: default !important; }
     .comment-list .comment-card {
@@ -1480,7 +1530,7 @@ def html_page() -> str:
       <div class="resume-body">
         <section class="resume-main">
           <div class="resume-file-panel">
-            <input id="resumeFile" type="file" accept=".txt,.md,.doc,.docx,text/plain,text/markdown,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+            <input id="resumeFile" type="file" accept=".txt,.md,.json,.doc,.docx,text/plain,text/markdown,application/json,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
             <div class="resume-toolbar-row">
               <div class="resume-control-group">
                 <label for="resumeCategorySelect" class="resume-control-label">投递岗位</label>
@@ -1501,6 +1551,7 @@ def html_page() -> str:
                     <button type="button" role="menuitem" data-export-format="docx">Word（.docx）</button>
                     <button type="button" role="menuitem" data-export-format="md">Markdown（.md）</button>
                     <button type="button" role="menuitem" data-export-format="pdf">PDF（.pdf）</button>
+                    <button type="button" role="menuitem" data-export-format="json">JSON Resume（.json）</button>
                   </div>
                 </div>
               </div>
@@ -1525,6 +1576,7 @@ def html_page() -> str:
                 <option value="non_thinking">普通模式</option>
               </select>
               <button id="generateAdviceButton" type="button">简历分析</button>
+              <button id="localChecksButton" type="button" title="本地体检：无需大模型，即时检查联系方式、时间段、段落与文风，并统计 JD 关键词覆盖">本地体检</button>
               <button id="cancelAdviceButton" type="button" hidden>取消分析</button>
               <button id="deleteResumeButton" type="button">重置</button>
             </div>
@@ -1607,6 +1659,7 @@ def html_page() -> str:
     const saveResumeMarkdownButton = document.querySelector("#saveResumeMarkdownButton");
     const cancelResumeMarkdownButton = document.querySelector("#cancelResumeMarkdownButton");
     const adviceOutput = document.querySelector("#adviceOutput");
+    const localChecksButton = document.querySelector("#localChecksButton");
     const resumeSkillSelect = document.querySelector("#resumeSkillSelect");
     const resumeThinkingMode = document.querySelector("#resumeThinkingMode");
     try {
@@ -2898,6 +2951,146 @@ def html_page() -> str:
       empty.className = "empty";
       empty.textContent = message;
       return empty;
+    }
+
+    const LOCAL_CATEGORY_LABELS = { contact: "联系方式", basics: "基本信息", dates: "时间段", sections: "段落结构" };
+    const LOCAL_SEVERITY_LABELS = { blocker: "阻断", warning: "警告", tip: "建议" };
+    function scoreToneClass(score) {
+      if (score >= 80) return "";
+      if (score >= 55) return "is-warning";
+      return "is-error";
+    }
+    function renderSeverityBadge(severity) {
+      const badge = document.createElement("span");
+      badge.className = `severity-badge ${severity}`;
+      badge.textContent = LOCAL_SEVERITY_LABELS[severity] || severity;
+      return badge;
+    }
+    function renderCoverageChips(container, terms, className, emptyText) {
+      const label = document.createElement("p");
+      label.className = "coverage-group-label";
+      label.textContent = emptyText;
+      container.appendChild(label);
+      if (!terms.length) return;
+      const chips = document.createElement("div");
+      chips.className = "coverage-chips";
+      for (const term of terms) {
+        const chip = document.createElement("span");
+        chip.className = `coverage-chip ${className}`;
+        chip.textContent = term;
+        chips.appendChild(chip);
+      }
+      container.appendChild(chips);
+    }
+    function renderLocalReport(report, jdCoverage, categoryLabel) {
+      const root = document.createElement("section");
+      root.className = "local-report";
+      const scoreCard = document.createElement("div");
+      scoreCard.className = "local-report-score";
+      const number = document.createElement("div");
+      number.className = `local-report-score-number ${scoreToneClass(report.score)}`;
+      number.textContent = String(report.score);
+      const meta = document.createElement("div");
+      meta.className = "local-report-score-meta";
+      const title = document.createElement("strong");
+      title.textContent = `本地体检完成：${report.passed_checks}/${report.applicable_checks} 项检查通过`;
+      const note = document.createElement("small");
+      note.textContent = report.capped_by.length
+        ? `总分被「${report.capped_by.join("、")}」问题限制封顶；以下检查完全在本地运行，不发送任何内容到模型服务。`
+        : "以下检查完全在本地运行，不发送任何内容到模型服务；文风类建议不计入评分。";
+      meta.append(title, note);
+      scoreCard.append(number, meta);
+      root.appendChild(scoreCard);
+
+      const categories = document.createElement("div");
+      categories.className = "local-report-categories";
+      for (const entry of report.categories) {
+        const card = document.createElement("div");
+        card.className = "local-report-category";
+        const head = document.createElement("div");
+        head.className = "local-report-category-head";
+        const name = document.createElement("span");
+        name.textContent = LOCAL_CATEGORY_LABELS[entry.category] || entry.category;
+        const value = document.createElement("span");
+        value.textContent = `${entry.score}`;
+        head.append(name, value);
+        const bar = document.createElement("div");
+        bar.className = "local-report-category-bar";
+        const fill = document.createElement("i");
+        fill.style.width = `${entry.score}%`;
+        fill.className = scoreToneClass(entry.score);
+        bar.appendChild(fill);
+        const detail = document.createElement("small");
+        detail.textContent = `${entry.passed}/${entry.applicable} 项通过 · 权重 ${entry.weight}%`;
+        card.append(head, bar, detail);
+        categories.appendChild(card);
+      }
+      root.appendChild(categories);
+
+      if (!report.findings.length) {
+        const perfect = document.createElement("div");
+        perfect.className = "local-report-finding";
+        const head = document.createElement("div");
+        head.className = "local-report-finding-head";
+        const badge = renderSeverityBadge("pass");
+        badge.textContent = "通过";
+        const strong = document.createElement("strong");
+        strong.textContent = "没有发现可机检的问题";
+        head.append(badge, strong);
+        perfect.appendChild(head);
+        root.appendChild(perfect);
+      }
+      for (const finding of report.findings) {
+        const card = document.createElement("div");
+        card.className = "local-report-finding";
+        const head = document.createElement("div");
+        head.className = "local-report-finding-head";
+        const strong = document.createElement("strong");
+        strong.textContent = finding.title;
+        head.append(renderSeverityBadge(finding.severity), strong);
+        const body = document.createElement("p");
+        body.textContent = finding.body;
+        card.append(head, body);
+        root.appendChild(card);
+      }
+
+      if (jdCoverage && jdCoverage.total_terms > 0) {
+        const coverage = document.createElement("div");
+        coverage.className = "local-report-coverage";
+        const heading = document.createElement("h4");
+        heading.textContent = `JD 关键词覆盖（${categoryLabel || "当前分类"}）`;
+        const summary = document.createElement("p");
+        summary.textContent = `命中 ${jdCoverage.matched_count}/${jdCoverage.total_terms} 个术语` +
+          (jdCoverage.stuffed_terms.length ? `；以下词出现频率远高于 JD 本身，有堆砌嫌疑：${jdCoverage.stuffed_terms.join("、")}` : "") +
+          "。覆盖数与体检分数分开统计，覆盖不代表匹配度。";
+        coverage.append(heading, summary);
+        renderCoverageChips(coverage, jdCoverage.missing_terms, "is-missing", "简历中未出现");
+        renderCoverageChips(coverage, jdCoverage.matched_terms, "", "简历已覆盖");
+        root.appendChild(coverage);
+      }
+      return root;
+    }
+    async function runLocalChecks() {
+      const text = currentResumeMarkdown || uploadedResumeText;
+      if (!text) { setStatus("请先上传简历文件", "待上传", "is-warning"); return; }
+      localChecksButton.disabled = true;
+      setStatus("正在本地体检", "检查中", "");
+      try {
+        const response = await fetch("/api/resume/checks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ resume_text: text, category_id: activeCategoryId || "" }),
+        });
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error || "本地体检失败。");
+        const category = jdCategories.find(item => item.id === activeCategoryId);
+        adviceOutput.replaceChildren(renderLocalReport(result.report, result.jd_coverage, category?.label));
+        setStatus("本地体检完成", "已完成", "is-success");
+      } catch (error) {
+        setStatus(error.message || "本地体检失败", "失败", "is-error");
+      } finally {
+        localChecksButton.disabled = false;
+      }
     }
 
     function appendParagraph(parent, text) {
@@ -4295,6 +4488,7 @@ def html_page() -> str:
       resumeFile.click();
     });
     generateAdviceButton.addEventListener("click", generateAdvice);
+    localChecksButton.addEventListener("click", runLocalChecks);
     cancelAdviceButton.addEventListener("click", () => activeResumeAnalysisController?.abort());
     deleteResumeButton.addEventListener("click", () => {
       uploadedResumeText = "";

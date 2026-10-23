@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 from jat.jd.categories import JdCategory, read_jd_categories
+from jat.resume.jd_match import match_job_digests
 from jat.resume.job_digest import JobDigest, digest_for_llm, find_job_digest, read_job_digests
 from jat.resume.llm import complete_json, complete_json_stream, ResumeLlmStreamUnsupported
 from jat.resume.parse import parse_resume_text
@@ -61,6 +62,7 @@ def generate_category_advice(
         custom_skill=custom_skill,
         on_comment=validated_comment if on_comment else None,
         thinking_mode=thinking_mode,
+        jd_keyword_evidence=keyword_evidence_for_llm(category_jobs, resume_text),
     )
     return {
         "parsed_resume": resume_data,
@@ -68,6 +70,23 @@ def generate_category_advice(
             **normalize_category_advice(raw_advice, category, category_jobs, resume_sections, resume_markdown=resume_text),
             "source_markdown": resume_text,
         },
+    }
+
+
+def keyword_evidence_for_llm(jobs: list[JobDigest], resume_text: str, *, max_terms: int = 30) -> dict[str, object]:
+    """Deterministic keyword coverage the model gets as verified facts, not guesses.
+
+    Kept compact: only the terms themselves, not per-term weights — the model needs
+    what is missing and what is covered, not the ranking arithmetic.
+    """
+    if not jobs:
+        return {"total_terms": 0, "matched_count": 0, "matched_terms": [], "missing_terms": []}
+    report = match_job_digests(jobs, resume_text, max_terms=max_terms)
+    return {
+        "total_terms": report.total_terms,
+        "matched_count": report.matched_count,
+        "matched_terms": report.matched_terms,
+        "missing_terms": report.missing_terms,
     }
 
 
@@ -227,10 +246,17 @@ def _generate_with_llm(
     custom_skill: str = "",
     on_comment: Callable[[dict[str, object]], None] | None = None,
     thinking_mode: str = "thinking",
+    jd_keyword_evidence: dict[str, object] | None = None,
 ) -> dict[str, object]:
     user_prompt = CATEGORY_ADVICE_USER_PROMPT.format(
             category_json=json.dumps(category_data, ensure_ascii=False, indent=2),
             jobs_json=json.dumps(job_data, ensure_ascii=False, indent=2),
+            jd_keyword_evidence_json=json.dumps(
+                jd_keyword_evidence or {"total_terms": 0, "matched_count": 0,
+                                        "matched_terms": [], "missing_terms": []},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
             # Keep the complete source once. The local section text remains available
             # to validate returned quotes but need not be repeated in the request.
             resume_sections_json=json.dumps(
