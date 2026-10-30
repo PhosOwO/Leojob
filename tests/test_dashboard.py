@@ -49,11 +49,10 @@ def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Pat
 def test_dashboard_opportunity_summary_does_not_stay_loading_when_unconfigured() -> None:
     page = html_page()
 
-    assert 'opportunitySummary.textContent = "未配置机会表";' in page
-    assert 'opportunitySummary.textContent = opportunities.length ? "" : "机会表中没有可展示的投递链接。";' in page
+    assert '尚无本地快照，请点击“同步岗位表”。' in page
     assert "function renderOpportunityError(message)" in page
     assert "loadOpportunities()" in page
-    assert "显示 ${start + 1}" not in page
+    assert 'jobCatalog: "/api/job-catalog"' in page
 
 
 def test_dashboard_progress_table_is_paginated() -> None:
@@ -61,11 +60,52 @@ def test_dashboard_progress_table_is_paginated() -> None:
 
     assert "const TABLE_PAGE_SIZE = 10;" in page
     assert 'id="tablePagination"' in page
-    assert "每页 10 条" in page
     assert "const visibleRows = table.rows.slice(start, start + TABLE_PAGE_SIZE);" in page
-    assert "const originalIndex = start + pageIndex;" in page
-    assert "renderCompanyCell(value, originalIndex)" in page
-    assert 'tablePageStatus.textContent = `第 ${Math.min(tablePage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)} 页`;' in page
+    assert "const originalIndex = table.rowIndexes[start + pageIndex];" in page
+    assert "renderCompanyCell(value, originalIndex, table.row_uuids?.[originalIndex] || \"\")" in page
+    assert "function renderTablePagination(total, totalPages)" in page
+
+
+def test_dashboard_serves_split_frontend_assets_without_changing_api(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    handler = _build_handler(
+        database_path=tmp_path / "applications.sqlite3",
+        sessions_path=config_dir / "sessions.toml",
+        captures_dir=config_dir / "captures",
+        jd_categories_path=config_dir / "jd_categories.json",
+        llm_config_path=config_dir / "llm.toml",
+        opportunities_path=None,
+        opportunities_sheet=None,
+        job_catalog_path=config_dir / "job_catalog.json",
+        job_marks_path=config_dir / "job_marks.json",
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        with urllib.request.urlopen(f"{origin}/") as response:
+            page = response.read().decode("utf-8")
+        assert 'href="/static/css/tokens.css"' in page
+        assert 'src="/static/js/views/applications.js"' in page
+
+        with urllib.request.urlopen(f"{origin}/static/css/workspace.css") as response:
+            assert response.headers.get_content_type() == "text/css"
+            assert ".progress-dashboard" in response.read().decode("utf-8")
+        with urllib.request.urlopen(f"{origin}/static/js/views/applications.js") as response:
+            assert response.headers.get_content_type() in {"text/javascript", "application/javascript"}
+            assert "function renderApplicationFeed(table)" in response.read().decode("utf-8")
+
+        with urllib.request.urlopen(f"{origin}/api/config") as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["ok"] is True
+        assert result["database"] == str((tmp_path / "applications.sqlite3").resolve())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 

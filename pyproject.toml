@@ -24,6 +24,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "jat.company" = ["catalog.json"]
 "jat.capture" = ["rules.builtin.json"]
+"jat.dashboard" = ["static/*.html", "static/assets/*.jpg", "static/css/*.css", "static/js/*.js", "static/js/views/*.js", "static/js/shared/*.js"]
 
 [tool.pytest.ini_options]
 addopts = "--basetemp=.pytest/tmp"
