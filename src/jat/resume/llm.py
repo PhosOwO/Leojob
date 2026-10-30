@@ -14,6 +14,10 @@ from typing import Callable
 from jat.resume.llm_diagnostics import LlmInteractionLog, endpoint_metadata
 
 
+MAX_MODEL_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_TIMEOUT_SECONDS = 600
+
+
 class ResumeLlmError(RuntimeError):
     pass
 
@@ -43,9 +47,9 @@ def load_llm_config(config_path: Path | None = None) -> LlmConfig:
     ) or "60"
     try:
         timeout_seconds = int(timeout_text)
-    except ValueError:
-        timeout_seconds = 60
-    return LlmConfig(
+    except ValueError as exc:
+        raise ResumeLlmError("大模型超时时间必须是 1 到 600 秒之间的整数。") from exc
+    result = LlmConfig(
         base_url=(
             _config_value("base_url", file_values, "JOB_APPLICATION_LLM_BASE_URL")
             or "https://api.openai.com/v1"
@@ -54,6 +58,8 @@ def load_llm_config(config_path: Path | None = None) -> LlmConfig:
         model=_config_value("model", file_values, "JOB_APPLICATION_LLM_MODEL") or "gpt-4.1-mini",
         timeout_seconds=timeout_seconds,
     )
+    _validate_config(result)
+    return result
 
 
 def complete_json(
@@ -72,6 +78,7 @@ def complete_json(
         if journal:
             journal.record("configuration", outcome="error", error_type=type(exc).__name__)
         raise
+    _validate_config(llm_config)
     endpoint_host, endpoint_path = endpoint_metadata(llm_config.base_url)
     truncated = False
     for attempt in range(2):
@@ -108,8 +115,13 @@ def complete_json(
             with request.urlopen(req, timeout=llm_config.timeout_seconds) as response:
                 getcode = getattr(response, "getcode", None)
                 http_status = getcode() if callable(getcode) else None
-                raw = response.read().decode("utf-8")
-        except error.URLError as exc:
+                raw_bytes = response.read(MAX_MODEL_RESPONSE_BYTES + 1)
+                if len(raw_bytes) > MAX_MODEL_RESPONSE_BYTES:
+                    raise ResumeLlmError("大模型响应超过大小限制，请缩短输入或减少输出后重试。")
+                raw = raw_bytes.decode("utf-8")
+        except ResumeLlmError:
+            raise
+        except (error.URLError, OSError) as exc:
             if journal:
                 journal.record(
                     "request", attempt=attempt + 1, model=llm_config.model,
@@ -118,7 +130,7 @@ def complete_json(
                     elapsed_ms=round((time.monotonic() - started_at) * 1000),
                     outcome="error", error_type=type(exc).__name__,
                 )
-            raise ResumeLlmError(f"大模型请求失败：{exc}") from exc
+            raise ResumeLlmError("大模型请求失败，请检查服务地址、网络和模型配置后重试。") from exc
 
         elapsed_ms = round((time.monotonic() - started_at) * 1000)
 
@@ -201,6 +213,7 @@ def complete_json_stream(
 ) -> tuple[dict[str, object], int, int]:
     """Read OpenAI-compatible SSE, forwarding only complete comments from its JSON content."""
     llm_config = load_llm_config(config_path)
+    _validate_config(llm_config)
     journal = LlmInteractionLog("category_advice")
     endpoint_host, endpoint_path = endpoint_metadata(llm_config.base_url)
     payload = {"model": llm_config.model, "messages": [{"role": "system", "content": system_prompt},
@@ -222,8 +235,8 @@ def complete_json_stream(
         if exc.code in {400, 404, 405, 422}:
             raise ResumeLlmStreamUnsupported("模型服务不支持兼容的流式响应。") from exc
         raise ResumeLlmError(f"大模型请求失败：HTTP {exc.code}") from exc
-    except error.URLError as exc:
-        raise ResumeLlmError(f"大模型请求失败：{exc}") from exc
+    except (error.URLError, OSError) as exc:
+        raise ResumeLlmError("大模型请求失败，请检查服务地址、网络和模型配置后重试。") from exc
     content = ""
     emitted = 0
     first_ms = 0
@@ -243,6 +256,8 @@ def complete_json_stream(
                 continue
             if isinstance(piece, str) and piece:
                 content += piece
+                if len(content.encode("utf-8")) > MAX_MODEL_RESPONSE_BYTES:
+                    raise ResumeLlmError("大模型响应超过大小限制，请缩短输入或减少输出后重试。")
                 for comment in _complete_comment_objects(content, emitted):
                     on_comment(comment)
                     emitted += 1
@@ -318,6 +333,27 @@ def _load_llm_config_file(config_path: Path | None) -> dict[str, object]:
     if not isinstance(data, dict):
         return {}
     return data
+
+
+def _validate_config(config: LlmConfig) -> None:
+    try:
+        parsed = urlsplit(config.base_url)
+        valid_url = (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.query
+            and not parsed.fragment
+        )
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        raise ResumeLlmError("大模型服务地址必须是有效的 HTTP(S) 基础地址，且不能包含账号或查询参数。")
+    if not config.api_key.strip() or not config.model.strip():
+        raise ResumeLlmError("大模型 API Key 和模型标识不能为空。")
+    if not 1 <= config.timeout_seconds <= MAX_TIMEOUT_SECONDS:
+        raise ResumeLlmError("大模型超时时间必须是 1 到 600 秒之间的整数。")
 
 
 def _config_value(name: str, file_values: dict[str, object], *env_names: str) -> str:

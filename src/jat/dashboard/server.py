@@ -23,7 +23,7 @@ from jat.dashboard.data import (
 )
 from jat.capture.preview import preview_capture_directory
 from jat.dashboard.page import STATIC_DIR, index_page
-from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_industry_mappings, update_mark
+from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
 from jat.company import default_catalog, normalize_company_key
 from jat.jd.categories import category_payload, regenerate_jd_categories
 from jat.jd.manual_import import import_manual_jd
@@ -239,7 +239,7 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
+            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -307,6 +307,17 @@ def _build_handler(
                     if not isinstance(keys, (str, list)) or (isinstance(keys, list) and any(not isinstance(key, str) for key in keys)):
                         raise ValueError("公司标识格式无效")
                     update_mark(job_marks_path, keys, str(payload.get("mark") or ""))
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            if route == "/api/job-catalog/favorite":
+                try:
+                    payload = self._read_json_body()
+                    keys = payload.get("company_keys", payload.get("company_key", ""))
+                    if not isinstance(keys, (str, list)) or (isinstance(keys, list) and any(not isinstance(key, str) for key in keys)):
+                        raise ValueError("公司标识格式无效")
+                    update_favorite(job_marks_path, keys, payload.get("favorite"))
                     self._send_json(200, {"ok": True})
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
@@ -682,7 +693,3 @@ def _is_local_client_address(host: str) -> bool:
     if address.version == 6 and address.ipv4_mapped:
         return address.ipv4_mapped.is_loopback
     return False
-
-
-
-

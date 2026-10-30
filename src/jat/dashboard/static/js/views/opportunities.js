@@ -89,6 +89,13 @@ ${issueDetails}` : "";
       document.querySelector("#opportunityAsideCompanies").textContent = String(companyRows.length);
       document.querySelector("#opportunityAsidePending").textContent = String(companyHas(item => !item.applied && item.mark !== "不投"));
       document.querySelector("#opportunityAsideReferrals").textContent = String(companyHas(item => Boolean(item.referral)));
+      for (const [key, predicate] of Object.entries({
+        all: () => true,
+        favorite: group => group.records.some(item => item.is_favorite),
+        pending: group => group.records.some(item => !item.applied && item.mark !== "不投"),
+        applied: group => group.records.some(item => item.applied || item.mark === "已投"),
+        skip: group => group.records.some(item => item.mark === "不投"),
+      })) document.querySelector(`[data-company-filter-count="${key}"]`).textContent = String(companyRows.filter(predicate).length);
       lastSyncAt = payload.synced_at || "";
       const syncDate = lastSyncAt ? new Date(lastSyncAt).toLocaleString("zh-CN") : "尚未同步";
       jobCatalogSyncInfo.textContent = `腾讯文档岗位表 · 最近同步 ${syncDate} · ${companyRows.length} 家公司`;
@@ -110,6 +117,7 @@ ${issueDetails}` : "";
       if (!industries.size) opportunityIndustry.add(new Option("暂无可用行业", "", true, true));
       opportunityIndustry.value = industries.has(selectedIndustry) ? selectedIndustry : "";
       renderOpportunities();
+      renderCompanyFavoriteLists();
     }
 
     function industryFilterKey(value) {
@@ -182,6 +190,11 @@ ${issueDetails}` : "";
       const query = normalize(opportunitySearch.value);
       const filtered = companyRows.map(group => ({group, records:group.records})).filter(({group,records}) => {
         if (!records.length) return false;
+        if (focusedOpportunityCompany && records[0].company_group_key !== focusedOpportunityCompany) return false;
+        if (!focusedOpportunityCompany && activeCompanyFilter === "favorite" && !records.some(item => item.is_favorite)) return false;
+        if (!focusedOpportunityCompany && activeCompanyFilter === "pending" && !records.some(item => !item.applied && item.mark !== "不投")) return false;
+        if (!focusedOpportunityCompany && activeCompanyFilter === "applied" && !records.some(item => item.applied || item.mark === "已投")) return false;
+        if (!focusedOpportunityCompany && activeCompanyFilter === "skip" && !records.some(item => item.mark === "不投")) return false;
         if (opportunityIndustry.value && !records.some(item => (item.industry_key || industryFilterKey(item.industry)) === opportunityIndustry.value)) return false;
         const searchable = `${group.company} ${records.map(item => `${item.company} ${item.job} ${item.location}`).join(" ")}`;
         return !query || normalize(searchable).includes(query);
@@ -195,8 +208,54 @@ ${issueDetails}` : "";
       table.innerHTML = "<colgroup><col class=\"job-company-column\"><col class=\"job-location-column\"><col class=\"job-referral-column\"><col class=\"job-actions-column\"></colgroup><thead><tr><th scope=\"col\">公司 / 行业</th><th scope=\"col\">地点</th><th scope=\"col\">内推码</th><th scope=\"col\">操作</th></tr></thead>";
       const body = document.createElement("tbody");
       for (const item of visible) body.appendChild(renderOpportunityItem(item.group, item.records));
-      if (!visible.length) { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 4; td.textContent = "没有匹配的公司"; tr.append(td); body.append(tr); }
+      if (!visible.length) { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 4; td.textContent = activeCompanyFilter === "favorite" ? "还没有收藏公司。可在公司卡片中选择“收藏”。" : "没有匹配的公司"; tr.append(td); body.append(tr); }
       table.append(body); wrap.append(table); opportunityList.replaceChildren(wrap);
+    }
+
+    function renderCompanyFavoriteLists(entries = []) {
+      const favorites = companyRows.filter(group => group.records.some(item => item.is_favorite));
+      const render = (target, withApplications) => {
+        if (!target) return;
+        target.replaceChildren();
+        if (!favorites.length) {
+          const empty = document.createElement("p"); empty.className = "company-favorite-empty";
+          empty.textContent = !opportunityCatalogLoaded ? "正在读取收藏公司…" : opportunityCatalogError ? "收藏公司暂时无法读取。" : "收藏的公司会显示在这里。";
+          target.append(empty); return;
+        }
+        for (const group of favorites.slice(0, 6)) {
+          const item = group.records[0];
+          const row = document.createElement("div"); row.className = "company-favorite-item";
+          const name = document.createElement("button"); name.type = "button"; name.className = "company-favorite-name"; name.textContent = group.company;
+          let match = withApplications ? entries.find(entry => item.application_company_matches?.includes(entry.company)) : null;
+          if (withApplications && !match && currentTable?.headers?.length) {
+            const companyIndex = currentTable.headers.indexOf("公司");
+            const roleIndex = currentTable.headers.indexOf("岗位");
+            const progressIndex = currentTable.headers.indexOf("官网进度");
+            const values = currentTable.rows?.find(row => item.application_company_matches?.includes(String(row[companyIndex] || "")));
+            if (values) match = {company:String(values[companyIndex] || ""), role:String(values[roleIndex] || "岗位未记录"), progress:String(values[progressIndex] || "暂无官网进度")};
+          }
+          const note = document.createElement("small");
+          note.textContent = withApplications ? (match ? `${match.progress} · ${match.role}` : "尚无对应申请") : `${group.records.length} 个岗位 · ${item.industry || "行业未分类"}`;
+          const action = document.createElement("button"); action.type = "button"; action.className = "company-favorite-action";
+          action.textContent = withApplications ? (match ? "查看申请" : "查看岗位") : (item.applied ? "查看申请" : "查看岗位");
+          name.addEventListener("click", () => focusOpportunityCompany(item.company_group_key));
+          action.addEventListener("click", () => {
+            if (withApplications && match) focusApplicationCompany(match.company);
+            else if (!withApplications && item.applied) {
+              const company = item.application_company_matches?.[0];
+              if (company) focusApplicationCompany(company); else focusOpportunityCompany(item.company_group_key);
+            } else focusOpportunityCompany(item.company_group_key);
+          });
+          row.append(name, note, action); target.append(row);
+        }
+        if (favorites.length > 6) {
+          const more = document.createElement("button"); more.type = "button"; more.className = "company-favorites-more"; more.textContent = `查看全部 ${favorites.length} 家`;
+          more.addEventListener("click", () => { activeCompanyFilter = "favorite"; focusedOpportunityCompany = ""; syncCompanyFilterButtons(); showWorkspace("opportunities"); renderOpportunities(); });
+          target.append(more);
+        }
+      };
+      render(document.querySelector("#opportunityFavoriteList"), false);
+      render(document.querySelector("#applicationFavoriteList"), true);
     }
 
     function renderOpportunityPagination(total, totalPages) {
@@ -274,7 +333,7 @@ ${issueDetails}` : "";
       } else {
         const noLink = document.createElement("button"); noLink.type = "button"; noLink.className = "job-apply-button"; noLink.textContent = "去投递"; noLink.disabled = true; noLink.title = "暂无招聘官网链接"; actionGroup.append(noLink);
       }
-      const isFavorite = records.some(item => item.mark === "收藏");
+      const isFavorite = records.some(item => item.is_favorite);
       const favorite = document.createElement("button"); favorite.type = "button"; favorite.className = `job-favorite-button${isFavorite ? " is-active" : ""}`;
       favorite.textContent = isFavorite ? "★ 已收藏" : "☆ 收藏";
       favorite.setAttribute("aria-pressed", String(isFavorite));
@@ -282,8 +341,8 @@ ${issueDetails}` : "";
       favorite.addEventListener("click", async () => {
         favorite.disabled = true;
         try {
-          const response = await fetch(DashboardApiRoutes.jobCatalogMark, {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({company_key:records[0].company_group_key, mark:isFavorite?"":"收藏"})});
-          const result = await response.json();
+          const response = await fetch(DashboardApiRoutes.jobCatalogFavorite, {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({company_key:records[0].company_group_key, favorite:!isFavorite})});
+          const result = await readJsonResponse(response, "收藏状态保存失败");
           if (!result.ok) throw new Error(result.error || "收藏状态保存失败");
           await loadOpportunities();
         } catch (error) {

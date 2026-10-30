@@ -19,7 +19,7 @@ from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
 from jat.progress import build_default_registry
 from jat.resume.job_digest import read_job_digests
-from jat.storage import database_session, export_workbook, list_applications
+from jat.storage import company_uuid_for_key, database_session, export_workbook, list_applications
 
 def read_database_table(database_path: Path, sessions_path: Path | None = None) -> dict[str, object]:
     all_records = list_applications(database_path)
@@ -34,13 +34,17 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
     site_urls: list[str] = []
     applied_dates: list[str] = []
     company_keys: list[str] = []
+    company_uuids: list[str] = []
     row_uuids: list[str] = []
     query_enabled: list[bool] = []
     history_counts: list[int] = []
     counts: dict[str, int] = {}
     for item in all_records:
-        key = normalize_company_key(str(item.get("company_key") or ""))
-        counts[key or f"record:{item.get('record_uuid')}"] = counts.get(key or f"record:{item.get('record_uuid')}", 0) + 1
+        key = str(item.get("company_uuid") or "").strip()
+        if not key:
+            key = normalize_company_key(str(item.get("company_key") or ""))
+        key = key or f"record:{item.get('record_uuid')}"
+        counts[key] = counts.get(key, 0) + 1
     for record in records:
         company_key = str(record.get("company_key") or "")
         company = str(record.get("company") or "")
@@ -66,14 +70,17 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
             str(record.get("last_queried_at") or ""), UI_STATUS.get(sync_status, sync_status),
         ])
         company_keys.append(company_key)
+        company_uuids.append(str(record.get("company_uuid") or ""))
         row_uuids.append(str(record.get("record_uuid") or ""))
         applied_dates.append(str(record.get("applied_at") or "NONE"))
         site_urls.append(_session_login_url(session) or _site_url(company_key, "", company))
         query_enabled.append(configured)
-        history_counts.append(counts.get(normalize_company_key(company_key) or f"record:{record.get('record_uuid')}", 1))
+        history_key = str(record.get("company_uuid") or "") or normalize_company_key(company_key) or f"record:{record.get('record_uuid')}"
+        history_counts.append(counts.get(history_key, 1))
     histories: dict[str, list[dict[str, str]]] = {}
     for item in all_records:
-        key = normalize_company_key(str(item.get("company_key") or ""))
+        key = str(item.get("company_uuid") or "").strip()
+        key = key or normalize_company_key(str(item.get("company_key") or ""))
         key = key or f"record:{item.get('record_uuid')}"
         histories.setdefault(key, []).append({
             "company": str(item.get("company") or ""),
@@ -85,7 +92,7 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         })
     return {
         "exists": True, "sheet": "applications", "headers": headers, "rows": rows,
-        "site_urls": site_urls, "company_keys": company_keys, "row_uuids": row_uuids,
+        "site_urls": site_urls, "company_keys": company_keys, "company_uuids": company_uuids, "row_uuids": row_uuids,
         "applied_dates": applied_dates,
         "query_enabled": query_enabled, "history_counts": history_counts, "histories": histories,
     }
@@ -128,6 +135,10 @@ def sync_database(
                 return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
             database_rows_written = 0
             database_row_failures = 0
+            site_company_uuids = {
+                key: company_uuid_for_key(database_path, key)
+                for key in (summary.site_statuses or {})
+            }
             try:
                 with stage("database_write"):
                     with database_session(database_path) as connection:
@@ -149,6 +160,18 @@ def sync_database(
                                 )
                                 if cursor.rowcount != 1:
                                     raise ValueError("投递记录在同步期间已不存在")
+                                company_row = connection.execute(
+                                    "SELECT company_uuid FROM applications WHERE record_uuid=?", (row_id,),
+                                ).fetchone()
+                                if company_row and company_row[0]:
+                                    connection.execute(
+                                        "UPDATE companies SET display_name=?,updated_at=datetime('now') WHERE company_uuid=?",
+                                        (company, company_row[0]),
+                                    )
+                                    connection.execute(
+                                        "UPDATE applications SET company=? WHERE company_uuid=?",
+                                        (company, company_row[0]),
+                                    )
                                 database_rows_written += cursor.rowcount
                                 connection.execute("RELEASE SAVEPOINT jat_record_write")
                             except Exception as exc:
@@ -170,8 +193,8 @@ def sync_database(
                             try:
                                 connection.execute("SAVEPOINT jat_site_status_write")
                                 cursor = connection.execute(
-                                    "UPDATE applications SET sync_status=?,last_queried_at=COALESCE(?,last_queried_at),updated_at=datetime('now') WHERE company_key=?",
-                                    (site.get("status"), site.get("queried_at") or None, key),
+                                    "UPDATE applications SET sync_status=?,last_queried_at=COALESCE(?,last_queried_at),updated_at=datetime('now') WHERE company_uuid=?",
+                                    (site.get("status"), site.get("queried_at") or None, site_company_uuids[key]),
                                 )
                                 if cursor.rowcount == 0:
                                     raise ValueError("没有找到可更新的公司记录")
@@ -206,20 +229,27 @@ def update_database_company_label(
         raise ValueError("行号无效")
     with database_session(database_path) as connection:
         if record_uuid:
-            cursor = connection.execute("UPDATE applications SET company=?,updated_at=datetime('now') WHERE record_uuid=?", (label, record_uuid))
-            if cursor.rowcount != 1:
+            record = connection.execute("SELECT company_uuid FROM applications WHERE record_uuid=?", (record_uuid,)).fetchone()
+            if record is None:
                 raise ValueError("投递记录已不存在")
+            company_uuid = str(record["company_uuid"] or "")
         else:
-            connection.execute("UPDATE applications SET company=?,updated_at=datetime('now') WHERE record_uuid=?", (label, records[row_index]["record_uuid"]))
+            company_uuid = str(records[row_index].get("company_uuid") or "")
+        if not company_uuid:
+            raise ValueError("公司身份尚未完成映射，请刷新后重试")
+        now = datetime.now().isoformat(timespec="seconds")
+        connection.execute("UPDATE companies SET display_name=?,updated_at=? WHERE company_uuid=?", (label, now, company_uuid))
+        connection.execute("UPDATE applications SET company=?,updated_at=? WHERE company_uuid=?", (label, now, company_uuid))
 
 
 def _latest_application_per_company(records: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Show only the newest application record for each parsed company key."""
+    """Show only the newest application record for each canonical company UUID."""
     latest: dict[str, tuple[float, int, dict[str, object]]] = {}
     for index, record in enumerate(records):
-        company_key = normalize_company_key(str(record.get("company_key") or ""))
+        company_key = str(record.get("company_uuid") or "").strip()
         if not company_key:
-            company_key = f"record:{record.get('record_uuid') or index}"
+            raw_key = normalize_company_key(str(record.get("company_key") or ""))
+            company_key = raw_key or f"record:{record.get('record_uuid') or index}"
         extra = record.get("extra_data")
         if isinstance(extra, str):
             try:

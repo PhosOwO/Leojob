@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -164,17 +165,25 @@ def applications_from_capture(
         requests = capture.get("requests")
         selected_applications: list[RawApplication] = []
         seen_records: dict[str, tuple[str, str, str]] = {}
+        conflicted_ids: set[str] = set()
         for candidate in generic_candidates:
             if not isinstance(requests, list) or candidate.request_index >= len(requests):
                 continue
             request = requests[candidate.request_index]
             response = request.get("responseJson") if isinstance(request, dict) else None
+            if not candidate.id_path:
+                record_issue(ISSUES["APPLICATION_ID_MISSING"], company=company,
+                             evidence={"request_index": candidate.request_index, "array_path": candidate.array_path},
+                             action="保留记录，不按岗位名称去重")
+            if not candidate.status_path:
+                record_issue(ISSUES["STATUS_FIELD_MISSING"], company=company,
+                             evidence={"request_index": candidate.request_index, "array_path": candidate.array_path})
             items = _get_path(response, candidate.array_path)
             if not isinstance(items, list):
                 continue
             applications = []
             skipped = 0
-            for item in items:
+            for item_index, item in enumerate(items):
                 if not isinstance(item, dict):
                     skipped += 1
                     continue
@@ -191,19 +200,27 @@ def applications_from_capture(
                 if not title:
                     skipped += 1
                     continue
-                extra = dict(item)
+                # Keep only normalized fields and structural provenance in the
+                # database; the complete response remains in the local capture.
+                extra: dict[str, object] = {}
                 applied_at = next((normalize_timestamp(_get_path(item, path)) for path in applied_at_paths
                                    if normalize_timestamp(_get_path(item, path))), None)
                 if applied_at:
                     extra["applied_at"] = applied_at
                 extra["_capture_evidence"] = {
-                    "request_index": candidate.request_index, "array_path": candidate.array_path,
+                    "request_index": candidate.request_index, "item_index": item_index,
+                    "array_path": candidate.array_path,
                     "job_title_path": candidate.job_title_path, "status_path": candidate.status_path,
                     "id_path": candidate.id_path, "applied_at_path": candidate.applied_at_path,
                     "job_title_paths": list(title_paths), "status_paths": list(status_paths),
                     "id_paths": list(id_paths), "applied_at_paths": list(applied_at_paths),
                     "pagination_fields": list(candidate.pagination_fields),
                 }
+                capture_uuid = str(capture.get("capture_uuid") or capture.get("captureUuid") or "").strip()
+                if capture_uuid:
+                    extra["capture_observation_id"] = hashlib.sha256(
+                        f"{capture_uuid}:{candidate.request_index}:{candidate.array_path}:{item_index}".encode("utf-8")
+                    ).hexdigest()
                 if status_value is None:
                     status = "官网查看"
                 else:
@@ -217,14 +234,17 @@ def applications_from_capture(
                     identity = application.source_id or ""
                     current = (application.job_title or "", application.raw_status, str(candidate.request_index))
                     previous = seen_records.get(identity) if identity else None
-                    if previous and previous[:2] != current[:2] and previous[2] != current[2]:
-                        raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {
-                            "request_index": candidate.request_index, "source_id": identity,
-                            "candidate_count": len(generic_candidates),
-                        })
+                    if previous and previous[:2] != current[:2]:
+                        conflicted_ids.add(identity)
+                        record_issue(ISSUES["ENDPOINT_CONFLICT"], company=company,
+                                     evidence={"request_index": candidate.request_index,
+                                               "candidate_count": len(generic_candidates)},
+                                     action="跳过冲突身份，保留其他可靠记录")
                     if identity:
                         seen_records[identity] = current
-                    if identity and any(existing.source_id == identity for existing in selected_applications):
+                    if identity and (identity in conflicted_ids or any(
+                        existing.source_id == identity for existing in selected_applications
+                    )):
                         continue
                     selected_applications.append(application)
                 if skipped:
@@ -234,7 +254,8 @@ def applications_from_capture(
                     "array_path": candidate.array_path, "job_title_path": candidate.job_title_path,
                     "status_path": candidate.status_path, "id_path": candidate.id_path,
                     "applications_found": len(applications)})
-        return selected_applications
+        return [application for application in selected_applications
+                if not application.source_id or application.source_id not in conflicted_ids]
     if not candidates:
         return []
 
@@ -242,6 +263,7 @@ def applications_from_capture(
     record_step("选择通用解析候选", evidence={"candidate_count": len(candidates), "url": candidate.url,
                 "items_path": candidate.items_path, "job_title_path": candidate.job_title_path, "status_path": candidate.status_path})
     statuses: dict[str, tuple[str, str, int]] = {}
+    conflicted_ids: set[str] = set()
     for other in candidates:
         other_request = _find_request(capture, other)
         if other.kind != "list" or other_request is None:
@@ -257,10 +279,14 @@ def applications_from_capture(
             status = _optional_string(_get_path(item, other.status_path))
             if identity and title and status:
                 previous = statuses.get(identity)
-                if previous and previous[:2] != (title, status) and previous[2] != other.request_index:
-                    raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {"url": other.url, "status_path": other.status_path,
-                                          "candidate_count": len(candidates)})
+                if previous and previous[:2] != (title, status):
+                    conflicted_ids.add(identity)
                 statuses[identity] = (title, status, other.request_index)
+    if conflicted_ids:
+        record_issue(ISSUES["ENDPOINT_CONFLICT"], company=company,
+                     evidence={"candidate_count": len(candidates),
+                               "conflicted_identity_count": len(conflicted_ids)},
+                     action="跳过冲突身份，保留其他可靠记录")
 
     applications: list[RawApplication] = []
     seen_ids: dict[str, tuple[str, str]] = {}
@@ -291,6 +317,8 @@ def applications_from_capture(
             job_title = _optional_string(_get_path(item, candidate.job_title_path))
             status_value = _optional_string(_get_path(item, candidate.status_path))
             source_id = _optional_string(_get_path(item, candidate.id_path)) if candidate.id_path else None
+            if source_id and source_id in conflicted_ids:
+                continue
             if not job_title or not status_value or not source_id:
                 skipped += 1
                 continue
@@ -298,10 +326,11 @@ def applications_from_capture(
             current = (job_title, raw_status)
             previous = seen_ids.get(source_id)
             if previous and previous != current:
-                raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {
-                    "request_index": candidate.request_index, "request_id": request.get("requestId") or request.get("captureId"),
-                    "candidate_count": len(candidates),
-                })
+                record_issue(ISSUES["ENDPOINT_CONFLICT"], company=company,
+                             evidence={"request_index": candidate.request_index,
+                                       "candidate_count": len(candidates)},
+                             action="跳过冲突身份，保留其他可靠记录")
+                continue
             if previous:
                 continue
             seen_ids[source_id] = current
@@ -614,5 +643,3 @@ def _tencent_raw_status(process: dict[str, object]) -> str:
         return " / ".join(parts)
 
     return "UNKNOWN"
-
-

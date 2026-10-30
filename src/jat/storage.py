@@ -20,11 +20,114 @@ APPLICATION_COLUMNS = [
 ]
 
 
+def _create_company_identity_schema(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS companies (
+            company_uuid TEXT PRIMARY KEY,
+            canonical_key TEXT NOT NULL UNIQUE,
+            display_name TEXT NOT NULL,
+            is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1)),
+            sync_status TEXT,
+            last_queried_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )"""
+    )
+    company_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(companies)")}
+    for name, definition in (("sync_status", "TEXT"), ("last_queried_at", "TEXT")):
+        if name not in company_columns:
+            connection.execute(f"ALTER TABLE companies ADD COLUMN {name} {definition}")
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS company_aliases (
+            alias_type TEXT NOT NULL,
+            normalized_alias TEXT NOT NULL,
+            company_uuid TEXT NOT NULL REFERENCES companies(company_uuid),
+            source TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('confirmed','pending','rejected')),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(alias_type,normalized_alias,company_uuid)
+        )"""
+    )
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS application_identity_registry (
+            company_uuid TEXT NOT NULL REFERENCES companies(company_uuid),
+            source_system TEXT NOT NULL,
+            identity_kind TEXT NOT NULL CHECK(identity_kind IN ('source_id','fingerprint')),
+            identity_value TEXT NOT NULL,
+            record_uuid TEXT,
+            record_location TEXT CHECK(record_location IN ('active','archive') OR record_location IS NULL),
+            state TEXT NOT NULL CHECK(state IN ('active','archived','conflict')),
+            conflict_count INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(company_uuid,source_system,identity_kind,identity_value)
+        )"""
+    )
+    connection.execute("CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+
+
+def _company_identity(
+    connection: sqlite3.Connection, company_key: str, company_label: str | None = None,
+) -> tuple[str, str]:
+    from jat.company import default_catalog, normalize_company_key
+
+    normalized = normalize_company_key(company_key)
+    catalog = default_catalog()
+    canonical = catalog.resolve_company_key(normalized) or normalized
+    if not canonical:
+        canonical = normalize_company_key(company_label) or "unknown-company"
+    alias_rows = connection.execute(
+        "SELECT DISTINCT company_uuid FROM company_aliases WHERE alias_type='company_key' "
+        "AND normalized_alias=? AND status='confirmed'", (normalized,),
+    ).fetchall()
+    if len(alias_rows) == 1:
+        company_uuid = str(alias_rows[0][0])
+        row = connection.execute("SELECT canonical_key FROM companies WHERE company_uuid=?", (company_uuid,)).fetchone()
+        if row:
+            canonical = str(row[0])
+    else:
+        company_uuid = str(uuid5(NAMESPACE_URL, f"jat:company:{canonical}"))
+
+    rule = catalog.companies_by_key.get(canonical)
+    display_name = (rule.label if rule else (company_label or company_key).strip()) or canonical
+    now = datetime.now().isoformat(timespec="seconds")
+    connection.execute(
+        "INSERT OR IGNORE INTO companies(company_uuid,canonical_key,display_name,created_at,updated_at) VALUES(?,?,?,?,?)",
+        (company_uuid, canonical, display_name, now, now),
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO company_aliases(alias_type,normalized_alias,company_uuid,source,status,created_at) VALUES('company_key',?,?,?,'confirmed',?)",
+        (normalized or canonical, company_uuid, "catalog" if rule else "legacy_key", now),
+    )
+    if rule:
+        for alias in (rule.key, rule.label, *rule.aliases):
+            value = normalize_company_key(alias)
+            if value:
+                connection.execute(
+                    "INSERT OR IGNORE INTO company_aliases(alias_type,normalized_alias,company_uuid,source,status,created_at) VALUES('company_key',?,?,?,'confirmed',?)",
+                    (value, company_uuid, "catalog", now),
+                )
+    if company_label:
+        label_key = normalize_company_key(company_label)
+        label_company = catalog.resolve_company_key(company_label)
+        if label_key:
+            connection.execute(
+                "INSERT OR IGNORE INTO company_aliases(alias_type,normalized_alias,company_uuid,source,status,created_at) VALUES('display_label',?,?,?,?,?)",
+                (label_key, company_uuid, "catalog" if label_company == canonical else "observed", "confirmed" if label_company == canonical else "pending", now),
+            )
+    return company_uuid, canonical
+
+
+def _source_system(extra: dict[str, Any], company_key: str) -> str:
+    host = _text(extra.get("capture_host")).lower().strip().rstrip(".")
+    return host or f"legacy:{company_key}"
+
+
 def connect_database(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    _create_company_identity_schema(connection)
     connection.execute(
         """CREATE TABLE IF NOT EXISTS applications (
             record_uuid TEXT PRIMARY KEY,
@@ -47,7 +150,15 @@ def connect_database(path: Path) -> sqlite3.Connection:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             job_id TEXT NOT NULL DEFAULT 'NONE',
-            applied_at TEXT NOT NULL DEFAULT 'NONE'
+            applied_at TEXT NOT NULL DEFAULT 'NONE',
+            company_uuid TEXT REFERENCES companies(company_uuid),
+            source_system TEXT,
+            source_application_id TEXT,
+            source_fingerprint TEXT,
+            is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1)),
+            archive_scope TEXT,
+            archived_at TEXT,
+            archive_reason TEXT
         )"""
     )
     _migrate_application_metadata_columns(connection)
@@ -105,9 +216,16 @@ def connect_database(path: Path) -> sqlite3.Connection:
             company_key TEXT NOT NULL,
             archived_at TEXT NOT NULL,
             reason TEXT NOT NULL,
-            record_json TEXT NOT NULL
+            record_json TEXT NOT NULL,
+            company_uuid TEXT REFERENCES companies(company_uuid),
+            source_system TEXT,
+            source_application_id TEXT,
+            source_fingerprint TEXT
         )"""
     )
+    _migrate_application_identity(connection)
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_applications_company_uuid ON applications(company_uuid)")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_archived_company_uuid ON archived_applications(company_uuid)")
     connection.execute("CREATE TABLE IF NOT EXISTS job_catalog_application_links (job_id TEXT PRIMARY KEY, record_uuid TEXT NOT NULL REFERENCES applications(record_uuid) ON DELETE RESTRICT, linked_at TEXT NOT NULL)")
     connection.execute("""CREATE TABLE IF NOT EXISTS job_application_intents (
         intent_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL,
@@ -119,6 +237,131 @@ def connect_database(path: Path) -> sqlite3.Connection:
     connection.execute("DROP INDEX IF EXISTS idx_applications_one_current_per_company_title")
     connection.commit()
     return connection
+
+
+def _migrate_application_identity(connection: sqlite3.Connection) -> None:
+    app_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(applications)")}
+    for name, definition in (
+        ("company_uuid", "TEXT REFERENCES companies(company_uuid)"),
+        ("source_system", "TEXT"),
+        ("source_application_id", "TEXT"),
+        ("source_fingerprint", "TEXT"),
+        ("is_archived", "INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1))"),
+        ("archive_scope", "TEXT"),
+        ("archived_at", "TEXT"),
+        ("archive_reason", "TEXT"),
+    ):
+        if name not in app_columns:
+            connection.execute(f"ALTER TABLE applications ADD COLUMN {name} {definition}")
+
+    archived_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(archived_applications)")}
+    for name, definition in (
+        ("company_uuid", "TEXT REFERENCES companies(company_uuid)"),
+        ("source_system", "TEXT"),
+        ("source_application_id", "TEXT"),
+        ("source_fingerprint", "TEXT"),
+    ):
+        if name not in archived_columns:
+            connection.execute(f"ALTER TABLE archived_applications ADD COLUMN {name} {definition}")
+
+    # Backfill durable company identities and normalized capture identity fields.
+    for row in connection.execute("SELECT * FROM applications").fetchall():
+        extra = _json_object(row["extra_data"])
+        company_uuid, _ = _company_identity(connection, str(row["company_key"]), str(row["company"] or ""))
+        system = _source_system(extra, str(row["company_key"]))
+        source_id = _text(extra.get("source_id"))
+        fingerprint = _text(extra.get("source_fingerprint"))
+        connection.execute(
+            "UPDATE applications SET company_uuid=COALESCE(company_uuid,?),source_system=COALESCE(source_system,?),"
+            "source_application_id=COALESCE(source_application_id,?),source_fingerprint=COALESCE(source_fingerprint,?) "
+            "WHERE record_uuid=? AND (company_uuid IS NULL OR source_system IS NULL "
+            "OR (source_application_id IS NULL AND ? IS NOT NULL) "
+            "OR (source_fingerprint IS NULL AND ? IS NOT NULL))",
+            (company_uuid, system, source_id or None, fingerprint or None, row["record_uuid"],
+             source_id or None, fingerprint or None),
+        )
+
+    for row in connection.execute("SELECT * FROM archived_applications").fetchall():
+        try:
+            record = json.loads(row["record_json"] or "{}")
+        except (TypeError, ValueError):
+            record = {}
+        extra = _json_object(record.get("extra_data")) if isinstance(record, dict) else {}
+        label = str(record.get("company") or row["company_key"]) if isinstance(record, dict) else str(row["company_key"])
+        company_uuid, _ = _company_identity(connection, str(row["company_key"]), label)
+        system = _source_system(extra, str(row["company_key"]))
+        source_id = _text(extra.get("source_id"))
+        fingerprint = _text(extra.get("source_fingerprint"))
+        connection.execute(
+            "UPDATE archived_applications SET company_uuid=COALESCE(company_uuid,?),source_system=COALESCE(source_system,?),"
+            "source_application_id=COALESCE(source_application_id,?),source_fingerprint=COALESCE(source_fingerprint,?) "
+            "WHERE record_uuid=? AND (company_uuid IS NULL OR source_system IS NULL "
+            "OR (source_application_id IS NULL AND ? IS NOT NULL) "
+            "OR (source_fingerprint IS NULL AND ? IS NOT NULL))",
+            (company_uuid, system, source_id or None, fingerprint or None, row["record_uuid"],
+             source_id or None, fingerprint or None),
+        )
+
+    migrated = connection.execute(
+        "SELECT value FROM app_metadata WHERE key='application_identity_registry_v1'"
+    ).fetchone()
+    if migrated:
+        return
+
+    claims: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
+    for row in connection.execute("SELECT * FROM applications").fetchall():
+        for kind, value in (("source_id", row["source_application_id"]), ("fingerprint", row["source_fingerprint"])):
+            if value:
+                key = (str(row["company_uuid"]), str(row["source_system"]), kind, str(value))
+                claims.setdefault(key, []).append({"record_uuid": str(row["record_uuid"]), "location": "active",
+                                                   "archived": bool(row["is_archived"]),
+                                                   "updated_at": str(row["updated_at"] or "")})
+    for row in connection.execute("SELECT * FROM archived_applications").fetchall():
+        for kind, value in (("source_id", row["source_application_id"]), ("fingerprint", row["source_fingerprint"])):
+            if value:
+                key = (str(row["company_uuid"]), str(row["source_system"]), kind, str(value))
+                claims.setdefault(key, []).append({"record_uuid": str(row["record_uuid"]), "location": "archive",
+                                                   "archived": True,
+                                                   "updated_at": str(row["archived_at"] or "")})
+
+    now = datetime.now().isoformat(timespec="seconds")
+    for key, entries in claims.items():
+        company_uuid, system, kind, value = key
+        archive_entries = [entry for entry in entries if entry["archived"] or entry["location"] == "archive"]
+        active_entries = [entry for entry in entries if not entry["archived"] and entry["location"] == "active"]
+        if archive_entries:
+            canonical = max(archive_entries, key=lambda entry: entry["updated_at"])
+            state = "archived"
+            for entry in active_entries:
+                active = connection.execute("SELECT * FROM applications WHERE record_uuid=?", (entry["record_uuid"],)).fetchone()
+                if active is None:
+                    continue
+                _archive_row(connection, dict(active), reason="source_identity_archived")
+                connection.execute(
+                    "UPDATE applications SET is_archived=1,archive_scope='identity',archived_at=?,archive_reason='source_identity_archived' WHERE record_uuid=?",
+                    (now, entry["record_uuid"]),
+                )
+            location = canonical["location"]
+        elif len(active_entries) > 1:
+            canonical = None
+            state = "conflict"
+            location = None
+        elif active_entries:
+            canonical = active_entries[0]
+            state = "active"
+            location = "active"
+        else:
+            continue
+        connection.execute(
+            "INSERT OR REPLACE INTO application_identity_registry "
+            "(company_uuid,source_system,identity_kind,identity_value,record_uuid,record_location,state,conflict_count,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (company_uuid, system, kind, value, canonical["record_uuid"] if canonical else None, location,
+             state, max(len(entries) - 1, 0), now),
+        )
+    connection.execute(
+        "INSERT OR REPLACE INTO app_metadata(key,value) VALUES('application_identity_registry_v1','1')"
+    )
 
 
 def _restore_consolidated_applications(connection: sqlite3.Connection) -> None:
@@ -152,35 +395,75 @@ def database_session(path: Path) -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
-def list_applications(path: Path) -> list[dict[str, Any]]:
+def list_applications(path: Path, *, include_archived: bool = False) -> list[dict[str, Any]]:
     with database_session(path) as connection:
-        rows = connection.execute("SELECT * FROM applications ORDER BY rowid").fetchall()
-    return [dict(row) for row in rows]
+        where = "" if include_archived else "WHERE a.is_archived=0 AND COALESCE(c.is_archived,0)=0"
+        rows = connection.execute(
+            f"SELECT a.*,c.display_name AS _company_display_name,c.is_archived AS _company_archived "
+            f"FROM applications a LEFT JOIN companies c ON c.company_uuid=a.company_uuid {where} ORDER BY a.rowid"
+        ).fetchall()
+    records = []
+    for row in rows:
+        record = dict(row)
+        if record.get("_company_display_name"):
+            record["company"] = record["_company_display_name"]
+        record.pop("_company_display_name", None)
+        record.pop("_company_archived", None)
+        records.append(record)
+    return records
+
+
+def company_uuid_for_key(path: Path, company_key: str, company_label: str | None = None) -> str:
+    with database_session(path) as connection:
+        return _company_identity(connection, company_key, company_label)[0]
 
 
 def archive_application(path: Path, record_uuid: str, *, reason: str = "user_deleted") -> None:
     with database_session(path) as connection:
-        row = connection.execute("SELECT * FROM applications WHERE record_uuid=?", (record_uuid,)).fetchone()
+        row = connection.execute("SELECT * FROM applications WHERE record_uuid=? AND is_archived=0", (record_uuid,)).fetchone()
         if row is None:
             raise ValueError("这条投递记录已不存在，请刷新后重试。")
-        # The dashboard shows one latest row per company. Archive the whole
-        # company group so deleting that row cannot reveal a previously hidden
-        # older application as the new dashboard row.
         rows = connection.execute(
-            "SELECT * FROM applications WHERE company_key=?",
-            (row["company_key"],),
+            "SELECT * FROM applications WHERE company_uuid=? AND is_archived=0",
+            (row["company_uuid"],),
         ).fetchall()
-        record_uuids = [str(item["record_uuid"]) for item in rows]
+        now = datetime.now().isoformat(timespec="seconds")
         for item in rows:
             _archive_row(connection, dict(item), reason=reason)
-        connection.executemany(
-            "DELETE FROM job_catalog_application_links WHERE record_uuid=?",
-            [(item,) for item in record_uuids],
+        connection.execute(
+            "UPDATE applications SET is_archived=1,archive_scope='company',archived_at=?,archive_reason=? "
+            "WHERE company_uuid=? AND is_archived=0",
+            (now, reason, row["company_uuid"]),
         )
-        connection.executemany(
-            "DELETE FROM applications WHERE record_uuid=?",
-            [(item,) for item in record_uuids],
+        connection.execute(
+            "UPDATE companies SET is_archived=1,updated_at=? WHERE company_uuid=?",
+            (now, row["company_uuid"]),
         )
+        connection.execute(
+            "UPDATE application_identity_registry SET state='archived',record_location='active',updated_at=? "
+            "WHERE company_uuid=? AND record_uuid IN (SELECT record_uuid FROM applications WHERE company_uuid=?)",
+            (now, row["company_uuid"], row["company_uuid"]),
+        )
+
+
+def restore_company_applications(path: Path, company_uuid: str) -> int:
+    now = datetime.now().isoformat(timespec="seconds")
+    with database_session(path) as connection:
+        company = connection.execute("SELECT 1 FROM companies WHERE company_uuid=?", (company_uuid,)).fetchone()
+        if company is None:
+            raise ValueError("公司记录不存在，请刷新后重试。")
+        connection.execute("UPDATE companies SET is_archived=0,updated_at=? WHERE company_uuid=?", (now, company_uuid))
+        cursor = connection.execute(
+            "UPDATE applications SET is_archived=0,archive_scope=NULL,archived_at=NULL,archive_reason=NULL "
+            "WHERE company_uuid=? AND is_archived=1 AND archive_scope='company'",
+            (company_uuid,),
+        )
+        connection.execute(
+            "UPDATE application_identity_registry SET state='active',record_location='active',updated_at=? "
+            "WHERE company_uuid=? AND record_uuid IN (SELECT record_uuid FROM applications WHERE company_uuid=? AND is_archived=0)",
+            (now, company_uuid, company_uuid),
+        )
+        return int(cursor.rowcount)
 
 
 def link_job_application(path: Path, job_id: str, company: str, title: str) -> str:
@@ -190,19 +473,32 @@ def link_job_application(path: Path, job_id: str, company: str, title: str) -> s
         current = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (job_id,)).fetchone()
         if current:
             return str(current[0])
-        matches = connection.execute("SELECT record_uuid FROM applications WHERE lower(job_title)=lower(?) AND (lower(company)=lower(?) OR lower(company_key)=lower(?))", (title, company, company_key)).fetchall()
+        company_uuid, _ = _company_identity(connection, company_key, company)
+        matches = connection.execute(
+            "SELECT record_uuid FROM applications WHERE company_uuid=? AND is_archived=0 AND lower(job_title)=lower(?)",
+            (company_uuid, title),
+        ).fetchall()
+        if not matches:
+            matches = connection.execute(
+                "SELECT record_uuid FROM applications WHERE is_archived=0 AND lower(company)=lower(?) AND lower(job_title)=lower(?)",
+                (company, title),
+            ).fetchall()
         if len(matches) > 1:
             raise ValueError("找到多条同公司同岗位投递记录，请先在投递表处理冲突。")
         record_uuid = str(matches[0][0]) if matches else str(uuid4())
         if not matches:
-            _upsert_row(connection, {"record_uuid": record_uuid, "company_key": company_key, "company": company, "job_title": title, "application_status": "已投", "official_progress": None, "sync_status": None, "last_queried_at": None, "extra_data": {}})
+            _upsert_row(connection, {"record_uuid": record_uuid, "company_key": company_key, "company": company, "job_title": title, "application_status": "已投", "official_progress": None, "sync_status": None, "last_queried_at": None, "extra_data": {}, "company_uuid": company_uuid})
         connection.execute("INSERT INTO job_catalog_application_links VALUES(?,?,?)", (job_id, record_uuid, datetime.now().isoformat(timespec="seconds")))
         return record_uuid
 
 
 def job_application_links(path: Path) -> dict[str, str]:
     with database_session(path) as connection:
-        return {str(row[0]): str(row[1]) for row in connection.execute("SELECT job_id,record_uuid FROM job_catalog_application_links")}
+        return {str(row[0]): str(row[1]) for row in connection.execute(
+            "SELECT l.job_id,l.record_uuid FROM job_catalog_application_links l "
+            "JOIN applications a ON a.record_uuid=l.record_uuid LEFT JOIN companies c ON c.company_uuid=a.company_uuid "
+            "WHERE a.is_archived=0 AND COALESCE(c.is_archived,0)=0"
+        )}
 
 
 def job_application_companies(path: Path) -> set[str]:
@@ -269,10 +565,16 @@ def update_job_application_intent(path: Path, intent_id: str, status: str, detai
             from jat.company import default_catalog, normalize_company_key
             company_label = str(intent["company"])
             company_key = default_catalog().resolve_company_key(company_label) or normalize_company_key(company_label) or company_label.strip()
+            company_uuid, _ = _company_identity(connection, company_key, company_label)
             matches = connection.execute(
-                "SELECT record_uuid,job_title FROM applications WHERE lower(company)=lower(?) OR lower(company_key)=lower(?)",
-                (intent["company"], company_key),
+                "SELECT record_uuid,job_title FROM applications WHERE company_uuid=? AND is_archived=0",
+                (company_uuid,),
             ).fetchall()
+            if not matches:
+                matches = connection.execute(
+                    "SELECT record_uuid,job_title FROM applications WHERE is_archived=0 AND lower(company)=lower(?)",
+                    (company_label,),
+                ).fetchall()
             if not matches:
                 status = "需要处理"
                 detail = "官网记录已写入数据库，但尚未找到该公司的投递记录；请在投递表核对。"
@@ -439,10 +741,23 @@ def _archive_duplicate_applications(connection: sqlite3.Connection) -> None:
 
 
 def _archive_row(connection: sqlite3.Connection, row: dict[str, Any], *, reason: str) -> None:
+    company_uuid = str(row.get("company_uuid") or _company_identity(
+        connection, str(row.get("company_key") or ""), str(row.get("company") or ""),
+    )[0])
+    extra = _json_object(row.get("extra_data"))
+    source_system = str(row.get("source_system") or _source_system(extra, str(row.get("company_key") or "")))
+    source_id = str(row.get("source_application_id") or extra.get("source_id") or "")
+    fingerprint = str(row.get("source_fingerprint") or extra.get("source_fingerprint") or "")
+    archived_at = datetime.now().isoformat(timespec="seconds")
+    snapshot = dict(row)
+    snapshot.update({"company_uuid": company_uuid, "source_system": source_system,
+                     "source_application_id": source_id or None, "source_fingerprint": fingerprint or None,
+                     "is_archived": 1, "archived_at": archived_at, "archive_reason": reason})
     connection.execute(
-        "INSERT OR IGNORE INTO archived_applications(record_uuid,company_key,archived_at,reason,record_json) VALUES(?,?,?,?,?)",
-        (row["record_uuid"], row["company_key"], datetime.now().isoformat(timespec="seconds"), reason,
-         json.dumps(row, ensure_ascii=False, default=str)),
+        "INSERT OR IGNORE INTO archived_applications(record_uuid,company_key,archived_at,reason,record_json,company_uuid,source_system,source_application_id,source_fingerprint) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (row["record_uuid"], row["company_key"], archived_at, reason,
+         json.dumps(snapshot, ensure_ascii=False, default=str), company_uuid, source_system, source_id or None, fingerprint or None),
     )
 
 
@@ -492,16 +807,21 @@ def upsert_jd_matches(path: Path, matches: list[dict[str, Any]]) -> None:
             title = _text(match.get("applied_title"))
             if not company_key or not title:
                 continue
-            existing = connection.execute(
-                "SELECT * FROM applications WHERE company_key=? AND job_title=? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-                (company_key, title),
-            ).fetchone()
+            company_uuid, _ = _company_identity(connection, company_key, _text(match.get("company_label")))
+            candidates = connection.execute(
+                "SELECT * FROM applications WHERE company_uuid=? AND lower(job_title)=lower(?) AND is_archived=0 "
+                "ORDER BY updated_at DESC,rowid DESC",
+                (company_uuid, title),
+            ).fetchall()
+            if len(candidates) > 1:
+                continue
+            existing = candidates[0] if candidates else None
             if existing is None:
                 record = {
                     "record_uuid": str(uuid4()), "company_key": company_key,
                     "company": _text(match.get("company_label")) or company_key, "job_title": title,
                     "application_status": None, "official_progress": None, "sync_status": None,
-                    "last_queried_at": None, "extra_data": {},
+                    "last_queried_at": None, "extra_data": {}, "company_uuid": company_uuid,
                 }
             else:
                 record = dict(existing)
@@ -516,19 +836,154 @@ def upsert_jd_matches(path: Path, matches: list[dict[str, Any]]) -> None:
             _upsert_row(connection, record)
 
 
+def _identity_registry_row(
+    connection: sqlite3.Connection, company_uuid: str, source_system: str,
+    kind: str, value: str,
+) -> sqlite3.Row | None:
+    exact = connection.execute(
+        "SELECT * FROM application_identity_registry WHERE company_uuid=? AND source_system=? AND identity_kind=? AND identity_value=?",
+        (company_uuid, source_system, kind, value),
+    ).fetchone()
+    if exact is not None:
+        return exact
+    candidates = connection.execute(
+        "SELECT * FROM application_identity_registry WHERE company_uuid=? AND identity_kind=? AND identity_value=?",
+        (company_uuid, kind, value),
+    ).fetchall()
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(candidates) > 1:
+        raise ValueError("来源身份在多个招聘系统中冲突，已跳过以避免错误合并")
+    return None
+
+
+def _register_application_identity(
+    connection: sqlite3.Connection, *, company_uuid: str, source_system: str,
+    source_id: str, fingerprint: str, record_uuid: str, state: str, location: str,
+) -> None:
+    now = datetime.now().isoformat(timespec="seconds")
+    for kind, value in (("source_id", source_id), ("fingerprint", fingerprint)):
+        if not value:
+            continue
+        existing = _identity_registry_row(connection, company_uuid, source_system, kind, value)
+        if existing and existing["state"] == "conflict":
+            raise ValueError("来源身份存在多条历史记录，已跳过以避免错误重绑")
+        if existing and str(existing["record_uuid"] or "") != record_uuid:
+            existing_state = str(existing["state"])
+            if existing_state == "archived" or state == "archived":
+                chosen_uuid = str(existing["record_uuid"] or record_uuid)
+                chosen_location = str(existing["record_location"] or location)
+                next_state = "archived"
+            else:
+                connection.execute(
+                    "UPDATE application_identity_registry SET record_uuid=NULL,record_location=NULL,state='conflict',conflict_count=conflict_count+1,updated_at=? "
+                    "WHERE company_uuid=? AND source_system=? AND identity_kind=? AND identity_value=?",
+                    (now, company_uuid, existing["source_system"], kind, value),
+                )
+                raise ValueError("同一官网来源 ID 已关联其他本地记录，已标记身份冲突")
+        else:
+            chosen_uuid = record_uuid
+            chosen_location = location
+            next_state = state
+        connection.execute(
+            "INSERT OR REPLACE INTO application_identity_registry "
+            "(company_uuid,source_system,identity_kind,identity_value,record_uuid,record_location,state,conflict_count,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (company_uuid, source_system, kind, value, chosen_uuid, chosen_location, next_state,
+             int(existing["conflict_count"] or 0) if existing else 0, now),
+        )
+
+
+def _refresh_archived_capture(
+    connection: sqlite3.Connection, registry: sqlite3.Row, *, app: Any,
+    company_key: str, company_label: str, capture_uuid: str, capture_host: str,
+    fingerprint: str,
+) -> None:
+    record_uuid = str(registry["record_uuid"] or "")
+    if not record_uuid:
+        raise ValueError("归档身份缺少记录标识，需要人工核对")
+    active = connection.execute("SELECT * FROM applications WHERE record_uuid=?", (record_uuid,)).fetchone()
+    raw_status = _text(getattr(app, "raw_status", None))
+    app_extra = getattr(app, "extra", {})
+    app_extra = dict(app_extra) if isinstance(app_extra, dict) else {}
+    app_extra.update({"source_id": getattr(app, "source_id", None), "capture_uuid": capture_uuid,
+                      "capture_host": capture_host})
+    if fingerprint:
+        app_extra["source_fingerprint"] = fingerprint
+    if active is not None:
+        _upsert_row(connection, {
+            **dict(active), "company": company_label or company_key,
+            "job_title": _text(getattr(app, "job_title", None)),
+            "application_status": raw_status, "official_progress": raw_status,
+            "extra_data": {**_json_object(active["extra_data"]), **app_extra},
+        })
+        connection.execute(
+            "UPDATE applications SET is_archived=1,archived_at=COALESCE(archived_at,?),"
+            "archive_scope=COALESCE(archive_scope,'identity'),archive_reason=COALESCE(archive_reason,'user_deleted') WHERE record_uuid=?",
+            (datetime.now().isoformat(timespec="seconds"), record_uuid),
+        )
+        return
+
+    archived = connection.execute("SELECT * FROM archived_applications WHERE record_uuid=?", (record_uuid,)).fetchone()
+    if archived is None:
+        raise ValueError("归档身份索引找不到记录，需要人工核对")
+    try:
+        record = json.loads(archived["record_json"] or "{}")
+    except (TypeError, ValueError):
+        record = {}
+    if not isinstance(record, dict):
+        record = {}
+    old_extra = _json_object(record.get("extra_data"))
+    old_extra.update(app_extra)
+    record.update({
+        "company_key": str(record.get("company_key") or company_key),
+        "company_uuid": str(registry["company_uuid"]),
+        "company": company_label or str(record.get("company") or company_key),
+        "job_title": _text(getattr(app, "job_title", None)),
+        "application_status": raw_status or record.get("application_status"),
+        "official_progress": raw_status or record.get("official_progress"),
+        "source_system": str(registry["source_system"]),
+        "source_application_id": str(getattr(app, "source_id", None) or ""),
+        "source_fingerprint": fingerprint or record.get("source_fingerprint"),
+        "extra_data": old_extra,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    })
+    connection.execute(
+        "UPDATE archived_applications SET record_json=?,source_application_id=COALESCE(?,source_application_id),"
+        "source_fingerprint=COALESCE(?,source_fingerprint) WHERE record_uuid=?",
+        (json.dumps(record, ensure_ascii=False, default=str), str(getattr(app, "source_id", None) or "") or None,
+         fingerprint or None, record_uuid),
+    )
+
+
 def upsert_capture_applications(
     path: Path, applications: list[Any], *, company_label: str, capture_uuid: str, capture_host: str,
     captures_dir: Path | None = None,
 ) -> tuple[int, int]:
     applications = _latest_application_per_company_title(applications)
-    now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
     count = 0
     failures = 0
+    unstable_counts: dict[tuple[str, str], int] = {}
+    for app in applications:
+        company_key = _text(getattr(app, "company", None))
+        title = _text(getattr(app, "job_title", None)).casefold()
+        if company_key and title and not _text(getattr(app, "source_id", None)) and not _capture_source_fingerprint(app):
+            key = (company_key, title)
+            unstable_counts[key] = unstable_counts.get(key, 0) + 1
     with database_session(path) as connection:
         for app in applications:
             title = _text(getattr(app, "job_title", None))
             company_key = _text(getattr(app, "company", None))
             if not title or not company_key:
+                continue
+            if unstable_counts.get((company_key, title.casefold()), 0) > 1:
+                failures += 1
+                from jat.executor import record_exception
+                from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
+                record_exception(
+                    ValueError("同公司同岗位缺少稳定来源身份，已保留抓包但未合并记录"),
+                    issue=SYNC_ISSUES["WRITE_FAILED"], company=company_key,
+                )
                 continue
             connection.execute("SAVEPOINT jat_capture_record")
             row = None
@@ -536,61 +991,107 @@ def upsert_capture_applications(
             try:
                 source_id = _text(getattr(app, "source_id", None))
                 source_fingerprint = _capture_source_fingerprint(app)
+                app_extra = getattr(app, "extra", {})
+                app_extra = app_extra if isinstance(app_extra, dict) else {}
+                observation_id = _text(app_extra.get("capture_observation_id"))
+                company_uuid, _ = _company_identity(connection, company_key, company_label)
+                source_system = _source_system({"capture_host": capture_host}, company_key)
+                identity = None
+                if source_id:
+                    identity = _identity_registry_row(connection, company_uuid, source_system, "source_id", source_id)
+                if identity is None and observation_id:
+                    identity = _identity_registry_row(
+                        connection, company_uuid, source_system, "fingerprint", f"capture-observation:{observation_id}"
+                    )
+                if identity is None and source_fingerprint and not observation_id:
+                    identity = _identity_registry_row(connection, company_uuid, source_system, "fingerprint", source_fingerprint)
+                if identity is not None:
+                    if identity["state"] == "conflict":
+                        raise ValueError("来源身份存在多条历史记录，已跳过以避免错误重绑")
+                    if identity["state"] == "archived":
+                        _refresh_archived_capture(
+                            connection, identity, app=app, company_key=company_key,
+                            company_label=company_label, capture_uuid=capture_uuid,
+                            capture_host=capture_host, fingerprint=source_fingerprint,
+                        )
+                        connection.execute("RELEASE SAVEPOINT jat_capture_record")
+                        count += 1
+                        continue
+                    record_id = str(identity["record_uuid"] or "")
+                    row = connection.execute("SELECT * FROM applications WHERE record_uuid=?", (record_id,)).fetchone()
+                    if row is None:
+                        raise ValueError("来源身份索引指向缺失记录，已跳过以避免新建重复记录")
                 candidates = connection.execute(
-                    "SELECT * FROM applications WHERE company_key=? ORDER BY updated_at DESC, rowid DESC", (company_key,)
+                    "SELECT * FROM applications WHERE company_uuid=? AND is_archived=0 ORDER BY updated_at DESC, rowid DESC",
+                    (company_uuid,),
                 ).fetchall()
-                by_source_id = [candidate for candidate in candidates
-                                if source_id and _json_object(candidate["extra_data"]).get("source_id") == source_id]
-                if len(by_source_id) > 1:
-                    raise ValueError("官网申请 ID 对应多条本地记录，已跳过以避免重绑身份")
-                if by_source_id:
-                    row = by_source_id[0]
-                else:
+                if row is None:
+                    by_source_id = [candidate for candidate in candidates
+                                    if source_id and str(candidate["source_application_id"] or "") == source_id]
+                    if len(by_source_id) > 1:
+                        raise ValueError("官网申请 ID 对应多条本地记录，已跳过以避免重绑身份")
+                    if by_source_id:
+                        row = by_source_id[0]
+                if row is None and source_fingerprint and not observation_id:
                     same_title = [candidate for candidate in candidates
                                   if candidate["job_title"].casefold() == title.casefold()
-                                  and not _json_object(candidate["extra_data"]).get("source_id")]
-                    if source_fingerprint:
-                        by_fingerprint = [candidate for candidate in same_title
-                                          if _json_object(candidate["extra_data"]).get("source_fingerprint") == source_fingerprint]
-                        if len(by_fingerprint) > 1:
-                            raise ValueError("本地投递指纹对应多条记录，已跳过以避免重绑身份")
-                        if by_fingerprint:
-                            row = by_fingerprint[0]
-                        else:
-                            legacy = [candidate for candidate in same_title
-                                      if not _json_object(candidate["extra_data"]).get("source_fingerprint")]
-                            if len(legacy) > 1:
-                                raise ValueError("同公司同岗位存在多条旧记录且无法验证本地匹配指纹，已跳过")
-                            row = legacy[0] if legacy else None
-                    else:
-                        legacy = [candidate for candidate in same_title
-                                  if not _json_object(candidate["extra_data"]).get("source_fingerprint")]
-                        if len(legacy) > 1:
-                            raise ValueError("同公司同岗位存在多条记录且缺少稳定匹配字段，已跳过")
-                        row = legacy[0] if legacy else None
+                                  and not str(candidate["source_application_id"] or "")]
+                    by_fingerprint = [candidate for candidate in same_title
+                                      if str(candidate["source_fingerprint"] or "") == source_fingerprint]
+                    if len(by_fingerprint) > 1:
+                        raise ValueError("本地投递指纹对应多条记录，已跳过以避免重绑身份")
+                    if by_fingerprint:
+                        row = by_fingerprint[0]
                 title_changed = bool(row and row["job_title"] != title)
                 extra = _json_object(row["extra_data"]) if row else {}
-                app_extra = getattr(app, "extra", {})
                 if isinstance(app_extra, dict):
                     extra.update(app_extra)
-                extra.update({"source_id": getattr(app, "source_id", None), "capture_uuid": capture_uuid, "capture_host": capture_host})
+                if source_id:
+                    extra["source_id"] = source_id
+                extra.update({"capture_uuid": capture_uuid, "capture_host": capture_host})
                 if source_fingerprint:
                     extra["source_fingerprint"] = source_fingerprint
                 record_id = row["record_uuid"] if row else str(uuid4())
+                company_archived = connection.execute(
+                    "SELECT is_archived FROM companies WHERE company_uuid=?", (company_uuid,),
+                ).fetchone()
+                is_archived = bool(company_archived and company_archived[0])
                 _upsert_row(connection, {
                     "record_uuid": record_id,
                     "company_key": company_key, "company": company_label or company_key, "job_title": title,
                     "application_status": _text(getattr(app, "raw_status", None)),
                     "official_progress": _text(getattr(app, "raw_status", None)),
                     "sync_status": None, "last_queried_at": None, "extra_data": extra,
+                    "company_uuid": company_uuid, "source_system": source_system,
+                    "source_application_id": source_id, "source_fingerprint": source_fingerprint,
+                    "is_archived": is_archived,
+                    "archive_scope": "company" if is_archived else None,
+                    "archived_at": datetime.now().isoformat(timespec="seconds") if is_archived else None,
+                    "archive_reason": "company_archived" if is_archived else None,
                 })
                 if company_label:
-                    connection.execute("UPDATE applications SET company=? WHERE company_key=?", (company_label, company_key))
+                    connection.execute("UPDATE companies SET display_name=?,updated_at=? WHERE company_uuid=?",
+                                       (company_label, datetime.now().isoformat(timespec="seconds"), company_uuid))
+                    connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (company_label, company_uuid))
                 if title_changed:
                     connection.execute(
                         "UPDATE applications SET jd_source=NULL,jd_description=NULL,jd_responsibilities=NULL,jd_requirements=NULL,jd_bonus=NULL,jd_location=NULL,jd_project=NULL,jd_data='{}' WHERE record_uuid=?",
                         (record_id,),
                     )
+                if is_archived:
+                    archived_row = connection.execute("SELECT * FROM applications WHERE record_uuid=?", (record_id,)).fetchone()
+                    if archived_row is not None:
+                        _archive_row(connection, dict(archived_row), reason="company_archived")
+                _register_application_identity(
+                    connection, company_uuid=company_uuid, source_system=source_system,
+                    source_id=source_id,
+                    fingerprint=(
+                        f"capture-observation:{observation_id}" if observation_id and not source_id
+                        else source_fingerprint
+                    ),
+                    record_uuid=record_id,
+                    state="archived" if is_archived else "active", location="active",
+                )
                 connection.execute("RELEASE SAVEPOINT jat_capture_record")
                 count += 1
             except Exception as exc:
@@ -616,7 +1117,7 @@ def upsert_capture_applications(
 def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
     selected: dict[str, Any] = {}
     selected_times: dict[str, float | None] = {}
-    for app in applications:
+    for index, app in enumerate(applications):
         company_key = _text(getattr(app, "company", None))
         if not company_key:
             continue
@@ -627,9 +1128,11 @@ def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
         source_fingerprint = _capture_source_fingerprint(app)
         # Official IDs remain authoritative. A local fingerprint can distinguish
         # no-ID records without pretending that a job ID is an application ID.
+        observation_id = _text(extra.get("capture_observation_id")) if isinstance(extra, dict) else ""
         key = (company_key, f"id:{source_id}" if source_id else
+               f"observation:{observation_id}" if observation_id else
                f"fingerprint:{source_fingerprint}" if source_fingerprint else
-               f"title:{_text(getattr(app, 'job_title', None)).casefold()}")
+               f"unidentified:{index}")
         previous = selected_times.get(key)
         if key not in selected or (timestamp is not None and (previous is None or timestamp > previous)):
             selected[key] = app
@@ -704,6 +1207,12 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
         job_id = extracted_job_id
     if not applied_at or applied_at == "NONE":
         applied_at = extracted_applied_at
+    company_uuid = str(row.get("company_uuid") or _company_identity(
+        connection, str(row.get("company_key") or ""), str(row.get("company") or ""),
+    )[0])
+    source_system = str(row.get("source_system") or _source_system(extra, str(row.get("company_key") or "")))
+    source_application_id = str(row.get("source_application_id") or extra.get("source_id") or "").strip()
+    source_fingerprint = str(row.get("source_fingerprint") or extra.get("source_fingerprint") or "").strip()
     values = [
         row["record_uuid"], row["company_key"], row["company"], row["job_title"],
         row.get("application_status"), row.get("official_progress"), row.get("sync_status"), row.get("last_queried_at"),
@@ -711,14 +1220,17 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
         jd.get("jd_bonus"), jd.get("jd_location"), jd.get("jd_project"),
         json.dumps(jd.get("jd_data", {}), ensure_ascii=False, default=str),
         json.dumps(extra, ensure_ascii=False, default=str), created, now, job_id, applied_at,
+        company_uuid, source_system, source_application_id or None, source_fingerprint or None,
+        int(bool(row.get("is_archived", False))), row.get("archive_scope"), row.get("archived_at"), row.get("archive_reason"),
     ]
     connection.execute(
         """INSERT INTO applications (
             record_uuid,company_key,company,job_title,application_status,official_progress,sync_status,last_queried_at,
             jd_source,jd_description,jd_responsibilities,jd_requirements,jd_bonus,jd_location,jd_project,jd_data,
-            extra_data,created_at,updated_at,job_id,applied_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(record_uuid) DO UPDATE SET company=excluded.company,
+            extra_data,created_at,updated_at,job_id,applied_at,company_uuid,source_system,source_application_id,
+            source_fingerprint,is_archived,archive_scope,archived_at,archive_reason
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(record_uuid) DO UPDATE SET company=excluded.company,company_uuid=excluded.company_uuid,
         job_title=excluded.job_title, application_status=COALESCE(excluded.application_status,applications.application_status),
         official_progress=COALESCE(excluded.official_progress,applications.official_progress),
         sync_status=COALESCE(excluded.sync_status,applications.sync_status),
@@ -731,6 +1243,9 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
         jd_project=COALESCE(excluded.jd_project,applications.jd_project),
         jd_data=CASE WHEN excluded.jd_data='{}' THEN applications.jd_data ELSE excluded.jd_data END,
         extra_data=CASE WHEN excluded.extra_data='{}' THEN applications.extra_data ELSE excluded.extra_data END,
+        source_system=COALESCE(excluded.source_system,applications.source_system),
+        source_application_id=COALESCE(excluded.source_application_id,applications.source_application_id),
+        source_fingerprint=COALESCE(excluded.source_fingerprint,applications.source_fingerprint),
         job_id=CASE WHEN excluded.job_id='NONE' THEN applications.job_id ELSE excluded.job_id END,
         applied_at=CASE WHEN excluded.applied_at='NONE' THEN applications.applied_at ELSE excluded.applied_at END,
         updated_at=excluded.updated_at""", values,
@@ -749,11 +1264,21 @@ def _migrate_application_metadata_columns(connection: sqlite3.Connection) -> Non
     ).fetchall()
     for row in rows:
         job_id, applied_at = _application_metadata(_json_object(row["extra_data"]))
+        next_job_id = job_id if row["job_id"] == "NONE" else row["job_id"]
+        next_applied_at = applied_at if row["applied_at"] == "NONE" else row["applied_at"]
+        if next_job_id == row["job_id"] and next_applied_at == row["applied_at"]:
+            continue
         connection.execute(
             "UPDATE applications SET job_id=?,applied_at=? WHERE record_uuid=?",
-            (job_id if row["job_id"] == "NONE" else row["job_id"],
-             applied_at if row["applied_at"] == "NONE" else row["applied_at"], row["record_uuid"]),
+            (next_job_id, next_applied_at, row["record_uuid"]),
         )
+    cleaned = connection.execute(
+        "SELECT record_uuid,applied_at FROM applications WHERE applied_at NOT IN ('NONE','')"
+    ).fetchall()
+    for row in cleaned:
+        normalized = _normalize_application_time(str(row["applied_at"]))
+        if normalized == "NONE" and row["applied_at"] != "NONE":
+            connection.execute("UPDATE applications SET applied_at='NONE' WHERE record_uuid=?", (row["record_uuid"],))
 
 
 def _application_metadata(extra: dict[str, Any]) -> tuple[str, str]:
@@ -802,13 +1327,14 @@ def _normalize_application_time(value: str) -> str:
             numeric /= 1000
         if numeric > 100_000_000:
             return datetime.fromtimestamp(numeric, timezone.utc).replace(microsecond=0).isoformat()
+        return "NONE"
     except (ValueError, OverflowError, OSError):
         pass
     text = value.strip()
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
-        return text
+        return "NONE"
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
     return parsed.replace(microsecond=0).isoformat(sep=" ")
@@ -864,12 +1390,14 @@ def _capture_jds(database_path: Path, captures_dir: Path) -> int:
                     title = _text(candidate.get("title"))
                     if not title:
                         continue
-                    row = connection.execute(
-                        "SELECT * FROM applications WHERE company_key=? AND job_title=? ORDER BY rowid LIMIT 1",
-                        (company_key, title),
-                    ).fetchone()
-                    if not row:
+                    company_uuid, _ = _company_identity(connection, company_key)
+                    jd_rows = connection.execute(
+                        "SELECT * FROM applications WHERE company_uuid=? AND lower(job_title)=lower(?) AND is_archived=0",
+                        (company_uuid, title),
+                    ).fetchall()
+                    if len(jd_rows) != 1:
                         continue
+                    row = jd_rows[0]
                     existing = dict(row)
                     if existing.get("jd_source") in (0, 3) or any(
                         existing.get(field) for field in ("jd_description", "jd_responsibilities", "jd_requirements", "jd_bonus")

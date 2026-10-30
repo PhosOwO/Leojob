@@ -22,7 +22,7 @@ from jat.capture.diagnostics import ISSUES, inspect_responses
 from jat.executor.diagnostics.store import default_directory
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.storage import (database_session, enqueue_capture_rule_proposal, get_capture_rule_proposal,
-                         load_user_capture_rules, pending_capture_rule_proposals, save_user_capture_rule,
+                         company_uuid_for_key, load_user_capture_rules, pending_capture_rule_proposals, save_user_capture_rule,
                          update_capture_rule_proposal, upsert_capture_applications)
 import re
 from jat.core.response import classify_response
@@ -229,12 +229,29 @@ def ingest_capture_payload(
     try:
         with stage("site_status_write", company=company):
             queried_at = datetime.now().replace(microsecond=0).isoformat(sep=" ")
+            fallback_company_uuid = company_uuid_for_key(database_path, company, _company_label(payload))
             with database_session(database_path) as connection:
-                if session_imported:
-                    cursor = connection.execute("UPDATE applications SET sync_status='queryable',last_queried_at=?,updated_at=datetime('now') WHERE company_key=?", (queried_at, company))
-                else:
-                    cursor = connection.execute("UPDATE applications SET last_queried_at=?,updated_at=datetime('now') WHERE company_key=?", (queried_at, company))
-                if cursor.rowcount == 0:
+                capture_host = _capture_host(payload).lower().rstrip(".")
+                company_uuids = [str(row[0]) for row in connection.execute(
+                    "SELECT DISTINCT company_uuid FROM applications WHERE source_system=? AND company_uuid IS NOT NULL",
+                    (capture_host,),
+                ).fetchall()]
+                if not company_uuids:
+                    company_uuids = [fallback_company_uuid]
+                changed = 0
+                company_changed = 0
+                for company_uuid in company_uuids:
+                    if session_imported:
+                        company_cursor = connection.execute("UPDATE companies SET sync_status='queryable',last_queried_at=?,updated_at=datetime('now') WHERE company_uuid=?", (queried_at, company_uuid))
+                    else:
+                        company_cursor = connection.execute("UPDATE companies SET last_queried_at=?,updated_at=datetime('now') WHERE company_uuid=?", (queried_at, company_uuid))
+                    company_changed += company_cursor.rowcount
+                    if session_imported:
+                        cursor = connection.execute("UPDATE applications SET sync_status='queryable',last_queried_at=?,updated_at=datetime('now') WHERE company_uuid=?", (queried_at, company_uuid))
+                    else:
+                        cursor = connection.execute("UPDATE applications SET last_queried_at=?,updated_at=datetime('now') WHERE company_uuid=?", (queried_at, company_uuid))
+                    changed += cursor.rowcount
+                if company_changed == 0:
                     raise ValueError("没有找到可更新的公司记录")
             record_step("抓包已入库，站点同步状态已单独刷新")
             sync_state_status = "updated"
@@ -511,9 +528,10 @@ def _process_rule_proposal(
             )
             record_step("异步回放记录已幂等写入 SQL", evidence={"record_count": len(replayed)})
             import_session_payload_to_sessions(payload=session_payload, sessions_path=Path(str(task["sessions_path"])))
+            company_uuid = company_uuid_for_key(database_path, company, _company_label(capture))
             with database_session(database_path) as connection:
-                connection.execute("UPDATE applications SET sync_status='queryable',updated_at=datetime('now') WHERE company_key=?",
-                                   (company,))
+                connection.execute("UPDATE applications SET sync_status='queryable',updated_at=datetime('now') WHERE company_uuid=?",
+                                   (company_uuid,))
 
             parsed = urlparse(selected.url)
             rule_id = hashlib.sha256(f"{company}|{parsed.netloc}|{rule.method}|{parsed.path}".encode()).hexdigest()[:24]

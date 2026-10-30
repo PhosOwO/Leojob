@@ -27,6 +27,16 @@
       renderOpportunities();
     });
     opportunityIndustry.addEventListener("change", () => { opportunityPage = 1; renderOpportunities(); });
+    document.querySelectorAll("[data-company-filter]").forEach(item => item.addEventListener("click", () => {
+      activeCompanyFilter = item.dataset.companyFilter;
+      focusedOpportunityCompany = "";
+      opportunityFilterSnapshot = null;
+      opportunityPage = 1;
+      syncCompanyFilterButtons();
+      renderOpportunities();
+    }));
+    document.querySelector("#opportunityFocusNotice button").addEventListener("click", clearOpportunityCompanyFocus);
+    document.querySelector("#applicationFocusNotice button").addEventListener("click", clearApplicationCompanyFocus);
     manageIndustryCategories.addEventListener("click", openIndustryMappingDialog);
     document.querySelector("#closeIndustryMapping").addEventListener("click", () => industryMappingDialog.close());
     saveIndustryMappings.addEventListener("click", saveIndustryCategoryMappings);

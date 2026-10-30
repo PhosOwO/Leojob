@@ -60,6 +60,7 @@
           sourceIndex,
           siteUrl: table.site_urls?.[sourceIndex] || "",
           companyKey: table.company_keys?.[sourceIndex] || "",
+          companyUuid: table.company_uuids?.[sourceIndex] || "",
           queryEnabled: table.query_enabled?.[sourceIndex] === true,
           recordUuid: currentTable.row_uuids?.[sourceIndex] || "",
           appliedAt: table.applied_dates?.[sourceIndex] || "",
@@ -67,6 +68,7 @@
         };
       });
       entries.sort((left, right) => (right.date?.getTime() || 0) - (left.date?.getTime() || 0));
+      renderCompanyFavoriteLists(entries);
 
       const counts = {all: entries.length, interview: 0, exam: 0, attention: 0, active: 0, closed: 0, stale: 0};
       const now = Date.now();
@@ -122,12 +124,12 @@
         const searchable = `${entry.company} ${entry.role} ${entry.progress} ${entry.syncStatus}`.toLocaleLowerCase();
         const matchesFilter = activeFeedFilter === "all"
           || (activeFeedFilter === "active" ? entry.active : entry.category === activeFeedFilter);
-        return (!term || searchable.includes(term)) && matchesFilter;
+        return (!term || searchable.includes(term)) && matchesFilter && (!focusedApplicationCompany || entry.company === focusedApplicationCompany);
       });
       document.querySelector("#applicationFeedCount").textContent = String(filtered.length);
       applicationFeed.replaceChildren();
       for (const entry of filtered) {
-        const feedKey = normalize(entry.companyKey || `record:${entry.recordUuid || entry.sourceIndex}`);
+        const feedKey = normalize(entry.companyUuid || entry.companyKey || `record:${entry.recordUuid || entry.sourceIndex}`);
         const expanded = false;
         const card = document.createElement("article");
         card.className = `application-feed-item${expanded ? " is-expanded" : ""}`;
@@ -301,7 +303,7 @@
       historyView.setAttribute("role", "tabpanel");
       historyView.setAttribute("aria-labelledby", `${details.id}-history-tab`);
       historyTab.id = `${details.id}-history-tab`;
-      const historyKey = normalize(entry.companyKey || `record:${entry.recordUuid || entry.sourceIndex}`);
+      const historyKey = normalize(entry.companyUuid || entry.companyKey || `record:${entry.recordUuid || entry.sourceIndex}`);
       const matchedHistoryKey = Object.keys(table.histories || {}).find(key => normalize(key) === historyKey);
       const history = matchedHistoryKey ? table.histories[matchedHistoryKey] : [];
       const previousEntries = history
@@ -497,7 +499,7 @@
             companyCell.className = "company-cell-wrap";
             companyCell.appendChild(renderCompanyCell(value, originalIndex, table.row_uuids?.[originalIndex] || ""));
             const historyToggle = renderHistoryToggle(
-              table.company_keys?.[originalIndex] || "", table.history_counts?.[originalIndex] || 1
+              table.company_uuids?.[originalIndex] || table.company_keys?.[originalIndex] || "", table.history_counts?.[originalIndex] || 1
             );
             if (historyToggle) companyCell.appendChild(historyToggle);
             td.appendChild(companyCell);
@@ -528,7 +530,7 @@
           tableBody.appendChild(renderJdRow(visibleColumnCount(table) + 1, match, table.row_uuids?.[originalIndex] || ""));
         }
 
-        const historyKey = normalize(table.company_keys?.[originalIndex] || `record:${table.row_uuids?.[originalIndex] || originalIndex}`);
+        const historyKey = normalize(table.company_uuids?.[originalIndex] || table.company_keys?.[originalIndex] || `record:${table.row_uuids?.[originalIndex] || originalIndex}`);
         const historyCount = table.history_counts?.[originalIndex] || 1;
         if (expandedHistoryKey === historyKey && historyCount > 1) {
           const historyMapKey = Object.keys(table.histories || {}).find(key => normalize(key) === historyKey);

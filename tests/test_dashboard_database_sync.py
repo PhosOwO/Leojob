@@ -51,6 +51,13 @@ def test_sync_database_records_original_row_write_error_and_continues(tmp_path: 
                 "VALUES(?,?,?,?,?,?,?)",
                 (record_id, key, label, title, "已投", "2026-01-01", "2026-01-01"),
             )
+        connection.commit()
+    finally:
+        connection.close()
+
+    # Run schema backfills before installing the row-write failure trigger.
+    connection = connect_database(database_path)
+    try:
         connection.execute(
             "CREATE TRIGGER fail_first_dashboard_update BEFORE UPDATE ON applications "
             "WHEN OLD.record_uuid='row-fails' BEGIN SELECT RAISE(ABORT, 'simulated sqlite write failure'); END"

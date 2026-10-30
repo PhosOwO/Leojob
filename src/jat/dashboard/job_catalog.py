@@ -259,12 +259,20 @@ def read_catalog(
         source_id = _clean((item.get("raw") or {}).get("recordId") or (item.get("raw") or {}).get("record_id"))
         group_key = company_group_key(item.get("company"))
         mark = marks.get(f"company:{group_key}", legacy_company_marks.get(group_key, ""))
+        favorite_key = f"favorite:company:{group_key}"
+        if isinstance(marks.get(favorite_key), bool):
+            favorite = marks[favorite_key]
+        else:
+            favorite = mark == "收藏" or legacy_company_marks.get(group_key) == "收藏"
+        if mark == "收藏":
+            mark = ""
         linked = item["id"] in links
         company_applied = group_key in company_matches
         item.update({
             "company_group_key": group_key,
             "company_display_name": company_group_display_name(item.get("company")),
             "mark": mark,
+            "is_favorite": favorite,
             "mark_inherited": False,
             "applied": linked or company_applied or mark == "已投",
             "application_linked": linked,
@@ -277,7 +285,10 @@ def read_catalog(
 
 
 def update_mark(marks_path: Path, keys: str | list[str], mark: str) -> None:
-    if mark not in {"", "收藏", "已投", "不投"}:
+    if mark == "收藏":
+        update_favorite(marks_path, keys, True)
+        return
+    if mark not in {"", "已投", "不投"}:
         raise ValueError("无效的岗位标记")
     item_keys = [keys] if isinstance(keys, str) else keys
     item_keys = list(dict.fromkeys(key.strip() for key in item_keys if isinstance(key, str) and key.strip()))
@@ -288,6 +299,23 @@ def update_mark(marks_path: Path, keys: str | list[str], mark: str) -> None:
     marks = _read_json(marks_path, {})
     for key in item_keys:
         marks[f"company:{key}"] = mark
+    _atomic_json(marks_path, marks)
+
+
+def update_favorite(marks_path: Path, keys: str | list[str], favorite: bool) -> None:
+    if not isinstance(favorite, bool):
+        raise ValueError("收藏状态格式无效")
+    item_keys = [keys] if isinstance(keys, str) else keys
+    item_keys = list(dict.fromkeys(key.strip() for key in item_keys if isinstance(key, str) and key.strip()))
+    if not item_keys:
+        raise ValueError("没有可更新的公司")
+    if len(item_keys) > 5000:
+        raise ValueError("单次更新公司数量过多")
+    marks = _read_json(marks_path, {})
+    for key in item_keys:
+        marks[f"favorite:company:{key}"] = favorite
+        if marks.get(f"company:{key}") == "收藏":
+            marks[f"company:{key}"] = ""
     _atomic_json(marks_path, marks)
 
 

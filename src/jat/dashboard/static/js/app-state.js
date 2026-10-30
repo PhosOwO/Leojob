@@ -82,6 +82,8 @@
     let jdMatches = [];
     let opportunities = [];
     let companyRows = [];
+    let opportunityCatalogLoaded = false;
+    let opportunityCatalogError = "";
     let jdCategories = [];
     let activeCategoryId = "";
     let activeAnchorId = "";
@@ -102,6 +104,11 @@
     let resumeSkills = [];
     let resumeUndo = [];
     let activeIndustry = "全部";
+    let activeCompanyFilter = "all";
+    let focusedOpportunityCompany = "";
+    let opportunityFilterSnapshot = null;
+    let focusedApplicationCompany = "";
+    let applicationFilterSnapshot = null;
     let activeDashboardTab = "progress";
     let lastSyncAt = "";
     let applicationEventCursor = 0;
@@ -161,6 +168,7 @@
       document.querySelector("#progressAsideOverview").hidden = !showingApplications;
       document.querySelector("#applicationHelpAside").hidden = !showingApplications;
       document.querySelector("#opportunityAside").hidden = showingApplications;
+      document.querySelector("#applicationFavoritesAside").hidden = !showingApplications;
       document.querySelectorAll("[data-feed-filter]").forEach(item => {
         const selected = showingApplications && item.dataset.feedFilter === activeFeedFilter;
         item.classList.toggle("is-active", selected);
@@ -172,6 +180,58 @@
         item.setAttribute("aria-pressed", String(selected));
       });
       if (!showingApplications) renderOpportunities();
+    }
+
+    function focusOpportunityCompany(key) {
+      if (!key) return;
+      if (!opportunityFilterSnapshot) opportunityFilterSnapshot = {query:opportunitySearch.value, industry:opportunityIndustry.value, filter:activeCompanyFilter};
+      focusedOpportunityCompany = key;
+      showWorkspace("opportunities");
+      renderOpportunities();
+      document.querySelector("#opportunityFocusNotice").hidden = false;
+    }
+
+    function clearOpportunityCompanyFocus() {
+      focusedOpportunityCompany = "";
+      if (opportunityFilterSnapshot) {
+        opportunitySearch.value = opportunityFilterSnapshot.query;
+        opportunityIndustry.value = opportunityFilterSnapshot.industry;
+        activeCompanyFilter = opportunityFilterSnapshot.filter;
+      }
+      opportunityFilterSnapshot = null;
+      document.querySelector("#opportunityFocusNotice").hidden = true;
+      renderOpportunities();
+      syncCompanyFilterButtons();
+    }
+
+    function focusApplicationCompany(name) {
+      if (!name) return;
+      if (!applicationFilterSnapshot) applicationFilterSnapshot = {query:applicationSearch.value, filter:activeFeedFilter};
+      focusedApplicationCompany = name;
+      applicationSearch.value = name;
+      activeFeedFilter = "all";
+      showWorkspace("applications");
+      document.querySelector("#applicationFocusNotice").hidden = false;
+      renderApplicationFeed(visibleTable(applyDraftCompanyLabels(currentTable)));
+    }
+
+    function clearApplicationCompanyFocus() {
+      focusedApplicationCompany = "";
+      if (applicationFilterSnapshot) {
+        applicationSearch.value = applicationFilterSnapshot.query;
+        activeFeedFilter = applicationFilterSnapshot.filter;
+      }
+      applicationFilterSnapshot = null;
+      document.querySelector("#applicationFocusNotice").hidden = true;
+      renderApplicationFeed(visibleTable(applyDraftCompanyLabels(currentTable)));
+    }
+
+    function syncCompanyFilterButtons() {
+      document.querySelectorAll("[data-company-filter]").forEach(item => {
+        const selected = item.dataset.companyFilter === activeCompanyFilter && !focusedOpportunityCompany;
+        item.classList.toggle("is-active", selected);
+        item.setAttribute("aria-pressed", String(selected));
+      });
     }
 
     function opportunitiesTitleForFilter(filter) {
@@ -254,9 +314,14 @@
         const response = await fetch(DashboardApiRoutes.jobCatalog);
         const result = await readJsonResponse(response, "岗位快照读取失败");
         if (!result.ok) throw new Error(result.error || "岗位快照读取失败");
+        opportunityCatalogLoaded = true;
+        opportunityCatalogError = "";
         renderOpportunityState(result.catalog);
         applicationEventCursor = Number(result.event_cursor) || applicationEventCursor;
       } catch (error) {
+        opportunityCatalogLoaded = true;
+        opportunityCatalogError = error.message || "岗位快照读取失败";
+        renderCompanyFavoriteLists();
         renderOpportunityError(error.message || "岗位快照读取失败");
       }
     }

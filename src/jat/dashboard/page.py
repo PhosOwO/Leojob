@@ -1,18 +1,13 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
 STATIC_DIR = Path(__file__).with_name("static")
-CSS_FILES = ("tokens.css", "base.css", "app.css", "workspace.css")
-JS_FILES = (
-    "api.js",
-    "app-state.js",
-    "views/resume.js",
-    "views/opportunities.js",
-    "views/applications.js",
-    "shared/feedback.js",
-    "app.js",
+_LOCAL_ASSET_TAG = re.compile(
+    r'(?:<link\s+rel="stylesheet"\s+href="/static/css/(?P<css>[^"]+)"\s*>|'
+    r'<script\s+src="/static/js/(?P<js>[^"]+)"\s+defer></script>)'
 )
 
 
@@ -21,21 +16,25 @@ def index_page() -> str:
 
 
 def html_page() -> str:
-    """Render a self-contained page for compatibility with existing diagnostics."""
+    """Inline index.html's local assets for compatibility with existing diagnostics."""
     page = index_page()
-    stylesheet_tags = "\n".join(
-        f'  <link rel="stylesheet" href="/static/css/{name}">' for name in CSS_FILES
-    )
-    stylesheet_text = "\n".join(
-        (STATIC_DIR / "css" / name).read_text(encoding="utf-8") for name in CSS_FILES
-    )
-    page = page.replace(stylesheet_tags, f"  <style>\n{stylesheet_text}\n  </style>", 1)
+    stylesheet_text: list[str] = []
+    script_text: list[str] = []
 
-    script_tags = "\n".join(
-        f'  <script src="/static/js/{name}" defer></script>' for name in JS_FILES
-    )
-    script_text = "\n".join(
-        (STATIC_DIR / "js" / name).read_text(encoding="utf-8") for name in JS_FILES
-    )
-    page = page.replace(script_tags, f"  <script>\n{script_text}\n  </script>", 1)
+    def collect_asset(match: re.Match[str]) -> str:
+        css_name = match.group("css")
+        js_name = match.group("js")
+        if css_name is not None:
+            stylesheet_text.append((STATIC_DIR / "css" / css_name).read_text(encoding="utf-8"))
+        elif js_name is not None:
+            script_text.append((STATIC_DIR / "js" / js_name).read_text(encoding="utf-8"))
+        return ""
+
+    page = _LOCAL_ASSET_TAG.sub(collect_asset, page)
+    if stylesheet_text:
+        bundled_stylesheets = "\n".join(stylesheet_text)
+        page = page.replace("</head>", f"  <style>\n{bundled_stylesheets}\n  </style>\n</head>", 1)
+    if script_text:
+        bundled_scripts = "\n".join(script_text)
+        page = page.replace("</body>", f"  <script>\n{bundled_scripts}\n  </script>\n</body>", 1)
     return page

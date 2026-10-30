@@ -563,6 +563,29 @@ def test_generic_discovery_accepts_unfamiliar_schema_with_personal_context() -> 
     assert candidates[0].id_path == "uuid"
 
 
+def test_generic_discovery_handles_submission_reference_and_application_state_aliases() -> None:
+    payload = {"pageUrl": "https://jobs.example.test/me/submissions", "requests": [{
+        "url": "https://jobs.example.test/api/me/submissions/history", "method": "GET", "responseStatus": 200,
+        "responseJson": {"payload": {"entries": [{
+            "submissionRef": "fixture-submission-123", "roleName": "Data Platform Lead",
+            "applicationState": "screening", "submittedAt": "2026-10-02T10:00:00Z",
+        }]}}
+    }]}
+
+    candidates = discover_candidates(payload)
+    applications = applications_from_capture(payload, company="acmejobs")
+
+    assert candidates
+    assert candidates[0].job_title_path == "roleName"
+    assert candidates[0].status_path == "applicationState"
+    assert candidates[0].id_path == "submissionRef"
+    assert candidates[0].applied_at_path == "submittedAt"
+    assert len(applications) == 1
+    assert applications[0].source_id == "fixture-submission-123"
+    assert applications[0].raw_status == "screening"
+    assert applications[0].extra["applied_at"] == "2026-10-02T10:00:00Z"
+
+
 def test_discovery_accepts_personal_application_endpoint_with_search_route_and_rejects_wrong_field_types() -> None:
     capture = {
         "pageUrl": "https://jobs.example.test/account/applications",
@@ -766,15 +789,22 @@ def test_generic_ids_do_not_turn_public_job_catalogs_into_personal_records() -> 
     assert discover_candidates(payload) == []
 
 
-def test_conflicting_generic_interfaces_do_not_silently_select_a_record() -> None:
-    payload = {**UNKNOWN_CAPTURE, "requests": [*UNKNOWN_CAPTURE["requests"], {
+def test_conflicting_generic_interfaces_do_not_silently_select_a_record(tmp_path: Path) -> None:
+    first_request = {**UNKNOWN_CAPTURE["requests"][0], "responseJson": {"ok": True, "data": {"rows": [
+        {"recordNo": "app-001", "createdOn": "2026-10-01", "appliedRole": {"name": "后端开发工程师"}, "flowText": "笔试中"},
+        {"recordNo": "app-healthy", "createdOn": "2026-10-02", "appliedRole": {"name": "数据平台工程师"}, "flowText": "筛选中"},
+    ]}}}
+    payload = {**UNKNOWN_CAPTURE, "requests": [first_request, {
         "url": "https://jobs.example.test/api/me/applications/history", "method": "GET", "responseStatus": 200,
-        "responseJson": {"rows": [{"recordNo": "app-001", "createdOn": "2026-10-01",
-            "roleTitle": "数据开发工程师", "applicationStatus": "面试中"}]},
+        "responseJson": {"rows": [
+            {"recordNo": "app-001", "createdOn": "2026-10-01", "roleTitle": "数据开发工程师", "applicationStatus": "面试中"},
+            {"recordNo": "app-extra", "createdOn": "2026-10-03", "roleTitle": "测试开发工程师", "applicationStatus": "筛选中"},
+        ]},
     }]}
-    try:
-        applications_from_capture(payload, company="acmejobs")
-    except Exception as exc:
-        assert getattr(getattr(exc, "issue", None), "code", "") == "capture.ENDPOINT_CONFLICT"
-    else:
-        raise AssertionError("conflicting personal-record endpoints should require handling")
+    from jat.executor import operation
+
+    with operation(feature="capture", name="parse", directory=tmp_path) as batch:
+        applications = applications_from_capture(payload, company="acmejobs")
+
+    assert {app.source_id for app in applications} == {"app-healthy", "app-extra"}
+    assert any(event.code == "capture.ENDPOINT_CONFLICT" for event in batch.events)

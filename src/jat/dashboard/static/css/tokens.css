@@ -1,3 +1,4 @@
+/* Shared theme and surface tokens; index.html loads this before dependent styles. */
 :root {
       color-scheme: light;
       --pico-font-family: Arial, "Microsoft YaHei", sans-serif;
@@ -21,11 +22,13 @@
       --card-shadow: 0 5px 14px rgba(31, 45, 35, .09);
       --surface-glass: rgba(255, 255, 255, .88);
       --surface-card: rgba(255, 255, 255, .84);
+      --surface-inset: rgba(229, 239, 228, .4);
       --surface-input: rgba(255, 255, 255, .94);
       --surface-document: #ffffff;
       --surface-table-heading: rgba(240, 245, 240, .96);
       --surface-decor: rgba(221, 238, 223, .7);
       --border-hover: #9fbea3;
+      --border-inset: rgba(173, 198, 174, .62);
       --focus-outline: rgba(40, 91, 66, .42);
       --focus-shadow: 0 0 0 3px rgba(110, 156, 122, .16);
       --shadow-hover: 0 8px 20px rgba(20, 48, 29, .12);

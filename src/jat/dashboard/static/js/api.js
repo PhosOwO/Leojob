@@ -11,6 +11,7 @@ window.DashboardApiRoutes = Object.freeze({
   jobCatalogSync: "/api/job-catalog/sync",
   jobCatalogIndustryMappings: "/api/job-catalog/industry-mappings",
   jobCatalogMark: "/api/job-catalog/mark",
+  jobCatalogFavorite: "/api/job-catalog/favorite",
   jobCatalogIntents: "/api/job-catalog/intents",
   jobCatalogIntentUpdate: "/api/job-catalog/intents/update",
   sync: "/api/sync",
