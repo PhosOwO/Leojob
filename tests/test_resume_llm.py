@@ -6,7 +6,10 @@ from urllib.request import Request
 
 import pytest
 
-from jat.resume.llm import LlmConfig, ResumeLlmError, complete_json, load_llm_config, parse_json_content, _complete_comment_objects
+from jat.resume.llm import (
+    MAX_MODEL_RESPONSE_BYTES, LlmConfig, ResumeLlmError, complete_json,
+    load_llm_config, parse_json_content, _complete_comment_objects,
+)
 
 
 def test_load_llm_config_reads_toml_file(tmp_path: Path, monkeypatch) -> None:
@@ -92,8 +95,8 @@ def test_complete_json_retries_once_after_invalid_model_json(monkeypatch) -> Non
         def __exit__(self, *_args):
             return None
 
-        def read(self) -> bytes:
-            return json.dumps(next(outputs)).encode("utf-8")
+        def read(self, size: int = -1) -> bytes:
+            return json.dumps(next(outputs)).encode("utf-8")[:size]
 
     def fake_urlopen(req: Request, timeout: int):
         requests.append(json.loads(req.data.decode("utf-8")))
@@ -120,9 +123,9 @@ def test_complete_json_reports_repeated_invalid_json(monkeypatch) -> None:
         def __exit__(self, *_args):
             return None
 
-        def read(self) -> bytes:
+        def read(self, size: int = -1) -> bytes:
             body = {"choices": [{"message": {"content": "not JSON"}, "finish_reason": "stop"}]}
-            return json.dumps(body).encode("utf-8")
+            return json.dumps(body).encode("utf-8")[:size]
 
     monkeypatch.setattr("jat.resume.llm.request.urlopen", lambda *_args, **_kwargs: FakeResponse())
     with pytest.raises(ResumeLlmError, match="连续两次未返回合法 JSON"):
@@ -131,5 +134,54 @@ def test_complete_json_reports_repeated_invalid_json(monkeypatch) -> None:
             user_prompt="Analyze data.",
             config=LlmConfig("https://llm.example/v1", "test-key", "test-model", 10),
         )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        LlmConfig("file:///tmp/model", "key", "model", 10),
+        LlmConfig("https://user:pass@llm.example/v1", "key", "model", 10),
+        LlmConfig("https://llm.example/v1?token=secret", "key", "model", 10),
+        LlmConfig("https://llm.example/v1", "key", "model", 0),
+        LlmConfig("https://llm.example/v1", "key", "model", 601),
+    ],
+)
+def test_complete_json_rejects_invalid_config_before_network(config: LlmConfig, monkeypatch) -> None:
+    monkeypatch.setattr("jat.resume.llm.request.urlopen", lambda *_args, **_kwargs: pytest.fail("network must not be called"))
+    with pytest.raises(ResumeLlmError):
+        complete_json(system_prompt="s", user_prompt="u", config=config)
+
+
+def test_complete_json_hides_transport_exception_details(monkeypatch) -> None:
+    def fail(*_args, **_kwargs):
+        raise OSError("https://llm.example/?token=private")
+
+    monkeypatch.setattr("jat.resume.llm.request.urlopen", fail)
+    with pytest.raises(ResumeLlmError) as raised:
+        complete_json(
+            system_prompt="s", user_prompt="u",
+            config=LlmConfig("https://llm.example/v1", "key", "model", 10),
+        )
+    assert "private" not in str(raised.value)
+
+
+def test_complete_json_rejects_oversized_response(monkeypatch) -> None:
+    class LargeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            return b"x" * size
+
+    monkeypatch.setattr("jat.resume.llm.request.urlopen", lambda *_args, **_kwargs: LargeResponse())
+    with pytest.raises(ResumeLlmError, match="超过大小限制"):
+        complete_json(
+            system_prompt="s", user_prompt="u",
+            config=LlmConfig("https://llm.example/v1", "key", "model", 10),
+        )
+    assert MAX_MODEL_RESPONSE_BYTES == 16 * 1024 * 1024
 
 

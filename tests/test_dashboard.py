@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -10,6 +11,11 @@ from openpyxl import Workbook, load_workbook
 
 from jat.dashboard import _build_handler, _is_local_client_address, read_opportunities
 from jat.dashboard.page import html_page
+from jat.dashboard.server import _build_handler as server_build_handler
+from jat.dashboard.server import _is_local_client_address as server_is_local_client_address
+from jat.capture import applications_from_capture as public_applications_from_capture
+from jat.capture.parsing import applications_from_capture as parsing_applications_from_capture
+from jat.storage import upsert_jd_matches
 
 
 
@@ -49,11 +55,33 @@ def test_dashboard_read_opportunities_splits_industries_and_counts(tmp_path: Pat
 def test_dashboard_opportunity_summary_does_not_stay_loading_when_unconfigured() -> None:
     page = html_page()
 
-    assert 'opportunitySummary.textContent = "未配置机会表";' in page
-    assert 'opportunitySummary.textContent = opportunities.length ? "" : "机会表中没有可展示的投递链接。";' in page
+    assert '尚无本地快照，请点击“同步岗位表”。' in page
     assert "function renderOpportunityError(message)" in page
     assert "loadOpportunities()" in page
-    assert "显示 ${start + 1}" not in page
+    assert 'jobCatalog: "/api/job-catalog"' in page
+
+
+def test_package_entry_points_preserve_public_imports() -> None:
+    assert _build_handler is server_build_handler
+    assert _is_local_client_address is server_is_local_client_address
+    assert public_applications_from_capture is parsing_applications_from_capture
+
+
+def test_index_is_the_single_source_for_inline_asset_order() -> None:
+    static_dir = Path(__file__).parents[1] / "src" / "jat" / "dashboard" / "static"
+    index = (static_dir / "index.html").read_text(encoding="utf-8")
+    assets = re.findall(r'(href|src)="/static/(css|js)/([^"]+)"', index)
+    bundled = html_page()
+
+    assert assets
+    assert not re.search(r'(?:href|src)="/static/(?:css|js)/', bundled)
+    for _attribute, asset_kind, asset_name in assets:
+        asset_text = (static_dir / asset_kind / asset_name).read_text(encoding="utf-8")
+        assert asset_text in bundled
+    assert bundled.index("--page-bg: #e8efe9") < bundled.index(".app-shell")
+    assert bundled.index("window.DashboardApiRoutes") < bundled.index("function renderResumeReadyView")
+    assert bundled.index("function renderResumeReadyView") < bundled.index("function renderApplicationFeed")
+    assert bundled.index("function renderApplicationFeed") < bundled.index("async function loadResumeSkills")
 
 
 def test_dashboard_progress_table_is_paginated() -> None:
@@ -61,11 +89,52 @@ def test_dashboard_progress_table_is_paginated() -> None:
 
     assert "const TABLE_PAGE_SIZE = 10;" in page
     assert 'id="tablePagination"' in page
-    assert "每页 10 条" in page
     assert "const visibleRows = table.rows.slice(start, start + TABLE_PAGE_SIZE);" in page
-    assert "const originalIndex = start + pageIndex;" in page
-    assert "renderCompanyCell(value, originalIndex)" in page
-    assert 'tablePageStatus.textContent = `第 ${Math.min(tablePage, Math.max(totalPages, 1))} / ${Math.max(totalPages, 1)} 页`;' in page
+    assert "const originalIndex = table.rowIndexes[start + pageIndex];" in page
+    assert "renderCompanyCell(value, originalIndex, table.row_uuids?.[originalIndex] || \"\")" in page
+    assert "function renderTablePagination(total, totalPages)" in page
+
+
+def test_dashboard_serves_split_frontend_assets_without_changing_api(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    handler = _build_handler(
+        database_path=tmp_path / "applications.sqlite3",
+        sessions_path=config_dir / "sessions.toml",
+        captures_dir=config_dir / "captures",
+        jd_categories_path=config_dir / "jd_categories.json",
+        llm_config_path=config_dir / "llm.toml",
+        opportunities_path=None,
+        opportunities_sheet=None,
+        job_catalog_path=config_dir / "job_catalog.json",
+        job_marks_path=config_dir / "job_marks.json",
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        with urllib.request.urlopen(f"{origin}/") as response:
+            page = response.read().decode("utf-8")
+        assert 'href="/static/css/tokens.css"' in page
+        assert 'src="/static/js/views/applications.js"' in page
+
+        with urllib.request.urlopen(f"{origin}/static/css/workspace.css") as response:
+            assert response.headers.get_content_type() == "text/css"
+            assert ".progress-dashboard" in response.read().decode("utf-8")
+        with urllib.request.urlopen(f"{origin}/static/js/views/applications.js") as response:
+            assert response.headers.get_content_type() in {"text/javascript", "application/javascript"}
+            assert "function renderApplicationFeed(table)" in response.read().decode("utf-8")
+
+        with urllib.request.urlopen(f"{origin}/api/config") as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["ok"] is True
+        assert result["database"] == str((tmp_path / "applications.sqlite3").resolve())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 
@@ -109,18 +178,13 @@ def test_dashboard_local_address_detection_allows_loopback_only() -> None:
 def test_dashboard_categories_endpoint_returns_cached_categories(tmp_path: Path) -> None:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
-    (config_dir / "jd_matches.json").write_text(
-        json.dumps(
-            [
-                {
-                    "company_label": "腾讯",
-                    "applied_title": "AI全栈工程师",
-                }
-            ],
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+    database_path = tmp_path / "applications.sqlite3"
+    upsert_jd_matches(database_path, [{
+        "company": "tencent",
+        "company_label": "腾讯",
+        "applied_title": "AI全栈工程师",
+        "description": "Agent 岗位",
+    }])
     (config_dir / "jd_categories.json").write_text(
         json.dumps(
             [
@@ -138,7 +202,7 @@ def test_dashboard_categories_endpoint_returns_cached_categories(tmp_path: Path)
         encoding="utf-8",
     )
     handler = _build_handler(
-        database_path=tmp_path / "applications.sqlite3",
+        database_path=database_path,
         sessions_path=config_dir / "sessions.toml",
         captures_dir=config_dir / "captures",
         jd_categories_path=config_dir / "jd_categories.json",

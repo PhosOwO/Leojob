@@ -11,11 +11,7 @@ config/captures/*.json
 !config/captures/.gitkeep
 config/jd/*.json
 config/jd/*.md
-assets/*.xlsx
-assets/*.sqlite3
-assets/*.sqlite
-assets/*.db
-!assets/.gitkeep
+assets/
 .pytest/
 .venv/
 *.tgz

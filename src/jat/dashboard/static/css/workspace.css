@@ -1,0 +1,1471 @@
+/* Current workspace layout and theme overrides; depends on tokens.css and app.css. */
+:root {
+  --workspace-width: 1320px;
+  --workspace-gutter: 22px;
+  --workspace-sidebar-width: 195px;
+  --workspace-aside-width: 300px;
+}
+body { color: #203642; background: var(--page-bg); font-size: 14px; line-height: 1.55; }
+.app-shell { width: min(var(--workspace-width), calc(100% - 48px)); padding: 18px 0 48px; }
+.app-header {
+  position:sticky; top:0; z-index:30;
+  min-height: 58px; display: flex; align-items: center; gap: 24px;
+  margin-bottom: 14px; padding: 0 12px; border: 1px solid var(--panel-border);
+  border-radius: 13px; background: #fff; box-shadow: 0 1px 3px rgba(25, 55, 72, .04);
+}
+.title-block { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
+.title-block h1 { font-size: 17px; font-weight: 690; letter-spacing: -.035em; }
+.brand-mark { width: 29px; height: 29px; border-radius: 9px; display: grid; place-items: center; background: #1769a6; color: white; font-size: 13px; font-weight: 700; }
+#syncButton { min-width: 96px; min-height: 38px; border-radius: 999px; font-size: 13px; font-weight: 650; }
+.progress-heading > #syncButton { width:auto; min-width:96px; height:38px; min-height:38px; margin:0; align-self:center; line-height:1.2; }
+.status-bar { top: 14px; border-radius: 11px; }
+.view-tabs {
+  align-self: stretch; display: flex; align-items: stretch; justify-content: flex-start; gap: 2px; flex: 1;
+  min-width: 0; margin: 0; padding: 0; overflow-x: auto; border: 0; background: transparent;
+}
+.view-tab, .view-tab + .view-tab {
+  position: relative; flex: 0 0 auto; width: auto; min-height: 0; margin: 0; padding: 0 15px;
+  border: 0; border-radius: 0; background: transparent; color: #61737e; font-size: 13px; font-weight: 560;
+}
+.view-tab:hover { background: #f7f9fa; color: #1769a6; }
+.view-tab[aria-selected="true"] { border: 0; background: transparent; color: #1769a6; font-weight: 670; }
+.view-tab[aria-selected="true"]::after { content: ""; position: absolute; bottom: 0; left: 13px; right: 13px; height: 3px; border-radius: 4px 4px 0 0; background: #1769a6; }
+.dashboard-panel { border: 1px solid var(--panel-border); border-radius: 14px; box-shadow: 0 2px 8px rgba(25, 55, 72, .045); }
+.panel-header { padding: 19px 21px; background: #fff; }
+.panel-header h2 { color: #203642; font-size: 19px; font-weight: 680; letter-spacing: -.025em; }
+.panel-header p { color: #6f808a; font-size: 12px; line-height: 1.6; }
+.progress-dashboard { display:grid; grid-template-columns:var(--workspace-sidebar-width) minmax(0,1fr) var(--workspace-aside-width); gap:var(--workspace-gutter); align-items:start; overflow:visible; border:0; border-radius:0; background:transparent; box-shadow:none; }
+.progress-sidebar, .progress-aside { min-width:0; padding:0; background:transparent; border:0; position:sticky; top:72px; }
+.progress-main { min-width:0; overflow:hidden; border:1px solid var(--panel-border); border-radius:14px; background:#fff; box-shadow:0 2px 8px rgba(25,55,72,.045); }
+.progress-heading { padding:20px 18px 14px; border:0; background:#fff; }
+.progress-heading h2 { margin-bottom:3px; font-size:20px; }
+.progress-heading p { margin:0; font-size:13px; }
+.feed-side-card { margin:0 0 14px; padding:13px 11px; border:1px solid #e7ecef; border-radius:11px; background:#fff; }
+.feed-side-card h3 { margin: 0 0 9px; color: #516570; font-size: 12px; font-weight: 680; }
+.sidebar-group { padding: 8px; }
+.sidebar-group-toggle { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:34px; margin:0; padding:0 6px; border:0; background:transparent; color:#405865; font-size:12px; font-weight:700; text-align:left; }
+.sidebar-group-toggle > span:last-child { color:#81919a; font-size:14px; transition:transform .16s ease; }
+.sidebar-group-toggle[aria-expanded="false"] > span:last-child { transform:rotate(-90deg); }
+.sidebar-group-content[hidden] { display:none !important; }
+.workspace-section[hidden] { display:none !important; }
+.feed-filter { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 38px; margin: 2px 0; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: #5d707a; text-align: left; font-size: 12px; }
+.feed-filter:hover:not(.is-active) { background:transparent; color:#50616a; }
+.feed-filter.is-active { background: #edf5fa; color: #1769a6; }
+.feed-filter.is-active { font-weight: 650; }
+.feed-filter b { color: #6e808a; font-size: 11px; font-weight: 650; }
+.feed-filter.is-active b { color: #1769a6; }
+.feed-summary-row { display: flex; align-items: center; justify-content: space-between; min-height: 32px; color: #687984; font-size: 12px; }
+.feed-summary-row strong { color: #284252; font-size: 15px; font-weight: 690; }
+.progress-aside .feed-side-card { padding:17px; }
+.feed-side-note, .feed-side-help p { margin: 9px 0 0; color: #829099; font-size: 10px; line-height: 1.6; }
+.feed-side-help { padding-top: 12px; }
+.feed-toolbar { display: flex; align-items: center; gap: 9px; padding: 11px 18px; border-top: 1px solid #eef1f3; border-bottom: 1px solid #e9eef0; }
+.feed-search { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 120px; height: 38px; margin: 0; padding: 0 10px; border: 1px solid #e4eaed; border-radius: 9px; background: #f8fafb; color: #84939b; }
+.feed-search input { min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; box-shadow: none; font-size: 13px; }
+.feed-search input[type="search"] { appearance: none; }
+.feed-search input:focus { box-shadow: none; }
+#applicationStatusFilter { width: auto; min-width: 118px; height: 38px; min-height: 38px; margin: 0; padding: 0 28px 0 10px; border-color: #e4eaed; background-color: #fff; color: #5b6e79; font-size: 12px; }
+.application-feed { padding: 3px 18px 14px; }
+.application-feed-item { display:grid; grid-template-columns:38px minmax(0,1fr) max-content; align-items:start; gap:12px; margin:0; padding:14px 0 15px; border:0; border-bottom:1px solid #edf0f2; border-radius:0; background:transparent; box-shadow:none; }
+.application-feed-item:last-child { border-bottom: 0; }
+.application-company-mark { position: relative; z-index: 1; display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #dce8ee; border-radius: 10px; background: #edf5fa; color: #316c91; font-size: 11px; font-weight: 700; }
+.application-feed-content { min-width: 0; }
+.application-feed-info-row { display:flex; align-items:center; flex-wrap:nowrap; gap:8px; min-width:0; overflow:hidden; }
+.application-feed-info-row h4 { flex:0 1 auto; min-width:0; max-width:32%; margin:0; overflow:hidden; color:#233b49; font-size:15px; font-weight:690; letter-spacing:-.02em; text-overflow:ellipsis; white-space:nowrap; }
+.application-status { max-width: min(100%, 220px); overflow: hidden; padding: 3px 8px; border-radius: 999px; background: #edf2f4; color: #536a76; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.status-interview { background: #eaf3fa; color: #27638e; }
+.status-exam { background: #fff3dc; color: #8a5f1b; }
+.status-needs-attention { background: #fff0e8; color: #9a5635; }
+.status-other { background: #edf2f4; color: #536a76; }
+.application-feed-info-row .application-status { flex:0 1 auto; min-width:0; max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.application-feed-role { flex:1 1 auto; min-width:0; margin:0; overflow:hidden; color:#516671; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.application-feed-sync-status { display:inline-flex; flex:0 1 auto; align-items:center; min-width:0; max-width:150px; min-height:22px; overflow:hidden; padding:2px 8px; border-radius:999px; background:#edf2f4; color:#536a76; font-size:11px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+.application-feed-sync-status.is-ready { background:#edf7f2; color:#26724d; }
+.application-feed-sync-status.needs-attention { background:#fff3e7; color:#9a5c27; }
+.application-feed-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; max-width:280px; min-width:0; margin:0; grid-column:3; grid-row:1; align-self:center; }
+.application-feed-actions .row-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; white-space:normal; }
+.application-feed-actions .row-actions button { width:auto; min-height:34px; padding:0 11px; border:1px solid #bfd5e2; border-radius:999px; background:#fff; color:#1769a6; font-size:12px; font-weight:650; white-space:nowrap; }
+.application-feed-actions .row-actions button:hover { background:#f2f8fb; border-color:#9fc4d8; }
+.application-feed-actions .row-actions .delete-record { min-height:34px; padding:0 11px; border-color:transparent; background:#f7f8f9; color:#71818b; font-size:12px; }
+.application-feed-actions .row-actions .delete-record:hover { background:#fff1ef; color:#a33d36; }
+.application-feed-empty { padding: 38px 16px; color: #74838c; text-align: center; font-size: 14px; }
+#progressTableView[hidden], #applicationFeed[hidden], .application-feed-empty[hidden] { display: none !important; }
+#progressTableView { max-width: 100%; overflow-x: auto; padding: 0 14px; }
+#progressTableView table { margin: 0; }
+#progressTableView th { color: #677984; font-size: 11px; font-weight: 680; }
+#progressTableView td { font-size: 12px; }
+.table-pagination { padding: 10px 18px 16px; }
+.workspace-section { min-width:0; background:#fff; }
+.workspace-section [hidden] { display:none !important; }
+.workspace-section .job-catalog-header { padding:18px 20px 13px; border-top:1px solid #edf1f3; }
+.workspace-section .job-catalog-header > div { display:grid; gap:5px; min-width:0; flex:1 1 480px; }
+.workspace-section .job-catalog-header h2 { margin:0 0 4px; font-size:18px; }
+.workspace-section .job-catalog-header p { margin:0; }
+.workspace-section #syncJobCatalogButton { min-height:36px; margin:0; padding:0 13px; font-size:12px; }
+.workspace-section .opportunity-body { gap:12px; padding:12px 20px 20px; }
+.workspace-section .opportunity-toolbar { flex-wrap:wrap; overflow:visible; }
+.workspace-section #opportunitySearch { flex:1 1 240px; height:38px; min-height:38px; margin:0; padding:0 12px; font-size:12px; }
+.workspace-section #opportunityIndustry { flex:0 1 190px; width:auto; min-width:145px; height:38px; min-height:38px; margin:0; padding:0 30px 0 12px; font-size:12px; }
+.workspace-section #manageIndustryCategories { height:38px; min-height:38px; margin:0; padding:0 12px; font-size:12px; }
+.workspace-section .opportunity-summary { margin-left:auto; color:#82919a; font-size:11px; }
+.workspace-section .job-catalog-table { width:100%; min-width:0; table-layout:fixed; }
+.workspace-section .job-catalog-table th { padding:10px 11px; font-size:11px; }
+.workspace-section .job-catalog-table td { padding:12px 11px; font-size:12px; }
+.workspace-section .job-catalog-table .job-company-column { width:23%; }
+.workspace-section .job-catalog-table .job-location-column { width:31%; }
+.workspace-section .job-catalog-table .job-referral-column { width:22%; }
+.workspace-section .job-catalog-table .job-actions-column { width:24%; }
+.workspace-section .job-catalog-table .company-name { max-width:180px; font-size:13px; }
+.workspace-section .job-catalog-table .job-tag { display:block; width:fit-content; max-width:190px; margin-top:4px; padding:2px 7px; font-size:10px; }
+.job-location { max-width:260px; overflow:hidden; color:#526873; text-overflow:ellipsis; white-space:nowrap; text-decoration:underline dotted #a9bac4; text-underline-offset:3px; cursor:help; }
+.job-referrals { overflow:hidden; }
+.job-referral-list { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
+.referral-copy { width:auto !important; min-height:30px !important; margin:0 !important; padding:3px 8px !important; border:1px solid #d6e5ec !important; border-radius:8px !important; background:#f7fafb !important; color:#1769a6 !important; font-size:11px !important; font-weight:650; }
+.referral-copy:hover { background:#edf6fa !important; }
+.job-actions-cell { min-width:0; }
+.job-quick-actions { display:flex; align-items:center; flex-wrap:nowrap; gap:7px; }
+.job-quick-actions .job-apply-button { width:auto; min-width:0; min-height:31px; margin:0; padding:4px 9px; font-size:11px; white-space:nowrap; }
+.job-quick-actions .job-apply-button:disabled { opacity:.55; cursor:not-allowed; }
+.job-quick-actions .job-favorite-button { width:auto; min-height:31px; margin:0; padding:4px 10px; border:1px solid #d8e3e8; border-radius:8px; background:#fff; color:#536a76; font-size:11px; white-space:nowrap; }
+.job-quick-actions .job-favorite-button:hover { border-color:#b8cfdb; background:#f6fafc; }
+.job-quick-actions .job-favorite-button.is-active { border-color:#a9d0c0; background:#edf7f2; color:#26724d; }
+.job-quick-actions .job-favorite-button.is-active:hover { background:#e5f3ec; }
+@media (max-width: 760px) {
+  .workspace-section .job-catalog-table { min-width:680px; }
+}
+.dashboard-panel button, .dashboard-panel select, .dashboard-panel input { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; }
+@media (max-width: 1000px) {
+  .app-header { gap: 12px; }
+  .progress-dashboard { grid-template-columns:185px minmax(0,1fr); gap:18px; }
+  .progress-sidebar { top:72px; }
+  .progress-main { grid-column:2; grid-row:1; }
+  .progress-aside { position:static; grid-column:2; grid-row:2; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .progress-aside .feed-side-card { margin:0; }
+}
+@media (max-width: 680px) {
+  .app-shell { width: calc(100% - 22px); padding: 10px 0 28px; }
+  .app-header { min-height: 54px; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 10px; padding: 5px 9px 0; }
+  .title-block { min-height: 40px; }
+  .title-block h1 { font-size: 15px; }
+  .brand-mark { width: 26px; height: 26px; }
+  .view-tabs { order: 3; flex: 1 0 100%; height: 38px; overflow-x: auto; }
+  .view-tab, .view-tab + .view-tab { min-height: 38px; padding: 0 12px; font-size: 11px; }
+  .view-tab[aria-selected="true"]::after { left: 10px; right: 10px; }
+  #syncButton { min-height: 34px; min-width: 74px; margin-left: auto; padding: 0 12px; font-size: 11px; }
+  .progress-dashboard { display:flex; flex-direction:column; gap:13px; overflow:visible; }
+  .progress-sidebar { position:static; order:0; width:100%; padding:10px 11px; border:1px solid var(--panel-border); border-radius:12px; background:#fff; }
+  .progress-main { order:1; width:100%; }
+  .progress-aside { position:static; order:2; width:100%; padding:0; }
+  .progress-sidebar .feed-side-card { margin: 0; padding: 10px; }
+  .progress-sidebar .sidebar-group { width:100%; overflow:visible; }
+  .progress-sidebar .sidebar-group-content { display:flex; flex-wrap:wrap; gap:2px; }
+  .progress-sidebar .sidebar-group-content[hidden] { display:none !important; }
+  .progress-sidebar .sidebar-group-toggle { min-height:32px; }
+  .progress-sidebar .feed-side-card h3 { margin-bottom: 5px; }
+  .progress-sidebar .feed-filter { display: inline-flex; width: auto; min-height: 36px; gap: 8px; margin-right: 3px; padding: 0 9px; white-space: nowrap; }
+  .progress-sidebar .feed-side-card { overflow-x: auto; }
+  .progress-aside { display: grid; grid-template-columns: 1fr; }
+  .progress-aside .feed-side-card { margin-bottom:0; padding:14px; }
+  .progress-aside .feed-side-help { display: none; }
+  .progress-heading { padding: 16px 14px 11px; }
+  .progress-heading h2 { font-size: 18px; }
+  .feed-toolbar { flex-wrap: wrap; padding: 9px 10px; gap: 7px; }
+  .feed-search { flex: 1 1 100%; }
+  #applicationStatusFilter { flex: 1; }
+  .application-feed { padding: 2px 12px 10px; }
+  .application-feed-item { grid-template-columns:33px minmax(0,1fr) 98px; gap:9px; padding:13px 0; }
+  .application-feed-actions { flex-direction:column; align-self:center; max-width:98px; }
+  .application-feed-actions .row-actions { width:100%; flex-direction:column; justify-content:stretch; }
+  .application-feed-actions .row-actions button { width:100%; white-space:normal; }
+  .application-company-mark { width: 31px; height: 31px; }
+  .application-feed-info-row { gap:5px; }
+  .application-feed-info-row h4 { max-width:22%; font-size:13px; }
+  .application-feed-info-row .application-status { max-width:76px; padding:3px 6px; font-size:10px; }
+  .application-feed-role { font-size:12px; }
+  .application-feed-sync-status { max-width:78px; min-height:20px; padding:2px 6px; font-size:9px; }
+  #progressTableView { padding: 0 8px; }
+  #progressTableView table { min-width: 760px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
+
+/* Application timeline presentation aligned with design-preview/application-timeline-demo.html. */
+:root {
+  --page-bg: #f3f6f7;
+  --panel-border: #e1e8ec;
+  --muted-text: #75858e;
+  --pico-primary: #1769a6;
+  --pico-primary-hover: #125482;
+  --pico-font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --workspace-width: 1380px;
+  --workspace-gutter: 20px;
+  --workspace-sidebar-width: 204px;
+  --workspace-aside-width: 270px;
+}
+body { color:#203642; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; font-size:14px; line-height:1.55; }
+.app-shell { width:min(var(--workspace-width),calc(100% - 48px)); padding:0 0 48px; }
+.app-header { min-height:62px; gap:24px; margin-bottom:22px; padding:0 12px; border-color:#e1e8ec; border-radius:13px; background:#fff; box-shadow:0 1px 3px rgba(25,55,72,.04); }
+.title-block h1 { color:#203642; font-size:17px; font-weight:720; letter-spacing:-.035em; }
+.brand-mark { width:30px; height:30px; border-radius:9px; background:#1769a6; font-size:14px; }
+.view-tab,.view-tab + .view-tab { padding:0 15px; font-size:13px; }
+#syncButton,.progress-heading > #syncButton { min-width:96px; height:38px; min-height:38px; border-radius:999px; font-size:13px; }
+.progress-dashboard { grid-template-columns:204px minmax(0,1fr) 270px; gap:20px; align-items:start; }
+.progress-sidebar,.progress-aside { top:78px; }
+.progress-main { border-color:#e1e8ec; border-radius:14px; box-shadow:0 2px 8px rgba(25,55,72,.045); }
+.progress-heading { min-height:80px; padding:17px 20px 14px; border-bottom:1px solid #edf1f3; }
+.progress-heading h2 { margin:0 0 4px; color:#203642; font-size:20px; font-weight:700; letter-spacing:-.03em; }
+.progress-heading p { margin:0; color:#73838d; font-size:13px; }
+.feed-side-card { margin:0 0 13px; padding:14px; border-color:#e5ebee; border-radius:14px; }
+.feed-side-card h3 { margin:0 0 11px; font-size:13px; font-weight:700; }
+.sidebar-group { padding:10px; }
+.sidebar-group-toggle { min-height:34px; padding:0 6px; color:#435b68; font-size:13px; }
+.sidebar-chevron { display:grid; width:18px; height:18px; place-items:center; color:#84939b; }
+.sidebar-group-toggle > .sidebar-chevron { transform:none !important; }
+.sidebar-chevron::before { content:""; width:6px; height:6px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); transition:transform .18s ease; }
+.sidebar-group-toggle[aria-expanded="false"] .sidebar-chevron::before { transform:rotate(225deg); }
+.feed-filter { min-height:40px; margin:2px 0; padding:0 10px; border-radius:9px; font-size:13px; }
+.feed-filter.is-active { background:#edf5fa; color:#1769a6; }
+.feed-filter b { font-size:12px; }
+.feed-summary-row { min-height:34px; font-size:13px; }
+.feed-summary-row strong { font-size:15px; }
+.feed-side-note,.feed-side-help p { font-size:11px; line-height:1.55; }
+.feed-toolbar { min-height:66px; gap:9px; padding:12px 16px; border-top:0; border-bottom:1px solid #e9eef0; }
+.feed-search { height:38px; border-radius:10px; }
+.feed-search input { font-size:13px; }
+#applicationStatusFilter { height:38px; min-height:38px; font-size:13px; }
+.application-feed { padding:3px 18px 14px; overflow-anchor:none; }
+.application-feed-item { display:grid; grid-template-columns:38px minmax(0,1fr) 238px 30px; grid-template-rows:auto auto auto; align-items:start; gap:0 10px; margin:0; padding:13px 0 14px; border-bottom:1px solid #edf0f2; border-radius:0; background:transparent; box-shadow:none; }
+.application-feed-item:last-child { border-bottom:0; }
+.application-feed-item.is-expanded { background:#fafcfd; }
+.application-feed-content { grid-column:2; grid-row:1; min-width:0; }
+.application-feed-info-row { display:block; min-width:0; overflow:hidden; }
+.application-feed-info-row h4 { display:block; max-width:100%; margin:0; color:#233b49; font-size:15px; font-weight:720; letter-spacing:-.02em; }
+.application-feed-role { display:block; max-width:100%; margin:3px 0 0; color:#516671; font-size:13px; }
+.application-feed-actions { grid-column:3; grid-row:1; display:flex; align-items:center; justify-content:flex-start; flex-wrap:nowrap; gap:6px; width:100%; max-width:none; margin:0; align-self:start; }
+.application-feed-actions .application-status,.application-feed-actions .application-feed-sync-status { flex:0 1 auto; max-width:88px; min-height:24px; padding:3px 8px; font-size:10px; }
+.application-feed-actions .row-actions { display:flex; align-items:center; justify-content:flex-start; flex:0 0 auto; gap:0; }
+.application-feed-actions .row-actions button { width:auto; min-height:30px; padding:0 9px; border:1px solid #bdd5e2; border-radius:999px; background:#fff; color:#1769a6; font-size:11px; font-weight:650; white-space:nowrap; }
+.application-feed-actions .row-actions button:hover { background:#f0f7fb; border-color:#97bfd3; }
+.application-feed-actions .row-actions > .delete-record { display:none; }
+.application-feed-more { position:relative; grid-column:4; grid-row:1; justify-self:end; }
+.application-feed-more-button { display:grid; width:30px; height:30px; place-items:center; margin:0; padding:0; border:0; border-radius:50%; background:#f5f7f8; color:#74858e; font-size:17px; line-height:1; }
+.application-feed-more-button:hover { background:#eaf1f4; }
+.application-feed-more-menu { position:absolute; top:35px; right:0; z-index:5; min-width:112px; padding:4px; border:1px solid #e1e8ec; border-radius:9px; background:#fff; box-shadow:0 8px 22px rgba(32,54,66,.12); }
+.application-feed-more-menu[hidden] { display:none !important; }
+.application-feed-more-menu button { width:100%; min-height:32px; margin:0; padding:0 9px; border:0; border-radius:6px; background:#fff; color:#a24b44; text-align:left; font-size:11px; }
+.application-feed-more-menu button:hover { background:#fff4f2; }
+.application-feed-disclosure { grid-column:2 / -1; grid-row:2; display:grid; width:100%; grid-template-columns:minmax(0,1fr) auto 22px; align-items:center; gap:8px; min-height:30px; margin:5px 0 0; padding:0; border:0; border-radius:6px; background:transparent; color:#39789b; text-align:left; font-size:11px; font-weight:680; }
+.application-feed-disclosure:hover { background:#f0f6f9; }
+.application-feed-chevron { display:grid; width:18px; height:18px; place-items:center; justify-self:end; color:#84939b; }
+.application-feed-chevron::before { content:""; width:6px; height:6px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); transition:transform .18s ease; }
+.application-feed-disclosure[aria-expanded="true"] .application-feed-chevron::before { transform:rotate(225deg); }
+.application-feed-details { grid-column:2 / -1; grid-row:3; min-width:0; margin-top:4px; padding:10px 0 0; border-top:1px solid #edf1f3; }
+.application-feed-details[hidden],.application-feed-detail-view[hidden],.application-feed-history-jd[hidden] { display:none !important; }
+.application-feed-detail-tabs { display:flex; align-items:center; gap:4px; margin:0 0 10px; }
+.application-feed-detail-tab { width:auto; min-height:30px; margin:0; padding:0 11px; border:0; border-radius:8px; background:transparent; color:#74838c; font-size:11px; }
+.application-feed-detail-tab.is-active { background:#edf5fa; color:#236b98; font-weight:680; }
+.application-feed-details .jd-panel { margin:0; padding:0; border:0; background:transparent; box-shadow:none; }
+.application-feed-details .jd-panel-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin:0 0 8px; padding:0; border:0; background:transparent; }
+.application-feed-details .jd-title { margin:0; color:#344d5a; font-size:13px; font-weight:700; }
+.application-feed-details .jd-meta { display:flex; flex-wrap:wrap; gap:5px 12px; margin-top:4px; color:#7a8a93; font-size:10px; }
+.application-feed-details .jd-table-label,.application-feed-details .jd-table-value { min-width:0; margin:0; padding:8px 10px; border-right:1px solid #e8edef; border-bottom:1px solid #e8edef; color:#536a75; font-size:11px; line-height:1.65; }
+.application-feed-details .jd-table-label { background:#f7f9fa; color:#657985; font-weight:680; }
+.application-feed-details .jd-table-value { white-space:pre-wrap; overflow-wrap:anywhere; }
+.application-feed-details .jd-text { margin:0 0 8px; color:#687b86; font-size:11px; line-height:1.6; }
+.application-feed-details .jd-upload { margin-top:9px; padding:0; border:0; background:transparent; }
+.application-feed-details .jd-upload-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.application-feed-details .jd-upload-actions button,.application-feed-details .jd-upload-editor button { width:auto; min-height:30px; margin:0; padding:0 10px; border-radius:8px; font-size:11px; }
+.application-feed-details .jd-upload-hint { margin:0; color:#849199; font-size:10px; }
+.application-feed-details .jd-upload-editor { margin-top:8px; }
+.application-feed-details .jd-upload-editor textarea { width:100%; min-height:100px; margin:0; font-size:11px; }
+.application-feed-history-list { display:grid; gap:0; }
+.application-feed-history-item { display:grid; grid-template-columns:92px minmax(0,1fr) auto auto; align-items:center; gap:10px; padding:10px 4px; border-top:1px solid #edf0f2; }
+.application-feed-history-item:first-child { border-top:0; }
+.application-feed-history-date { color:#89969d; font-size:10px; white-space:nowrap; }
+.application-feed-history-role { min-width:0; overflow:hidden; color:#405966; font-size:11px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+.application-feed-history-progress { color:#74858e; font-size:10px; white-space:nowrap; }
+.application-feed-history-jd-toggle { min-height:26px; margin:0; padding:0 7px; border:0; border-radius:6px; background:transparent; color:#337ca3; font-size:10px; white-space:nowrap; }
+.application-feed-history-jd { grid-column:1 / -1; min-width:0; padding:8px; background:#f8fafb; }
+.application-feed-history-empty { margin:0; color:#85939b; font-size:11px; }
+.application-feed-empty { padding:38px 16px; font-size:13px; }
+.sidebar-group-toggle:focus-visible,.application-feed-disclosure:focus-visible,.application-feed-more-button:focus-visible { outline:var(--focus-ring-width) solid var(--focus-outline); outline-offset:2px; }
+@media (max-width: 1100px) {
+  .progress-dashboard { grid-template-columns:204px minmax(0,1fr); gap:20px; }
+  .progress-aside { position:static; grid-column:2; grid-row:2; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .progress-aside .feed-side-card { margin:0; }
+}
+@media (max-width: 680px) {
+  .app-shell { width:calc(100% - 22px); padding:0 0 28px; }
+  .app-header { min-height:54px; flex-wrap:wrap; gap:2px 8px; margin-bottom:10px; padding:5px 9px 0; }
+  .progress-dashboard { display:flex; flex-direction:column; gap:13px; }
+  .progress-sidebar { position:static; order:0; display:grid; gap:10px; width:100%; padding:0; border:0; border-radius:0; background:transparent; }
+  .progress-sidebar .feed-side-card { margin:0; padding:13px; }
+  .progress-sidebar .sidebar-group { padding:10px; }
+  .progress-sidebar .sidebar-group-content { display:grid; grid-template-columns:1fr; gap:2px; }
+  .progress-sidebar .sidebar-group-content[hidden] { display:none !important; }
+  .progress-sidebar .feed-filter { width:100%; min-height:36px; margin:1px 0; padding:0 9px; }
+  .progress-main { order:1; width:100%; }
+  .progress-aside { position:static; order:2; display:grid; grid-template-columns:1fr; width:100%; padding:0; }
+  .progress-heading { padding:14px; }
+  .progress-heading h2 { font-size:18px; }
+  .feed-toolbar { flex-wrap:wrap; padding:10px; gap:7px; }
+  .feed-search { flex:1 1 100%; }
+  #applicationStatusFilter { flex:1; }
+  .application-feed { padding:2px 10px 10px; }
+  .application-feed-item { grid-template-columns:31px minmax(0,1fr) 26px; grid-template-rows:auto auto auto auto; gap:0 8px; padding:12px 0; }
+  .application-feed-content { grid-column:2; grid-row:1; }
+  .application-feed-info-row h4 { font-size:14px; }
+  .application-feed-role { margin-top:2px; font-size:12px; }
+  .application-feed-actions { grid-column:2 / 4; grid-row:2; justify-content:flex-end; gap:5px; margin-top:7px; }
+  .application-feed-actions .application-status,.application-feed-actions .application-feed-sync-status { max-width:100px; min-height:22px; padding:2px 7px; font-size:9px; }
+  .application-feed-actions .row-actions { width:auto; flex-direction:row; justify-content:flex-end; }
+  .application-feed-actions .row-actions button { width:auto; white-space:nowrap; }
+  .application-feed-actions .row-actions button { min-height:27px; padding:0 7px; font-size:10px; }
+  .application-feed-more { grid-column:3; grid-row:1; }
+  .application-feed-more-button { width:26px; height:26px; }
+  .application-feed-disclosure { grid-column:2 / 4; grid-row:3; min-height:28px; margin-top:4px; font-size:10px; }
+  .application-feed-details { grid-column:2 / 4; grid-row:4; }
+  .application-feed-details .jd-table-label,.application-feed-details .jd-table-value { padding:7px 8px; font-size:10px; }
+  .application-feed-history-item { grid-template-columns:62px minmax(0,1fr) auto; gap:5px; }
+  .application-feed-history-jd-toggle { grid-column:3; grid-row:1; }
+  .application-feed-history-progress { grid-column:2; grid-row:2; }
+  .application-feed-history-jd { grid-column:1 / -1; }
+  .progress-aside .feed-side-card { margin:0; padding:14px; }
+  #progressTableView { padding:0 8px; }
+  #progressTableView table { min-width:760px; }
+}
+
+/* Application progress: a calm, wide reading column with aligned timeline details. */
+:root {
+  --workspace-width: 1500px;
+  --workspace-gutter: 22px;
+  --workspace-sidebar-width: 184px;
+  --workspace-aside-width: 238px;
+}
+.app-shell { width:min(var(--workspace-width), calc(100% - 48px)); }
+.progress-dashboard { grid-template-columns:var(--workspace-sidebar-width) minmax(0,1fr) var(--workspace-aside-width); gap:var(--workspace-gutter); }
+.progress-sidebar,.progress-aside { top:76px; }
+.progress-main { min-width:0; }
+.progress-heading { padding:20px 22px 16px; }
+.progress-heading h2 { font-size:21px; }
+.progress-heading p { font-size:12px; }
+.feed-toolbar { padding:12px 20px; }
+.feed-search { height:40px; }
+#applicationStatusFilter { height:40px; }
+.application-feed { padding:0 20px 20px; }
+.application-feed-item {
+  grid-template-columns:64px 18px minmax(0,1fr);
+  gap:0 12px; align-items:stretch; padding:0 0 10px; border:0; background:transparent;
+}
+.application-feed-time { padding-top:27px; color:#74848d; text-align:right; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.application-feed-card { grid-column:3; grid-row:1; min-width:0; padding:13px 16px 10px; border:1px solid #e5ebee; border-radius:11px; background:#fff; transition:border-color .15s ease,background-color .15s ease; }
+.application-feed-item:hover .application-feed-card { border-color:#cbdde6; background:#fbfdfe; box-shadow:none; }
+.application-feed-item.is-expanded { background:transparent; }
+.application-feed-item.is-expanded .application-feed-card { border-color:#e5ebee; background:#fff; }
+.application-feed-entry-top { display:grid; grid-template-columns:34px minmax(0,1fr) max-content 30px; gap:0 12px; align-items:center; min-width:0; }
+.application-company-mark { position:static; width:34px; height:34px; }
+.application-feed-content { grid-column:2; grid-row:1; min-width:0; }
+.application-feed-content-main { min-width:0; }
+.application-feed-info-row { display:block; overflow:visible; }
+.application-feed-info-row h4 { display:block; max-width:100%; margin:0; color:#233b49; font-size:14px; font-weight:700; }
+.application-feed-role { display:block; max-width:100%; margin-top:3px; color:#506671; font-size:12px; }
+.application-feed-info-row h4,.application-feed-role { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.application-feed-actions { grid-column:3; grid-row:1; display:flex; flex-direction:row; flex-wrap:nowrap; align-items:center; justify-content:flex-end; gap:7px; width:max-content; max-width:100%; margin:0; }
+.application-feed-actions .application-status,.application-feed-actions .application-feed-sync-status { flex:0 1 auto; min-width:0; max-width:128px; }
+.application-feed-actions .row-actions { display:flex; flex:0 0 auto; flex-direction:row; align-items:center; justify-content:flex-end; gap:6px; width:auto; flex-wrap:nowrap; white-space:nowrap; }
+.application-feed-actions .row-actions button { width:auto; min-height:32px; padding:0 10px; font-size:11px; }
+.application-feed-more { grid-column:4; grid-row:1; }
+.application-feed-disclosure { grid-column:1 / -1; grid-row:2; display:inline-flex; width:auto; min-height:30px; justify-self:start; gap:7px; margin:7px 0 0 47px; padding:0 6px; border-radius:6px; font-size:11px; }
+.application-feed-disclosure:hover { background:#f0f6f9; }
+.application-feed-details { grid-column:1 / -1; grid-row:3; min-width:0; margin:8px 0 0 47px; padding:14px 0 0; border-top:1px solid #e5ebee; }
+.application-feed-details .application-feed-detail-tabs { margin-bottom:12px; }
+.application-feed-detail-tab { min-height:32px; padding:0 12px; border-radius:7px; font-size:12px; }
+.application-feed-details .jd-panel { margin:0; padding:0; border:0; background:transparent; box-shadow:none; }
+.application-feed-details .jd-panel-header { margin:0 0 12px; padding:0; border:0; background:transparent; }
+.application-feed-details .jd-title { color:#2e4653; font-size:15px; line-height:1.45; }
+.application-feed-details .jd-meta { gap:6px 14px; margin-top:6px; font-size:11px; }
+.application-feed-details .jd-table-label,.application-feed-details .jd-table-value { padding:10px 12px; border-color:#e3e9ec; font-size:12px; line-height:1.75; }
+.application-feed-details .jd-table-label { background:#f6f8f9; }
+.application-feed-details .jd-table-value,.application-feed-history-jd { overflow-wrap:anywhere; }
+.application-feed-details .jd-text { margin:0 0 10px; font-size:12px; line-height:1.75; }
+.application-feed-details .jd-upload-actions button,.application-feed-details .jd-upload-editor button { min-height:34px; font-size:12px; }
+.application-feed-history-list { gap:0; }
+.application-feed-history-item { grid-template-columns:84px minmax(0,1fr) auto auto; gap:10px; padding:11px 10px; border-bottom:1px solid #e6ecef; background:transparent; }
+.application-feed-history-date { font-size:11px; }
+.application-feed-history-role { min-width:0; font-size:12px; }
+.application-feed-history-progress { font-size:11px; }
+.application-feed-history-jd-toggle { min-height:30px; font-size:11px; }
+.application-feed-history-jd { grid-column:1 / -1; min-width:0; padding:12px 0 4px; }
+.application-feed-history-empty { color:#73838c; font-size:13px; }
+.application-feed-disclosure:focus-visible,.application-feed-more-button:focus-visible,.application-feed-actions button:focus-visible,.application-feed-detail-tab:focus-visible,.application-feed-history-jd-toggle:focus-visible { outline:var(--focus-ring-width) solid var(--focus-outline); outline-offset:2px; }
+.application-feed button:focus:not(:focus-visible) { outline:none !important; box-shadow:none !important; }
+@media (max-width:1240px) {
+  .progress-dashboard { grid-template-columns:184px minmax(0,1fr); gap:18px; }
+  .progress-sidebar { grid-column:1; grid-row:1; }
+  .progress-main { grid-column:2; grid-row:1; }
+  .progress-aside { position:static; grid-column:1 / -1; grid-row:2; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+  .progress-aside .feed-side-card { margin:0; }
+}
+@media (max-width:900px) {
+  .app-shell { width:calc(100% - 32px); }
+  .progress-dashboard { grid-template-columns:1fr; gap:12px; }
+  .progress-sidebar,.progress-main,.progress-aside { grid-column:1; grid-row:auto; }
+  .progress-sidebar { position:static; display:grid; grid-template-columns:minmax(180px,.7fr) minmax(0,1.3fr); gap:10px; }
+  .progress-sidebar .feed-side-card { margin:0; }
+  .progress-aside { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:680px) {
+  html,body,#progressPanel,.progress-dashboard,.progress-main { max-width:100%; overflow-x:clip; }
+  .app-shell { width:calc(100% - 20px); padding:8px 0 26px; }
+  .app-header { width:100%; min-height:56px; margin:0 0 10px; padding:0 10px; gap:6px; }
+  .title-block h1 { font-size:14px; }
+  .brand-mark { width:27px; height:27px; }
+  .view-tabs { height:54px; }
+  .view-tab,.view-tab + .view-tab { min-height:48px; padding:0 8px; font-size:11px; }
+  .progress-sidebar { display:grid; grid-template-columns:1fr; gap:8px; padding:0; }
+  .progress-sidebar .feed-side-card { overflow:visible; }
+  .progress-sidebar .sidebar-group { min-width:0; }
+  #applicationFilters.sidebar-group-content { display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; min-width:0; }
+  #applicationFilters > .feed-filter { display:flex; width:100%; min-width:0; }
+  .progress-sidebar .feed-filter { flex:0 1 auto; white-space:normal; }
+  .feed-sidebar-groups { padding:8px; }
+  .progress-sidebar .sidebar-group-content { display:flex; flex-wrap:wrap; gap:3px; }
+  .progress-sidebar .feed-filter { display:inline-flex; width:auto; min-height:34px; margin:0; white-space:nowrap; }
+  .progress-heading { padding:15px 13px 12px; }
+  .progress-heading h2 { font-size:18px; }
+  .progress-heading > #syncButton { min-width:76px; min-height:34px; height:34px; }
+  .feed-toolbar { flex-wrap:wrap; gap:8px; padding:10px; }
+  .feed-search { flex:1 1 100%; min-width:0; }
+  #applicationStatusFilter { flex:1; }
+  .application-feed { padding:0 12px 12px; }
+  .application-feed-item { grid-template-columns:36px 14px minmax(0,1fr); gap:0 6px; padding-bottom:8px; }
+  .application-feed-time { padding-top:22px; font-size:10px; }
+  .application-feed-card { padding:10px 9px 8px; }
+  .application-feed-entry-top { grid-template-columns:minmax(0,1fr) 28px; gap:0 5px; }
+  .application-company-mark { display:none; }
+  .application-feed-content { grid-column:1; grid-row:1; }
+  .application-feed-info-row h4 { font-size:13px; }
+  .application-feed-role { font-size:11px; }
+  .application-feed-actions { grid-column:1 / -1; grid-row:2; justify-self:start; width:100%; max-width:100%; min-width:0; margin-top:8px; justify-content:flex-start; flex-wrap:wrap; gap:5px; }
+  .application-feed-actions .application-status,.application-feed-actions .application-feed-sync-status { max-width:100px; min-height:23px; padding:2px 7px; font-size:10px; }
+  .application-feed-actions .row-actions { margin-left:auto; flex-wrap:wrap; }
+  .application-feed-actions .row-actions button { min-height:30px; padding:0 8px; font-size:11px; }
+  .application-feed-more { grid-column:2; grid-row:1; }
+  .application-feed-disclosure,.application-feed-details { grid-column:1 / -1; margin-left:0; }
+  .application-feed-disclosure { grid-row:3; }
+  .application-feed-details { grid-row:4; padding-top:11px; }
+  .application-feed-details .jd-table-label,.application-feed-details .jd-table-value { padding:8px; font-size:11px; }
+  .application-feed-history-item { grid-template-columns:70px minmax(0,1fr); gap:6px 8px; align-items:start; padding:10px 4px; }
+  .application-feed-history-progress { grid-column:2; grid-row:2; }
+  .application-feed-history-jd-toggle { grid-column:2; grid-row:3; justify-self:start; }
+  .application-feed-history-jd { grid-column:1 / -1; }
+  .progress-aside { grid-template-columns:1fr; }
+  .progress-aside .feed-side-help { display:none; }
+  #progressTableView { padding:0 8px; }
+  #progressTableView table { min-width:760px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .application-feed-card,.application-feed-disclosure,.application-feed-detail-tab { transition:none; }
+}
+
+/* Component styling depends on semantic tokens so future themes only redefine variables. */
+body {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  color: var(--ink);
+}
+body::before {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background-color: var(--page-background-fallback, var(--page-bg));
+  background-image: var(--page-background-image, none);
+  background-position: center 43%;
+  background-size: cover;
+  background-repeat: no-repeat;
+  content: "";
+  pointer-events: none;
+}
+
+body .app-shell { width: min(1560px, calc(100% - 32px)); padding-top: 20px; padding-bottom: 16px; }
+body .app-header,
+body .progress-main,
+body .feed-side-card,
+body .dashboard-panel,
+body .resume-file-panel,
+body .resume-source-editor,
+body .capture-preview-body,
+body dialog article {
+  border-color: var(--panel-border);
+  background-color: var(--surface-glass);
+  box-shadow: var(--panel-shadow);
+  backdrop-filter: blur(12px);
+}
+body .app-header { border-radius: 19px; }
+body .dashboard-panel,
+body .progress-main { border-radius: var(--radius-panel); }
+body .progress-dashboard { background: transparent; }
+body .progress-sidebar,
+body .progress-aside { background: transparent; }
+body .progress-sidebar .feed-sidebar-groups {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+body .feed-sidebar-groups .sidebar-group { padding: 10px; }
+body .feed-sidebar-groups .sidebar-group + .sidebar-group {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+body .feed-side-card { border-radius: var(--radius-card); }
+body .progress-main > #applicationsWorkspace,
+body .progress-main > .workspace-section { background: transparent; }
+body .progress-heading,
+body .job-catalog-header { background: transparent; }
+body .panel-header { border-color: var(--line); background: transparent; box-shadow: none; backdrop-filter: none; }
+body .workspace-section { background: transparent; box-shadow: none; backdrop-filter: none; }
+body .progress-heading h2,
+body .panel-header h2,
+body .title-block h1,
+body .feed-summary-row strong { color: var(--ink); }
+body .progress-heading p,
+body .panel-header p,
+body .feed-welcome-note,
+body .feed-side-note { color: var(--muted-text); }
+body .brand-mark { background: var(--forest); color: #fff; }
+body .view-tab:hover { background: var(--forest-soft); color: var(--forest); }
+body .view-tab[aria-selected="true"],
+body .view-tab[aria-selected="true"]::after { color: var(--forest); background: var(--forest); }
+body .view-tab[aria-selected="true"] { background: transparent; }
+body .feed-filter.is-active { border: 1px solid var(--panel-border); background: var(--forest-soft); color: var(--forest); }
+body .feed-filter.is-active b { color: var(--forest); }
+body .feed-toolbar { border-color: var(--line); }
+body .feed-search,
+body #applicationStatusFilter,
+body .opportunity-toolbar input,
+body .opportunity-toolbar select,
+body .resume-body input,
+body .resume-body select,
+body .resume-body textarea {
+  border-color: var(--panel-border);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-input);
+  color: var(--ink);
+}
+body .feed-search:focus-within,
+body input:focus-visible,
+body select:focus-visible,
+body textarea:focus-visible { border-color: var(--border-hover); box-shadow: var(--focus-shadow); }
+body #syncButton,
+body #syncJobCatalogButton,
+body #generateAdviceButton { border-color: var(--forest); background: var(--forest); color: #fff; }
+body #syncButton:hover,
+body #syncJobCatalogButton:hover,
+body #generateAdviceButton:hover { border-color: var(--forest-hover); background: var(--forest-hover); }
+
+/* Real application records keep their existing controls in a compact card grid. */
+body .application-feed-item { display: block; min-width: 0; padding: 0; }
+body .application-feed-time { display: block; margin: 0 4px 3px 0; color: var(--muted-text); font-size: 10px; line-height: 1; text-align: right; }
+body .application-feed-card {
+  min-width: 0; height: 100%; padding: 14px;
+  border: 1px solid var(--panel-border); border-radius: var(--radius-card);
+  background: var(--surface-card); box-shadow: var(--card-shadow);
+  backdrop-filter: blur(10px);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+body .application-feed-item:hover .application-feed-card {
+  border-color: var(--border-hover); background: var(--surface-glass);
+  box-shadow: var(--shadow-hover); transform: translateY(-1px);
+}
+body .application-feed-item.is-expanded .application-feed-card { height: auto; }
+body .application-feed-entry-top { grid-template-columns: 34px minmax(0, 1fr) auto 30px; gap: 8px; }
+body .application-company-mark { border-color: var(--panel-border); border-radius: 10px; background: var(--forest-soft); color: var(--forest); }
+body .application-feed-info-row h4 { color: var(--ink); font-size: 15px; }
+body .application-feed-role { color: var(--muted-text); font-size: 13px; }
+body .application-status,
+body .application-feed-sync-status { max-width: 160px; }
+body .application-feed-disclosure { margin-left: 42px; color: var(--forest); }
+body .application-feed-disclosure:hover { background: var(--forest-soft); }
+body .application-feed-details { margin-left: 42px; border-color: var(--line); }
+body .application-feed-actions .row-actions button,
+body .feed-outline-button { border-color: var(--border-accent); color: var(--forest); }
+body .application-feed-actions .row-actions button:hover,
+body .feed-outline-button:hover { background: var(--forest-soft); }
+body .application-feed-actions .row-actions .application-feed-more-menu button {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--danger-text);
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+}
+body .application-feed-actions .row-actions .application-feed-more-menu button:hover,
+body .application-feed-actions .row-actions .application-feed-more-menu button:focus-visible {
+  border: 0;
+  outline: none;
+  background: var(--soft-bg);
+  color: var(--danger-text);
+}
+
+body .status-bar { border-color: var(--panel-border); border-radius: 12px; background: var(--surface-glass); box-shadow: var(--card-shadow); backdrop-filter: blur(10px); }
+body .status-bar p { color: var(--ink); }
+body .job-catalog-table tr:hover td,
+body .job-catalog-table tbody tr:hover { background: var(--row-hover); }
+body .job-catalog-table { background: var(--surface-card); }
+body .job-catalog-table th { background: var(--surface-table-heading); }
+body .capture-preview-item,
+body .comment-card { border-color: var(--panel-border); background: var(--surface-card); }
+body .resume-paper,
+body .resume-review-document,
+body .page-nav button { border-color: var(--line); background: var(--surface-document); }
+body .opportunity-list,
+body .resume-body,
+body .capture-preview-list { color: var(--ink); }
+body button:focus-visible,
+body a:focus-visible,
+body [tabindex]:focus-visible { outline: 3px solid var(--focus-outline); outline-offset: 2px; }
+
+@media (max-width: 680px) {
+  body .app-shell { width: calc(100% - 20px); padding-top: 8px; }
+  body .application-feed-card { padding: 11px; }
+  body .application-feed-entry-top { grid-template-columns: minmax(0, 1fr) 28px; gap: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body .application-feed-card { transition: none; }
+}
+
+/* Group primary and contextual navigation in a persistent, Recent-inspired side rail. */
+body .app-shell { display: grid; grid-template-columns: 238px minmax(0, 1fr); align-items: start; gap: 18px; }
+body .app-sidebar { grid-column: 1; grid-row: 1; position: sticky; top: 16px; z-index: 10; display: flex; min-width: 0; min-height: calc(100vh - 32px); flex-direction: column; gap: 12px; padding: 16px 13px; border: 1px solid var(--panel-border); border-radius: 19px; background: var(--surface-glass); box-shadow: var(--panel-shadow); backdrop-filter: blur(12px); }
+body .app-sidebar .app-header { position: static; display: flex; min-height: 0; flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 2px 4px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
+body .app-sidebar .title-block { padding: 0 2px 16px; }
+body .app-sidebar .title-block h1 { font-size: 18px; }
+body .app-sidebar .brand-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
+body .app-sidebar .sidebar-nav-label { margin: 0 8px 7px; color: var(--muted-text); font-size: 11px; font-weight: 650; letter-spacing: .04em; }
+body .app-sidebar .view-tabs { display: grid; flex: none; gap: 3px; height: auto; overflow: visible; }
+body .app-sidebar .view-tab,
+body .app-sidebar .view-tab + .view-tab { width: 100%; min-height: 40px; justify-content: flex-start; padding: 0 10px; border-radius: 8px; text-align: left; }
+body .app-sidebar .view-tab[aria-selected="true"] { background: var(--forest-soft); }
+body .app-sidebar .view-tab[aria-selected="true"]::after { display: none; }
+body .app-content { grid-column: 2; grid-row: 1; min-width: 0; }
+body .app-sidebar .progress-sidebar { position: static; display: grid; grid-template-columns: 1fr; gap: 10px; padding: 0; }
+body .app-sidebar .progress-sidebar .feed-side-card { margin: 0; padding: 10px 4px; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
+body .app-sidebar .feed-sidebar-groups { padding-top: 3px !important; }
+body .app-sidebar .sidebar-group { padding: 4px 0 9px; }
+body .app-sidebar .sidebar-group + .sidebar-group { border-top: 1px solid var(--line); padding-top: 11px; }
+body .app-sidebar .feed-filter { min-height: 37px; padding-inline: 9px; }
+body:not([data-active-tab="progress"]) .app-sidebar .progress-sidebar { display: none; }
+body .resume-sidebar { display: grid; gap: 10px; align-content: start; padding: 7px 3px; }
+body .resume-sidebar h2 { margin: 0 0 6px; color: var(--ink); font-size: 16px; }
+body .resume-sidebar .resume-control-label { margin: 0; color: var(--muted-text); font-size: 12px; }
+body .resume-sidebar select { min-height: 40px; margin: 0; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); }
+body .resume-sidebar button { width: 100%; min-height: 38px; margin: 0; }
+body .resume-sidebar[hidden], body .progress-sidebar[hidden] { display: none !important; }
+body .app-content > .tab-panel { margin: 0; }
+
+body .progress-dashboard { grid-template-columns: minmax(0, 1fr) var(--workspace-aside-width); gap: 18px; }
+body .progress-dashboard { grid-template-columns: minmax(0, 1fr) var(--workspace-aside-width); }
+body .progress-main { grid-column: 1; grid-row: 1; }
+body .progress-aside { grid-column: 2; grid-row: 1; position: sticky; top: 20px; display: grid; align-content: start; gap: 14px; }
+body .application-feed-time { flex: 0 0 auto; margin: 0; padding: 0; color: var(--muted-text); font-size: 10px; line-height: 1; text-align: right; white-space: nowrap; }
+body .application-feed { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 20px 20px; }
+body .application-feed-item.is-expanded { grid-column: 1 / -1; }
+body .application-feed-card { height: auto; padding: 12px; }
+body .application-feed-item.is-expanded .application-feed-card { height: auto; }
+body .application-feed-entry-top { grid-template-columns: 39px minmax(0, 1fr) max-content; grid-template-rows: auto auto; gap: 5px 10px; align-items: center; }
+body .application-company-mark { width: 39px; height: 39px; grid-column: 1; grid-row: 1 / 3; }
+body .application-feed-content { display: contents; }
+body .application-feed-content-main { display: contents; }
+body .application-feed-info-row { display: flex; min-width: 0; grid-column: 2; grid-row: 1; align-items: center; justify-content: flex-start; gap: 7px; flex-wrap: nowrap; }
+body .application-feed-info-row h4 { flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; font-size: 14px; }
+body .application-feed-info-row .application-status,
+body .application-feed-info-row .application-feed-sync-status { flex: 0 0 auto; max-width: 150px; }
+body .application-feed-role { grid-column: 2; grid-row: 2; min-width: 0; margin-top: 0; overflow: hidden; color: var(--muted-text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+body .application-feed-actions { display: grid; grid-column: 3; grid-row: 1 / 3; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; justify-items: end; gap: 5px; width: 100%; min-width: 0; max-width: none; margin: 0; }
+body .application-feed-actions .row-actions { display: flex; flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 5px; width: auto; }
+body .application-feed-actions .row-actions button { min-height: 29px; padding-inline: 9px; font-size: 11px; }
+body .application-feed-actions .application-feed-more { position: relative; grid-column: auto; grid-row: auto; justify-self: auto; align-self: center; flex: 0 0 auto; }
+body .application-feed-actions .application-feed-time { text-align: right; }
+body .application-feed-disclosure { margin: 6px 0 0 49px; }
+body .application-feed-details { margin-left: 49px; }
+body .application-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 22px 18px; border-block: 1px solid var(--line); }
+body #applicationAside[hidden],
+body #applicationHelpAside[hidden],
+body #opportunityAside[hidden],
+body #progressAsideOverview[hidden] { display: none !important; }
+body .application-metrics .metric { display: flex; min-width: 0; min-height: 72px; align-items: center; gap: 12px; padding: 12px 16px; border-right: 1px solid var(--line); }
+body .application-metrics .metric:first-child { padding-left: 2px; }
+body .application-metrics .metric:last-child { border-right: 0; }
+body .application-metrics .metric-mark { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 9px; background: var(--forest-soft); color: var(--forest); font-size: 14px; }
+body .application-metrics .metric-copy { display: flex; min-width: 0; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+body .application-metrics .metric-copy strong { color: var(--ink); font-size: 21px; line-height: 1; font-variant-numeric: tabular-nums; }
+body .application-metrics .metric-copy span { color: var(--muted-text); font-size: 13px; }
+body .application-metrics .metric.attention .metric-mark { background: #fff2e9; color: #b85d36; }
+body .application-metrics .metric.attention .metric-copy strong { color: #b85d36; }
+body .application-attention:has(.feed-attention-empty) { display: none; }
+body .feed-attention-list { display: flex; min-width: 0; gap: 14px; flex-wrap: wrap; }
+body .workspace-section .opportunity-company-filters[role="group"],
+body .workspace-section .opportunity-company-filters[role="group"]:focus-within {
+  display:flex; flex:0 0 100%; flex-wrap:wrap; align-items:center; justify-content:flex-start; gap:8px;
+  width:100%; min-width:0; margin:0; padding:0; border:0; border-radius:0; outline:0; background:transparent; box-shadow:none;
+}
+body .workspace-section .opportunity-company-filters button {
+  display:inline-flex; width:auto; min-height:34px; flex:0 0 auto; align-items:center; gap:7px;
+  margin:0; padding:6px 11px; border:1px solid var(--line); border-radius:999px;
+  color:var(--muted-text); background:var(--surface-card); box-shadow:none; font-size:12px; white-space:nowrap; cursor:pointer;
+}
+body .workspace-section .opportunity-company-filters button:hover { border-color:var(--border-hover); background:var(--surface-glass); }
+body .workspace-section .opportunity-company-filters button.is-active { color:var(--forest); border-color:var(--border-accent); background:var(--forest-soft); }
+body .workspace-section .opportunity-company-filters b { min-width:18px; padding:1px 5px; border-radius:999px; background:var(--soft-bg); color:var(--muted-text); font-size:10px; font-weight:700; line-height:1.4; text-align:center; }
+body .workspace-section .opportunity-company-filters button.is-active b { background:var(--surface-card); color:var(--forest); }
+body .workspace-section .opportunity-company-filters button:focus-visible { outline:var(--focus-ring-width) solid var(--focus-outline); outline-offset:2px; }
+body .workspace-section .opportunity-company-filters button:focus:not(:focus-visible) { outline:none; box-shadow:none; }
+body .company-focus-notice { flex:0 0 100%; margin:0; color:var(--muted); font-size:12px; }
+body .company-focus-notice button { width:auto; min-height:0; margin:0; padding:0; border:0; color:var(--forest); background:none; box-shadow:none; font:inherit; line-height:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+body .company-favorite-list { display:grid; gap:8px; }
+body .company-favorite-item { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; gap:3px 10px; align-items:start; padding:9px 10px; border:1px solid var(--border-inset); border-left:2px solid var(--border-accent); border-radius:var(--radius-control); background:var(--surface-inset); }
+body .company-favorite-name { grid-column:1; grid-row:1; min-width:0; overflow:hidden; margin:0; padding:0; border:0; color:var(--ink); background:transparent; box-shadow:none; font:inherit; font-size:13px; font-weight:700; text-align:left; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+body .company-favorite-item small { grid-column:1; grid-row:2; min-width:0; overflow:hidden; color:var(--muted-text); font-size:11px; line-height:1.45; text-overflow:ellipsis; white-space:nowrap; }
+body .company-favorite-action { grid-column:2; grid-row:1; align-self:center; width:auto; min-height:26px; margin:0; padding:4px 0 4px 6px; border:0; color:var(--forest); background:transparent; box-shadow:none; font-size:11px; font-weight:650; text-align:right; white-space:nowrap; cursor:pointer; }
+body .company-favorite-name:hover, body .company-favorite-action:hover { color:var(--forest-hover); background:transparent; text-decoration:underline; text-underline-offset:3px; }
+body .company-favorite-action:focus-visible, body .company-favorite-name:focus-visible, body .company-favorites-more:focus-visible { outline:var(--focus-ring-width) solid var(--focus-outline); outline-offset:2px; }
+body .company-favorites-more { grid-column:1 / -1; grid-row:auto; justify-self:start; width:auto; min-height:24px; margin:0; padding:4px 0; border:0; color:var(--forest); background:transparent; font-size:11px; text-align:left; }
+body .company-favorite-empty { margin:0; color:var(--muted); font-size:12px; }
+body .aside-divider { height:1px; margin:13px 0; background:var(--line); }
+body .progress-aside .feed-side-card h3 { margin-bottom:10px; font-size:14px; line-height:1.4; }
+body .progress-aside .feed-summary-row { min-height:36px; gap:12px; font-size:13px; }
+body .progress-aside .feed-summary-row strong { font-size:16px; font-variant-numeric:tabular-nums; }
+body .progress-aside .company-favorite-item + .company-favorite-item { margin-top:1px; }
+body .feed-attention-item { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--ink); font-size: 12px; }
+body .feed-attention-copy { display: flex; min-width: 0; gap: 5px; flex-wrap: wrap; }
+body .feed-attention-copy small { color: var(--muted-text); }
+body .feed-attention-icon { color: #b85d36; font-weight: 700; }
+body .feed-section-heading { margin: 0 22px; padding: 1px 0 8px; }
+body .feed-section-heading h3 { margin: 0; color: var(--ink); font-size: 17px; letter-spacing: -.02em; }
+
+@media (max-width: 900px) {
+  body .application-feed { grid-template-columns: 1fr; }
+}
+@media (max-width: 1380px) {
+  body .progress-dashboard { grid-template-columns: minmax(0, 1fr); }
+  body .progress-aside { position: static; grid-column: 1; grid-row: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  body .app-shell { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  body .app-shell > .app-sidebar { grid-column: 1; grid-row: 1; position: sticky; top: 8px; min-height: 0; padding: 10px; }
+  body .app-sidebar .app-header { flex-direction: row; align-items: center; gap: 12px; padding: 0 0 8px; }
+  body .app-sidebar .title-block { padding: 0; }
+  body .app-sidebar .title-block h1 { font-size: 15px; }
+  body .app-sidebar .sidebar-nav-label { display: none; }
+  body .app-sidebar .view-tabs { display: flex; flex: 1; flex-direction: row; justify-content: flex-end; gap: 2px; }
+  body .app-sidebar .view-tab,
+  body .app-sidebar .view-tab + .view-tab { width: auto; min-height: 38px; padding-inline: 10px; text-align: center; }
+  body .app-shell > .app-content { grid-column: 1; grid-row: 2; }
+  body .app-sidebar .progress-sidebar { grid-template-columns: minmax(160px, .7fr) minmax(0, 1.3fr); align-items: start; }
+  body .progress-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body .app-sidebar .feed-sidebar-groups { padding: 4px !important; }
+  body .app-sidebar .sidebar-group + .sidebar-group { border: 0; padding-top: 4px; }
+}
+@media (max-width: 680px) {
+  body .app-shell { width: calc(100% - 20px); padding-top: 8px; }
+  body .app-sidebar .app-header { flex-wrap: wrap; }
+  body .app-sidebar .view-tabs { flex-basis: 100%; justify-content: flex-start; }
+  body .app-sidebar .view-tab,
+  body .app-sidebar .view-tab + .view-tab { flex: 0 0 auto; }
+  body .app-sidebar .progress-sidebar { grid-template-columns: 1fr; }
+  body .app-sidebar .sidebar-group-content { display: flex; flex-wrap: wrap; }
+  body .app-sidebar #applicationFilters.sidebar-group-content { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body .app-sidebar .feed-filter { width: 100%; }
+  body .application-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 12px 13px; }
+  body .application-metrics .metric { min-height: 52px; padding: 8px 2px; border-right: 0; border-bottom: 1px solid var(--line); }
+  body .application-metrics .metric:last-child { border-bottom: 0; }
+  body .feed-section-heading { margin-inline: 12px; }
+  body .application-feed { grid-template-columns: 1fr; padding-inline: 12px; }
+  body .progress-aside { grid-template-columns: 1fr; }
+  body .application-feed-entry-top { grid-template-columns: 34px minmax(0, 1fr); grid-template-rows: auto auto auto; gap: 5px 8px; }
+  body .application-company-mark { grid-column: 1; grid-row: 1 / 3; }
+  body .application-feed-info-row { grid-column: 2; grid-row: 1; gap: 5px; }
+  body .application-feed-info-row h4 { white-space: normal; overflow-wrap: anywhere; }
+  body .application-feed-role { grid-column: 2; grid-row: 2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  body .application-feed-actions { grid-column: 2; grid-row: 3; justify-items: start; justify-content: flex-start; margin-top: 4px; }
+  body .application-feed-actions .application-feed-time { text-align: left; }
+  body .application-feed-actions .row-actions { justify-content: flex-start; }
+  body .application-feed-disclosure { margin-left: 0; }
+  body .application-feed-details { margin-left: 0; }
+}
+
+/* Application detail panels share the active theme's forest palette and card language. */
+body .application-feed-details { border-color: var(--application-detail-divider); }
+body .application-feed-detail-tabs { gap: 18px; margin-bottom: 12px; border-bottom: 1px solid var(--application-detail-divider); }
+body .application-feed-detail-tab { position: relative; min-height: 36px; padding: 0 2px; border-radius: 0; background: transparent; color: var(--application-detail-muted); }
+body .application-feed-detail-tab.is-active { background: transparent; color: var(--application-detail-accent); }
+body .application-feed-detail-tab.is-active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px; background: var(--application-detail-accent); content: ""; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-panel { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--application-detail-text); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-panel-header { align-items: center; margin: 0; padding: 0; border: 0; background: transparent; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-title { margin: 0; color: var(--application-detail-accent); font-size: 12px; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-meta { color: var(--application-detail-muted); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-meta span { padding: 2px 7px; border-radius: 999px; background: var(--application-detail-accent-soft); color: var(--application-detail-accent); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-link { color: var(--application-detail-accent); font-size: 11px; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-text { margin: 0; color: var(--application-detail-muted); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-content { overflow: hidden; border: 1px solid var(--application-detail-border); border-radius: var(--application-detail-radius); background: var(--application-detail-surface); box-shadow: var(--application-detail-shadow); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-section { padding: 5px 10px; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-section + .jd-unified-section { padding-top: 2px; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-heading { margin: 0 0 2px; color: var(--application-detail-text); font-size: 12px; font-weight: 650; line-height: 1.35; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-value { margin: 0; color: var(--application-detail-muted); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload { margin-top: 3px; padding-top: 7px; border-top: 1px solid var(--application-detail-divider); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-hint { color: var(--application-detail-muted); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-actions button,
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button { border-color: var(--application-detail-accent-border); color: var(--application-detail-accent); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor textarea { border-color: var(--application-detail-border); background: var(--application-detail-surface); color: var(--application-detail-text); }
+body .application-feed-history-item { border: 1px solid var(--application-detail-border); border-radius: var(--application-detail-radius); background: var(--application-detail-surface); box-shadow: var(--application-detail-shadow); }
+body .application-feed-history-item + .application-feed-history-item { margin-top: 8px; }
+body .application-feed-history-date,
+body .application-feed-history-progress { color: var(--application-detail-muted); }
+body .application-feed-history-role { color: var(--application-detail-text); }
+body .application-feed-history-jd-toggle { color: var(--application-detail-accent); }
+body .application-feed-history-jd-toggle:hover { background: var(--application-detail-accent-soft); }
+body .application-feed-history-jd { border: 1px solid var(--application-detail-border); border-radius: var(--application-detail-radius); background: var(--application-detail-panel); }
+body .application-feed-history-empty { color: var(--application-detail-muted); }
+body .application-feed-details :is(button, a):focus-visible { outline-color: var(--focus-outline); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-actions button,
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button { border-color: var(--application-detail-accent); background: var(--application-detail-accent); color: #fff; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-actions button:hover,
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button:hover { border-color: var(--forest-hover); background: var(--forest-hover); color: #fff; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-actions button:focus-visible,
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button:focus-visible { outline: 3px solid var(--focus-outline); outline-offset: 2px; }
+
+/* Company overview follows the active theme while preserving its dense table layout. */
+body .workspace-section .job-catalog-header { border-color: var(--opportunity-divider); }
+body .workspace-section .job-catalog-header h2 { color: var(--opportunity-text); }
+body .workspace-section .job-catalog-header p,
+body .workspace-section .opportunity-summary { color: var(--opportunity-muted); }
+body .workspace-section #manageIndustryCategories {
+  border: 1px solid var(--opportunity-accent-border);
+  border-radius: var(--radius-control);
+  background: var(--opportunity-accent-soft);
+  color: var(--opportunity-accent);
+}
+body .workspace-section #manageIndustryCategories:hover {
+  border-color: var(--opportunity-accent);
+  background: var(--opportunity-surface);
+}
+body .workspace-section .job-catalog-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--opportunity-border);
+  border-radius: var(--opportunity-radius);
+  background: var(--opportunity-surface);
+  box-shadow: var(--opportunity-shadow);
+  backdrop-filter: blur(10px);
+}
+body .workspace-section .job-catalog-table { background: var(--opportunity-surface); color: var(--opportunity-text); }
+body .workspace-section .job-catalog-table th {
+  border-color: var(--opportunity-divider);
+  background: var(--surface-table-heading);
+  color: var(--opportunity-muted);
+}
+body .workspace-section .job-catalog-table td {
+  border-color: var(--opportunity-divider);
+  background-color: var(--opportunity-surface);
+  color: var(--opportunity-text);
+}
+body .workspace-section .job-catalog-table tbody tr:hover td { background: var(--row-hover); }
+body .workspace-section .job-catalog-table .company-name { color: var(--opportunity-text); }
+body .workspace-section .job-catalog-table .job-company-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+body .workspace-section .job-catalog-table .company-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body .workspace-section .job-catalog-table .job-tag {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--opportunity-accent-soft);
+  color: var(--opportunity-accent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body .workspace-section .job-catalog-table .job-location { color: var(--opportunity-muted); }
+body .workspace-section .job-catalog-table .referral-copy {
+  border: 1px solid var(--opportunity-accent-border) !important;
+  border-radius: var(--radius-control);
+  background: var(--opportunity-accent-soft) !important;
+  color: var(--opportunity-accent) !important;
+}
+body .workspace-section .job-catalog-table .referral-copy:hover {
+  border-color: var(--opportunity-accent) !important;
+  background: var(--opportunity-surface) !important;
+}
+body .workspace-section .job-quick-actions .job-apply-button {
+  border: 1px solid var(--opportunity-accent);
+  border-radius: var(--radius-control);
+  background: var(--opportunity-accent);
+  color: #fff;
+}
+body .workspace-section .job-quick-actions .job-apply-button:hover:not(:disabled) {
+  border-color: var(--opportunity-accent-hover);
+  background: var(--opportunity-accent-hover);
+}
+body .workspace-section .job-quick-actions .job-apply-button:disabled { opacity: .58; }
+body .workspace-section .job-quick-actions .job-apply-button.is-applied,
+body .workspace-section .job-quick-actions .job-apply-button.is-active {
+  border-color: var(--opportunity-accent-border);
+  background: var(--opportunity-success-bg);
+  color: var(--opportunity-success-text);
+}
+body .workspace-section .job-quick-actions .job-favorite-button {
+  border-color: var(--opportunity-accent-border);
+  border-radius: var(--radius-control);
+  background: var(--opportunity-surface);
+  color: var(--opportunity-muted);
+}
+body .workspace-section .job-quick-actions .job-favorite-button:hover {
+  border-color: var(--opportunity-accent);
+  background: var(--opportunity-accent-soft);
+  color: var(--opportunity-accent);
+}
+body .workspace-section .job-quick-actions .job-favorite-button.is-active {
+  border-color: var(--opportunity-accent-border);
+  background: var(--opportunity-success-bg);
+  color: var(--opportunity-success-text);
+}
+body .workspace-section .job-quick-actions :is(button, a):focus-visible,
+body .workspace-section #manageIndustryCategories:focus-visible { outline-color: var(--focus-outline); }
+
+/* Each progress column gets one bounded frosted surface; inner content stays clear. */
+body .progress-dashboard {
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body .app-sidebar,
+body .progress-main,
+body .progress-aside {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  background-color: var(--progress-column-surface);
+  box-shadow: var(--panel-shadow);
+  -webkit-backdrop-filter: blur(var(--progress-column-blur));
+  backdrop-filter: blur(var(--progress-column-blur));
+}
+body .progress-aside {
+  align-self: start;
+  position: static;
+  height: max-content;
+  min-height: 0;
+  gap: 0;
+  padding: 14px;
+}
+body .progress-aside .feed-side-card {
+  min-width: 0;
+  margin: 0;
+  padding: 4px 2px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body .progress-aside .feed-side-card:not([hidden]) + .feed-side-card:not([hidden]) { padding-top: 14px; border-top: 1px solid var(--line); }
+body .progress-aside .feed-side-card:last-child { padding-bottom: 2px; }
+body .progress-aside .feed-side-card h3 { color: var(--ink); }
+
+@media (max-width: 900px) {
+  body .progress-aside { padding: 12px; }
+}
+
+/* Give the feed and its summary cards more breathing room and softer contrast. */
+body .application-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 22px 16px;
+  padding: 12px 0 16px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+body .application-metrics .metric,
+body .application-metrics .metric:first-child,
+body .application-metrics .metric:last-child {
+  min-height: 68px;
+  gap: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-card);
+  background: var(--progress-card-surface);
+  box-shadow: 0 3px 10px rgba(20, 48, 29, .06);
+}
+body .application-metrics .metric-copy { gap: 10px; }
+body .application-metrics .metric-copy span,
+body .application-feed-time,
+body .application-feed-role,
+body .feed-summary-row { color: var(--progress-muted-text); }
+body .application-feed { padding: 12px 20px 20px; }
+body .application-feed-card {
+  border-color: var(--panel-border);
+  border-radius: calc(var(--radius-card) + 2px);
+  background: var(--progress-card-surface);
+}
+body .application-feed-item:hover .application-feed-card,
+body .application-feed-item.is-expanded .application-feed-card {
+  background: var(--progress-card-hover-surface);
+}
+body .app-sidebar .feed-filter.is-active {
+  border: 1px solid var(--border-accent);
+  background: var(--forest-soft);
+  color: var(--forest);
+  box-shadow: none;
+}
+body .app-sidebar .feed-filter.is-active b { color: var(--forest); }
+body .app-sidebar .feed-filter:focus {
+  border-color: var(--border-accent);
+  outline: none;
+  box-shadow: none;
+}
+body .app-sidebar .feed-filter:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+body .application-feed-info-row h4,
+body .application-feed-actions .application-status,
+body .application-feed-actions .application-feed-sync-status { color: var(--ink); }
+
+body .workspace-section #opportunitySearch {
+  padding: 0 12px 0 40px;
+  background-position: 12px center;
+  background-repeat: no-repeat;
+}
+body .workspace-section .opportunity-pagination {
+  display: grid;
+  grid-template-columns: 32px 64px 32px;
+  justify-content: end;
+  gap: 8px;
+  width: 100%;
+  margin: 12px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--opportunity-divider);
+}
+body .workspace-section .opportunity-page-status {
+  min-width: 0;
+  color: var(--opportunity-pagination-text);
+  text-align: center;
+}
+body .workspace-section .opportunity-pagination button {
+  border-color: var(--opportunity-accent-border);
+  border-radius: var(--radius-control);
+  background: var(--opportunity-accent-soft);
+  color: var(--opportunity-accent);
+}
+body .workspace-section .opportunity-pagination button:hover:not(:disabled) {
+  border-color: var(--opportunity-accent);
+  background: var(--opportunity-success-bg);
+  color: var(--opportunity-accent-hover);
+}
+body .workspace-section .opportunity-pagination button:disabled {
+  border-color: var(--opportunity-accent-border);
+  background: var(--opportunity-accent-soft);
+  color: var(--opportunity-accent);
+  opacity: .45;
+  cursor: not-allowed;
+}
+body .workspace-section .opportunity-pagination button:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+@media (max-width: 680px) {
+  body .application-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 0 12px 13px;
+    padding: 12px 0 14px;
+  }
+  body .application-metrics .metric,
+  body .application-metrics .metric:first-child,
+  body .application-metrics .metric:last-child {
+    min-height: 56px;
+    padding: 8px 10px;
+  }
+  body .application-feed { padding: 12px 12px 12px; }
+}
+
+/* Resume analysis follows the forest document-workspace prototype. */
+body #resumePanel > .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+  padding: 22px 22px 17px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+body #resumePanel .resume-page-heading { min-width: 0; }
+body #resumePanel .resume-page-eyebrow { margin: 0 0 3px; color: var(--muted-text); font-size: 10px; font-weight: 700; letter-spacing: .06em; }
+body #resumePanel .resume-page-heading h2 { margin: 0; color: var(--ink); font-size: 22px; font-weight: 700; letter-spacing: -.035em; }
+body #resumePanel .resume-page-description { margin: 5px 0 0; color: var(--muted-text); font-size: 12px; }
+body #resumePanel .resume-privacy-note { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-card); color: var(--muted-text); font-size: 10px; white-space: nowrap; }
+body #resumePanel .resume-privacy-note > span { display: grid; width: 16px; height: 16px; place-items: center; border-radius: 50%; background: var(--forest-soft); color: var(--forest); font-size: 10px; font-weight: 700; }
+body #resumePanel .resume-body { display: block; padding: 17px 22px 22px; }
+body #resumePanel .resume-main { min-width: 0; }
+body #resumePanel :is(.resume-empty-state, .resume-ready-view, #adviceOutput)[hidden] { display: none !important; }
+body #resumePanel :is(.resume-empty-state, .resume-ready-view, #adviceOutput):not([hidden]) { animation: resume-view-enter .2s ease-out both; }
+@keyframes resume-view-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+body #resumePanel .resume-empty-state {
+  display: grid;
+  min-height: clamp(240px, 34vh, 360px);
+  justify-items: center;
+  align-content: center;
+  gap: 9px;
+  margin: 0;
+  padding: 25px 18px;
+  border: 1px dashed var(--border-accent);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  text-align: center;
+}
+body #resumePanel .resume-empty-mark { display: grid; width: 46px; height: 46px; place-items: center; margin-bottom: 2px; border-radius: 14px; background: var(--forest-soft); color: var(--forest); }
+body #resumePanel .resume-empty-state h3 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; }
+body #resumePanel .resume-empty-state p { max-width: 460px; margin: 0; color: var(--muted-text); font-size: 12px; line-height: 1.7; }
+body #resumePanel .resume-empty-state small { color: var(--muted-text); font-size: 10px; }
+body #resumePanel .resume-ready-view { min-width: 0; }
+body #resumePanel .resume-ready-document {
+  min-width: 0;
+  padding: 17px 19px 20px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: var(--card-shadow);
+}
+body #resumePanel .resume-ready-document > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+body #resumePanel .resume-ready-document > header h3 { margin: 0; color: var(--ink); font-size: 14px; font-weight: 650; }
+body #resumePanel .resume-ready-document > header span { color: var(--muted-text); font-size: 10px; }
+body #resumePanel .resume-ready-document .resume-section-content { color: var(--ink); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+body #resumePanel .resume-ready-document .resume-section-content > :first-child { margin-top: 0; }
+body #resumePanel .resume-ready-document .resume-section-content > :last-child { margin-bottom: 0; }
+body #resumePanel .resume-file-panel {
+  display: block;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+body #resumePanel .resume-toolbar-row { display: flex; min-width: 0; min-height: 38px; flex-wrap: wrap; align-items: center; gap: 8px; }
+body #resumePanel .resume-control-group { display: inline-flex; flex: 1 1 220px; min-width: 0; align-items: center; gap: 8px; white-space: nowrap; }
+body #resumePanel .resume-file-mark { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 9px; background: var(--forest-soft); color: var(--forest); }
+body #resumePanel .resume-control-label { margin: 0; color: var(--ink); font-size: 12px; font-weight: 650; }
+body #resumePanel .resume-file-name { display: block; max-width: 190px; min-width: 0; overflow: hidden; color: var(--muted-text); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+body #resumePanel .resume-toolbar-row .resume-toolbar { display: contents; }
+body #resumePanel :is(.resume-toolbar-row button, .resume-source-editor-actions button, .analysis-mode-popover button, .resume-export-menu button) {
+  display: inline-flex;
+  width: auto;
+  min-width: 0;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-control);
+  background: var(--surface-input);
+  box-shadow: none;
+  color: var(--forest);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+body #resumePanel :is(.resume-toolbar-row button, .resume-source-editor-actions button, .analysis-mode-popover button, .resume-export-menu button):hover:not(:disabled) {
+  border-color: var(--border-hover);
+  background: var(--forest-soft);
+  color: var(--forest-hover);
+}
+body #resumePanel #uploadResumeButton,
+body #resumePanel #generateAdviceButton,
+body #resumePanel #saveResumeMarkdownButton,
+body #resumePanel .proposal-card .comment-actions button:first-child:not(:disabled) {
+  border-color: var(--forest);
+  background: var(--forest);
+  color: #fff;
+}
+body #resumePanel #uploadResumeButton:hover:not(:disabled),
+body #resumePanel #generateAdviceButton:hover:not(:disabled),
+body #resumePanel #saveResumeMarkdownButton:hover:not(:disabled),
+body #resumePanel .proposal-card .comment-actions button:first-child:not(:disabled):hover {
+  border-color: var(--forest-hover);
+  background: var(--forest-hover);
+  color: #fff;
+}
+body #resumePanel :is(#uploadResumeButton, #generateAdviceButton, #saveResumeMarkdownButton):disabled { border-color: var(--line); background: var(--soft-bg); color: var(--muted-text); opacity: .68; cursor: not-allowed; }
+body #resumePanel #deleteResumeButton,
+body #resumePanel #cancelAdviceButton,
+body #resumePanel #cancelResumeMarkdownButton { border-color: var(--line); background: transparent; color: var(--muted-text); }
+body #resumePanel #deleteResumeButton:hover:not(:disabled),
+body #resumePanel #cancelAdviceButton:hover:not(:disabled),
+body #resumePanel #cancelResumeMarkdownButton:hover:not(:disabled) { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
+body #resumePanel button:disabled { border-color: var(--line); background: var(--soft-bg); color: var(--muted-text); opacity: .68; cursor: not-allowed; }
+body #resumePanel .resume-export-control,
+body #resumePanel .analysis-mode-control { position: relative; flex: 0 0 auto; min-width: 0; }
+body #resumePanel .analysis-mode-toggle { justify-content: space-between; border-color: var(--border-accent); background: var(--surface-input); color: var(--forest); white-space: nowrap; }
+body #resumePanel .analysis-mode-toggle:hover,
+body #resumePanel .analysis-mode-toggle[aria-expanded="true"] { border-color: var(--border-hover); background: var(--forest-soft); color: var(--forest-hover); }
+body #resumePanel .analysis-mode-toggle::after { border-color: currentColor; }
+body #resumePanel .resume-thinking-mode,
+body #resumePanel .skill-controls select { min-height: 38px; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background-color: var(--surface-input); color: var(--ink); color-scheme: light; }
+body #resumePanel .resume-thinking-mode { width: auto; min-width: 120px; padding: 0 30px 0 11px; }
+body #resumePanel select:focus-visible { border-color: var(--border-hover); box-shadow: var(--focus-shadow); }
+body .resume-sidebar select option:checked,
+body #resumePanel select option:checked { background: var(--forest); color: #fff; }
+body .resume-sidebar select option:hover,
+body #resumePanel select option:hover,
+body .resume-sidebar select option:focus,
+body #resumePanel select option:focus { background: var(--forest-soft); color: var(--forest); }
+body #resumePanel #resumeSourceEditor {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 13px;
+  padding: 15px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  color: var(--ink);
+}
+body #resumePanel #resumeSourceEditor[hidden] { display: none !important; }
+body #resumePanel #resumeSourceEditor > label { margin: 0; color: var(--ink); font-size: 14px; font-weight: 650; }
+body #resumePanel #resumeSourceTextarea { min-height: 320px; margin: 0; padding: 13px 14px; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--ink); font-size: 13px; line-height: 1.75; }
+body #resumePanel #resumeSourceEditor > small { color: var(--muted-text); font-size: 11px; line-height: 1.6; }
+body #resumePanel .resume-export-menu,
+body #resumePanel .analysis-mode-popover { border-color: var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); box-shadow: var(--card-shadow); }
+body #resumePanel .resume-export-menu button { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; color: var(--ink); }
+body #resumePanel .resume-export-menu button:hover,
+body #resumePanel .resume-export-menu button:focus-visible { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
+body #resumePanel .analysis-mode-popover .skill-controls label { color: var(--muted-text); }
+body #resumePanel .skill-manager { border-color: var(--line); }
+body #resumePanel .skill-manager summary { color: var(--forest); }
+body #resumePanel .skill-default-label { color: var(--muted-text); }
+body #resumePanel .skill-list .skill-item { border-color: var(--line); background: var(--surface-card); color: var(--ink); }
+body #resumePanel .resume-review-document,
+body #resumePanel .proposal-card,
+body #resumePanel .category-item,
+body #resumePanel .resume-source-editor { border-color: var(--line); }
+body #resumePanel .category-item[aria-selected="true"],
+body #resumePanel .resume-review-section.is-active { border-color: var(--border-accent); background: var(--forest-soft); }
+body #resumePanel .resume-review-section.is-active { box-shadow: 14px 0 var(--forest-soft), -14px 0 var(--forest-soft); }
+body #resumePanel .resume-review-section h3 { color: var(--ink); }
+body #resumePanel .resume-section-content { color: var(--ink); }
+body #resumePanel :is(.resume-section-content, .proposal-card, .resume-review-section) a { color: var(--forest); }
+body #resumePanel .proposal-card.is-selected { border-color: var(--border-hover); background: var(--forest-soft); box-shadow: 0 0 0 2px var(--focus-outline); }
+body #resumePanel .review-summary { border-color: var(--panel-border); border-left-color: var(--forest); background: var(--surface-card); }
+body #resumePanel .decision-pill.is-loading { display: inline-flex; align-items: center; gap: 7px; }
+body #resumePanel .decision-pill.is-loading::before { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: currentColor; content: ""; animation: resume-analysis-pulse 1.15s ease-in-out infinite; }
+@keyframes resume-analysis-pulse { 50% { opacity: .35; transform: scale(.78); } }
+body #resumePanel .quote-highlight.is-selected { background: var(--forest-soft); }
+body #resumePanel .quote-highlight:focus-visible { outline: 2px solid var(--focus-outline) !important; outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus-outline) !important; }
+body #resumePanel .annotation-toolbar button[aria-current="page"] { border-color: var(--forest); background: var(--forest); color: #fff; }
+body #resumePanel :is(button, a, [tabindex]):focus-visible { outline: 3px solid var(--focus-outline); outline-offset: 2px; }
+
+body .app-sidebar .resume-sidebar {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  gap: 13px;
+  align-content: start;
+  align-items: start;
+  padding: 15px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+}
+body .app-sidebar .resume-sidebar[hidden] { display: none !important; }
+body .app-sidebar .resume-sidebar-heading { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
+body .app-sidebar .resume-sidebar-heading h2 { margin: 0; color: #35463a; font-size: 14px; font-weight: 650; letter-spacing: -.025em; }
+body .app-sidebar .resume-target-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 999px; background: var(--forest-soft); color: var(--forest); font-size: 10px; font-weight: 650; white-space: nowrap; }
+body .app-sidebar .resume-target-chip i { width: 6px; height: 6px; border-radius: 50%; background: #5e9a70; }
+body .app-sidebar .resume-target-field { display: grid; min-width: 0; gap: 7px; }
+body .app-sidebar .resume-target-field .resume-control-label { margin: 0; color: var(--muted-text); font-size: 11px; font-weight: 600; }
+body .app-sidebar .resume-target-controls { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) 38px; gap: 7px; align-items: center; }
+body .app-sidebar .resume-sidebar select {
+  width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 0 30px 0 10px;
+  appearance: none; -webkit-appearance: none;
+  border: 1px solid var(--border-accent); border-radius: var(--radius-control);
+  background-color: var(--surface-input);
+  background-image: linear-gradient(45deg, transparent 50%, var(--forest) 50%), linear-gradient(135deg, var(--forest) 50%, transparent 50%);
+  background-position: calc(100% - 15px) center, calc(100% - 11px) center;
+  background-repeat: no-repeat; background-size: 4px 4px;
+  color: var(--ink); color-scheme: light; font-size: 12px;
+}
+body .app-sidebar #refreshCategoriesButton { display: grid; width: 38px; min-width: 38px; min-height: 38px; place-items: center; margin: 0; padding: 0; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--forest); box-shadow: none; }
+body .app-sidebar #refreshCategoriesButton:hover:not(:disabled) { border-color: var(--border-hover); background: var(--forest-soft); color: var(--forest-hover); }
+body .app-sidebar #refreshCategoriesButton:disabled { border-color: var(--line); background: var(--soft-bg); color: var(--muted-text); opacity: .65; cursor: wait; }
+body .app-sidebar .resume-target-note { margin: 0; color: var(--muted-text); font-size: 10px; line-height: 1.55; }
+body .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; clip-path: inset(50%) !important; }
+@media (max-width: 900px) {
+  body .app-sidebar .resume-sidebar { width: 100%; }
+  body #resumePanel > .panel-header { padding: 18px 16px 14px; }
+  body #resumePanel .resume-body { padding: 14px 16px 18px; }
+  body #resumePanel .resume-file-panel { padding: 10px; }
+}
+@media (max-width: 680px) {
+  body #resumePanel > .panel-header { align-items: flex-start; }
+  body #resumePanel .resume-page-heading h2 { font-size: 20px; }
+  body #resumePanel .resume-privacy-note { display: none; }
+  body #resumePanel .resume-body { padding: 12px; }
+  body #resumePanel .resume-empty-state { min-height: 220px; padding: 20px 14px; }
+  body #resumePanel .resume-ready-document { padding: 14px; }
+  body #resumePanel .resume-control-group { flex: 1 1 100%; }
+  body #resumePanel .resume-control-group .resume-file-name { max-width: min(220px, 45vw); }
+  body #resumePanel .analysis-mode-control { flex: 1 1 100%; }
+  body #resumePanel .analysis-mode-toggle { width: 100%; }
+  body #resumePanel .resume-thinking-mode { flex: 1 1 100%; width: 100%; }
+  body #resumePanel #resumeSourceTextarea { min-height: 280px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body #resumePanel :is(.resume-empty-state, .resume-ready-view, #adviceOutput):not([hidden]) { animation: none; }
+  body #resumePanel .decision-pill.is-loading::before { animation: none; }
+  body #resumePanel .resume-review-section { transition: none; }
+  body #resumePanel :is(button, a) { transition-duration: 0.01ms !important; }
+}
+
+/* Keep resume interaction states on semantic forest theme tokens. */
+body .app-sidebar .resume-sidebar-heading h2 { color: var(--ink); }
+body .app-sidebar .resume-target-chip i { background: var(--success-text); }
+body #resumePanel :is(textarea, select, input):focus-visible { border-color: var(--border-hover); outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; box-shadow: var(--focus-shadow); }
+body #resumePanel .resume-review-section textarea { border-color: var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--ink); }
+body #resumePanel .resume-review-document,
+body #resumePanel .proposal-card { border-radius: var(--radius-card); box-shadow: var(--card-shadow); }
+body #resumePanel .comment-card[role="button"] { cursor: pointer; }
+body #resumePanel .comment-card[role="button"]:hover { border-color: var(--border-hover); }
+body #resumePanel .proposal-card.is-stale { border-color: var(--danger-border); background: var(--danger-bg); }
+body #resumePanel .proposal-card.is-accepted { border-color: var(--border-accent); background: var(--surface-card); }
+body #resumePanel :is(button, select, textarea):disabled { opacity: .62; cursor: not-allowed; }
+body #resumePanel .resume-doc-text h4,
+body #resumePanel .resume-doc-text strong,
+body #resumePanel .review-summary h3,
+body #resumePanel .review-summary-points,
+body #resumePanel .proposal-card h3 { color: var(--ink); }
+body #resumePanel .resume-section-content code,
+body #resumePanel .proposal-card pre { border-color: var(--line); background: var(--soft-bg); color: var(--ink); }
+body #resumePanel .comment-panel [role="button"]:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; }
+
+/* Keep the shared workspace aligned with the active forest theme. */
+body { color: var(--ink); background: var(--page-background-image, var(--page-bg)); }
+body [hidden] { display: none !important; }
+body .app-header { background-color: var(--surface-glass); }
+body .progress-main { background-color: var(--progress-column-surface); }
+body .app-header,
+body .progress-main,
+body .feed-side-card,
+body .dashboard-panel { border-color: var(--panel-border); }
+body .brand-mark { background: var(--forest); }
+body .view-tab { color: var(--muted-text); }
+body .view-tab:hover,
+body .view-tab[aria-selected="true"] { color: var(--forest); }
+body .view-tab[aria-selected="true"]::after { background: var(--forest); }
+body .panel-header h2,
+body .progress-heading h2 { color: var(--ink); }
+body .sidebar-group-toggle,
+body .feed-side-card h3,
+body .application-feed-company,
+body .opportunity-card h3 { color: var(--ink); }
+body .feed-filter { color: var(--muted-text); }
+body .feed-filter.is-active,
+body .feed-filter.is-active b,
+body .application-feed-actions .row-actions button,
+body .referral-copy,
+body .job-quick-actions .job-favorite-button[aria-pressed="true"] { color: var(--forest); }
+body .feed-filter.is-active,
+body .application-feed-detail-tab.is-active { background: var(--forest-soft); }
+body .feed-search,
+body #applicationStatusFilter,
+body .opportunity-toolbar input,
+body .opportunity-toolbar select,
+body .job-quick-actions .job-favorite-button,
+body .application-feed-actions .row-actions button { border-color: var(--border-accent); background-color: var(--surface-input); color: var(--ink); }
+body .application-company-mark { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
+body .application-feed-item { border-color: var(--line); }
+body .application-feed-card,
+body .job-card,
+body .opportunity-card { border-color: var(--panel-border); background: var(--surface-card); color: var(--ink); }
+body .application-feed-item:hover,
+body .job-card:hover,
+body .opportunity-card:hover { background: var(--row-hover); }
+body table thead th { background: var(--surface-table-heading); color: var(--ink); }
+body table tbody tr,
+body table tbody td { background: var(--surface-card); color: var(--ink); }
+body table tbody tr:hover td { background: var(--row-hover); }
+body :is(input, select, textarea) { border-color: var(--border-accent); background-color: var(--surface-input); color: var(--ink); }
+body :is(input, select, textarea):focus-visible,
+body :is(button, a, [tabindex]):focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; box-shadow: var(--focus-shadow); }
+body :is(button, a):hover:not(:disabled) { border-color: var(--border-hover); }
+body .status-bar,
+body .company-focus-notice,
+body .application-feed-empty,
+body .empty-state,
+body .capture-preview-list { border-color: var(--panel-border); background: var(--surface-card); color: var(--muted-text); }
+body dialog article { border-color: var(--panel-border); background: var(--surface-glass); color: var(--ink); }
+body dialog article header { border-color: var(--line); background: transparent; }
+body .status-bar { z-index: 20; }
+/* Primary sync actions share the same tokenized button treatment. Explicitly
+   reset the browser's default `outset` border on the catalog button. */
+body #syncButton,
+body .workspace-section #syncJobCatalogButton {
+  min-height: 38px;
+  border: 1px solid var(--forest);
+  border-radius: var(--radius-control);
+  background: var(--forest);
+  color: #fff;
+  box-shadow: none;
+  font-weight: 650;
+}
+body #syncButton:hover:not(:disabled),
+body #syncJobCatalogButton:hover:not(:disabled) {
+  border-color: var(--forest-hover);
+  background: var(--forest-hover);
+  color: #fff;
+}
+body #syncButton:disabled,
+body #syncJobCatalogButton:disabled {
+  border-color: var(--line);
+  background: var(--soft-bg);
+  color: var(--muted-text);
+  cursor: not-allowed;
+}
+@media (max-width: 680px) {
+  body .progress-sidebar { background: var(--surface-glass); }
+  body .app-shell { width: min(var(--workspace-width), calc(100% - 24px)); }
+}

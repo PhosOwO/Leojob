@@ -66,7 +66,7 @@
     {
       "key": "dewu",
       "label": "得物",
-      "aliases": ["得物", "Dewu", "POIZON", "campus-dewu-com"],
+      "aliases": ["得物", "Dewu", "POIZON", "campus-dewu-com", "poizon-jobs-feishu-cn"],
       "domains": ["poizon.jobs.feishu.cn"],
       "provider": "custom",
       "progress": { "adapter": "capture", "mode": "auto" },

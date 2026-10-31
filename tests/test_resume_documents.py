@@ -202,8 +202,8 @@ def test_dashboard_exposes_word_import_rewrite_and_export() -> None:
     assert 'id="exportResumeWordButton"' not in page
     for output_format in ("doc", "docx", "md", "pdf"):
         assert f'data-export-format="{output_format}"' in page
-    assert 'fetch("/api/resume/import"' in page
-    assert 'fetch("/api/resume/export"' in page
+    assert 'resumeImport: "/api/resume/import"' in page
+    assert 'resumeExport: "/api/resume/export"' in page
     assert "sourceStart: block.sourceStart + start" in page
     assert "rewrite_operations: wordRewriteOperations" in page
     assert "replacementMismatch" not in page

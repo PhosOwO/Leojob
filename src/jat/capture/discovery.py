@@ -103,7 +103,7 @@ def discover_candidates(capture: dict[str, object], *, limit: int = 5) -> list[C
             if not samples:
                 continue
             title_path, status_path, id_path, applied_at_path = _field_paths(samples)
-            if not title_path or not status_path or not id_path:
+            if not title_path:
                 continue
             page_url = str(capture.get("pageUrl") or "").lower()
             if not _personal_record_evidence(lower_url, page_url, array_path, samples, title_path, status_path, id_path):
@@ -349,7 +349,7 @@ def _field_paths(samples: list[dict[str, object]]) -> tuple[str, str, str, str |
     if title is None:
         title = next((p for p in all_paths if title_values(p)), None)
     status_priority = (
-        "applicationstatus", "applystatus", "processstatus", "flowstatus", "flowtext",
+        "applicationstatus", "applicationstate", "applystatus", "processstatus", "flowstatus", "flowtext",
         "stagename", "statusname", "interviewstatus", "progressstage", "status", "stageid", "stage",
     )
     status = next((
@@ -390,7 +390,9 @@ def _is_status_field(path: str) -> bool:
     key = path.rsplit(".", 1)[-1].lower()
     if _is_identity_field(path) or _is_time_field(path) or key.endswith(("type", "flag")):
         return False
-    return any(word in key for word in ("status", "stage", "progress", "process", "flow", "流程", "状态", "进度"))
+    return any(word in key for word in ("status", "stage", "progress", "process", "flow", "流程", "状态", "进度")) or (
+        key.endswith("state") and any(word in key for word in ("application", "apply", "delivery", "recruit", "workflow", "interview"))
+    )
 
 
 def _has_scalar_path_value(rows: list[list[tuple[str, object]]], path: str) -> bool:
@@ -409,7 +411,8 @@ def _is_identity_field(path: str) -> bool:
     return (
         key in {"id", "uuid", "guid"}
         or (any(word in key for word in ("application", "apply", "delivery", "record", "投递", "申请"))
-            and any(word in key for word in ("id", "no", "code", "key")))
+            and any(word in key for word in ("id", "no", "code", "key", "number", "ref", "reference")))
+        or ("submission" in key and any(word in key for word in ("id", "no", "number", "ref", "key")))
     )
 
 
@@ -417,7 +420,9 @@ def _is_time_field(path: str) -> bool:
     key = path.rsplit(".", 1)[-1].lower()
     if _is_identity_field(path):
         return False
-    return (key in {"ctime", "mtime", "timestamp", "created", "updated", "submitted", "delivered"}
+    return (key in {"ctime", "mtime", "timestamp", "created", "updated", "submitted", "delivered",
+                    "appliedat", "submittedat", "createdat", "deliveredat", "appliedon", "submittedon",
+                    "createdon", "submissiondate", "applicationdate", "applydate", "submitdate", "deliverdate"}
             or any(key.endswith(suffix) for suffix in ("time", "date", "datetime", "timestamp", "时间")))
 
 
@@ -454,17 +459,18 @@ def _personal_record_evidence(url: str, page_url: str, array_path: str, samples:
     if (any(word in route for word in ("recommend", "job/list", "position/list", "hotjob", "advert"))
             or "search" in route and not any(word in route for word in ("application", "apply", "deliver", "record"))):
         return False
-    # Require record identity and status in the same object plus either a personal
-    # route/data marker or an application-specific identifier field.
+    # Require a personal application context and title/status fields. An ID adds
+    # confidence but is not required to preserve an otherwise reliable record.
     has_id = _is_identity_field(identity)
     context = " ".join((route, page_url, array_path.lower(), identity.lower()))
     personal_marker = any(word in context for word in (
         "apply", "application", "submission", "submitted", "delivery", "deliver", "record", "history",
         "my-", "/my", "personal", "candidate", "投递", "申请", "应聘", "个人中心",
     ))
-    # Generic IDs (id/uuid/guid) are acceptable only with clear personal context.
-    # A title + status + ID on its own also describes ordinary job listings.
-    return has_id and personal_marker
+    explicit_application_route = any(
+        marker in context for marker in ("application", "apply", "delivery", "deliver", "投递", "申请")
+    )
+    return personal_marker and bool(title) and (has_id or bool(status) and explicit_application_route)
 
 
 def _iter_leaf_values(value: Any, path: str = "") -> list[tuple[str, object]]:
