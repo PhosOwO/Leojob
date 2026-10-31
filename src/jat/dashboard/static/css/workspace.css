@@ -279,7 +279,7 @@ body { color:#203642; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe 
 .application-feed-details .jd-upload-actions button,.application-feed-details .jd-upload-editor button { width:auto; min-height:30px; margin:0; padding:0 10px; border-radius:8px; font-size:11px; }
 .application-feed-details .jd-upload-hint { margin:0; color:#849199; font-size:10px; }
 .application-feed-details .jd-upload-editor { margin-top:8px; }
-.application-feed-details .jd-upload-editor textarea { width:100%; min-height:130px; margin:0; font-size:11px; }
+.application-feed-details .jd-upload-editor textarea { width:100%; min-height:100px; margin:0; font-size:11px; }
 .application-feed-history-list { display:grid; gap:0; }
 .application-feed-history-item { display:grid; grid-template-columns:92px minmax(0,1fr) auto auto; align-items:center; gap:10px; padding:10px 4px; border-top:1px solid #edf0f2; }
 .application-feed-history-item:first-child { border-top:0; }
@@ -472,15 +472,25 @@ body { color:#203642; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe 
 
 /* Component styling depends on semantic tokens so future themes only redefine variables. */
 body {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  color: var(--ink);
+}
+body::before {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
   background-color: var(--page-background-fallback, var(--page-bg));
   background-image: var(--page-background-image, none);
   background-position: center 43%;
   background-size: cover;
-  background-attachment: fixed;
-  color: var(--ink);
+  background-repeat: no-repeat;
+  content: "";
+  pointer-events: none;
 }
 
-body .app-shell { width: min(1560px, calc(100% - 32px)); padding-top: 20px; }
+body .app-shell { width: min(1560px, calc(100% - 32px)); padding-top: 20px; padding-bottom: 16px; }
 body .app-header,
 body .progress-main,
 body .feed-side-card,
@@ -500,6 +510,21 @@ body .progress-main { border-radius: var(--radius-panel); }
 body .progress-dashboard { background: transparent; }
 body .progress-sidebar,
 body .progress-aside { background: transparent; }
+body .progress-sidebar .feed-sidebar-groups {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+body .feed-sidebar-groups .sidebar-group { padding: 10px; }
+body .feed-sidebar-groups .sidebar-group + .sidebar-group {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
 body .feed-side-card { border-radius: var(--radius-card); }
 body .progress-main > #applicationsWorkspace,
 body .progress-main > .workspace-section { background: transparent; }
@@ -790,25 +815,19 @@ body .application-feed-detail-tabs { gap: 18px; margin-bottom: 12px; border-bott
 body .application-feed-detail-tab { position: relative; min-height: 36px; padding: 0 2px; border-radius: 0; background: transparent; color: var(--application-detail-muted); }
 body .application-feed-detail-tab.is-active { background: transparent; color: var(--application-detail-accent); }
 body .application-feed-detail-tab.is-active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px; background: var(--application-detail-accent); content: ""; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-panel { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--application-detail-text); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-panel-header { align-items: center; margin: 0 0 9px; padding: 0; border: 0; background: transparent; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-panel { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--application-detail-text); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-panel-header { align-items: center; margin: 0; padding: 0; border: 0; background: transparent; }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-title { margin: 0; color: var(--application-detail-accent); font-size: 12px; }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-meta { color: var(--application-detail-muted); }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-meta span { padding: 2px 7px; border-radius: 999px; background: var(--application-detail-accent-soft); color: var(--application-detail-accent); }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-link { color: var(--application-detail-accent); font-size: 11px; }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-text { margin: 0; color: var(--application-detail-muted); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion { overflow: hidden; border: 1px solid var(--application-detail-border); border-radius: var(--application-detail-radius); background: var(--application-detail-surface); box-shadow: var(--application-detail-shadow); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-item + .jd-accordion-item { border-top: 1px solid var(--application-detail-divider); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-toggle { display: flex; width: 100%; min-height: 40px; align-items: center; gap: 8px; margin: 0; padding: 0 12px; border: 0; border-radius: 0; background: transparent; color: var(--application-detail-text); text-align: left; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-toggle:hover { background: var(--application-detail-panel); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-toggle span { font-size: 12px; font-weight: 650; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-toggle i { width: 0; height: 0; margin-left: auto; border-top: 5px solid var(--application-detail-muted); border-right: 4px solid transparent; border-left: 4px solid transparent; transition: transform .2s ease; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-item.is-open .jd-accordion-toggle i { transform: rotate(180deg); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .24s cubic-bezier(.2,.7,.2,1); }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-item.is-open .jd-accordion-panel { grid-template-rows: 1fr; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-panel > div { min-height: 0; overflow: hidden; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-panel .jd-table-value { margin: 0; padding: 2px 12px 12px; border: 0; background: transparent; color: var(--application-detail-muted); font-size: 12px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
-body :is(.application-feed-details, .application-feed-history-jd) .jd-upload { margin-top: 11px; padding-top: 9px; border-top: 1px solid var(--application-detail-divider); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-content { overflow: hidden; border: 1px solid var(--application-detail-border); border-radius: var(--application-detail-radius); background: var(--application-detail-surface); box-shadow: var(--application-detail-shadow); }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-section { padding: 5px 10px; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-section + .jd-unified-section { padding-top: 2px; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-heading { margin: 0 0 2px; color: var(--application-detail-text); font-size: 12px; font-weight: 650; line-height: 1.35; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-unified-value { margin: 0; color: var(--application-detail-muted); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+body :is(.application-feed-details, .application-feed-history-jd) .jd-upload { margin-top: 3px; padding-top: 7px; border-top: 1px solid var(--application-detail-divider); }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-hint { color: var(--application-detail-muted); }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-actions button,
 body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button { border-color: var(--application-detail-accent-border); color: var(--application-detail-accent); }
@@ -829,10 +848,6 @@ body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-act
 body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button:hover { border-color: var(--forest-hover); background: var(--forest-hover); color: #fff; }
 body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-actions button:focus-visible,
 body :is(.application-feed-details, .application-feed-history-jd) .jd-upload-editor button:focus-visible { outline: 3px solid var(--focus-outline); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-panel,
-  body :is(.application-feed-details, .application-feed-history-jd) .jd-accordion-toggle i { transition: none; }
-}
 
 /* Company overview follows the active theme while preserving its dense table layout. */
 body .workspace-section .job-catalog-header { border-color: var(--opportunity-divider); }
@@ -865,6 +880,7 @@ body .workspace-section .job-catalog-table th {
 }
 body .workspace-section .job-catalog-table td {
   border-color: var(--opportunity-divider);
+  background-color: var(--opportunity-surface);
   color: var(--opportunity-text);
 }
 body .workspace-section .job-catalog-table tbody tr:hover td { background: var(--row-hover); }
@@ -1365,3 +1381,91 @@ body #resumePanel .proposal-card h3 { color: var(--ink); }
 body #resumePanel .resume-section-content code,
 body #resumePanel .proposal-card pre { border-color: var(--line); background: var(--soft-bg); color: var(--ink); }
 body #resumePanel .comment-panel [role="button"]:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; }
+
+/* Keep the shared workspace aligned with the active forest theme. */
+body { color: var(--ink); background: var(--page-background-image, var(--page-bg)); }
+body [hidden] { display: none !important; }
+body .app-header { background-color: var(--surface-glass); }
+body .progress-main { background-color: var(--progress-column-surface); }
+body .app-header,
+body .progress-main,
+body .feed-side-card,
+body .dashboard-panel { border-color: var(--panel-border); }
+body .brand-mark { background: var(--forest); }
+body .view-tab { color: var(--muted-text); }
+body .view-tab:hover,
+body .view-tab[aria-selected="true"] { color: var(--forest); }
+body .view-tab[aria-selected="true"]::after { background: var(--forest); }
+body .panel-header h2,
+body .progress-heading h2 { color: var(--ink); }
+body .sidebar-group-toggle,
+body .feed-side-card h3,
+body .application-feed-company,
+body .opportunity-card h3 { color: var(--ink); }
+body .feed-filter { color: var(--muted-text); }
+body .feed-filter.is-active,
+body .feed-filter.is-active b,
+body .application-feed-actions .row-actions button,
+body .referral-copy,
+body .job-quick-actions .job-favorite-button[aria-pressed="true"] { color: var(--forest); }
+body .feed-filter.is-active,
+body .application-feed-detail-tab.is-active { background: var(--forest-soft); }
+body .feed-search,
+body #applicationStatusFilter,
+body .opportunity-toolbar input,
+body .opportunity-toolbar select,
+body .job-quick-actions .job-favorite-button,
+body .application-feed-actions .row-actions button { border-color: var(--border-accent); background-color: var(--surface-input); color: var(--ink); }
+body .application-company-mark { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
+body .application-feed-item { border-color: var(--line); }
+body .application-feed-card,
+body .job-card,
+body .opportunity-card { border-color: var(--panel-border); background: var(--surface-card); color: var(--ink); }
+body .application-feed-item:hover,
+body .job-card:hover,
+body .opportunity-card:hover { background: var(--row-hover); }
+body table thead th { background: var(--surface-table-heading); color: var(--ink); }
+body table tbody tr,
+body table tbody td { background: var(--surface-card); color: var(--ink); }
+body table tbody tr:hover td { background: var(--row-hover); }
+body :is(input, select, textarea) { border-color: var(--border-accent); background-color: var(--surface-input); color: var(--ink); }
+body :is(input, select, textarea):focus-visible,
+body :is(button, a, [tabindex]):focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; box-shadow: var(--focus-shadow); }
+body :is(button, a):hover:not(:disabled) { border-color: var(--border-hover); }
+body .status-bar,
+body .company-focus-notice,
+body .application-feed-empty,
+body .empty-state,
+body .capture-preview-list { border-color: var(--panel-border); background: var(--surface-card); color: var(--muted-text); }
+body dialog article { border-color: var(--panel-border); background: var(--surface-glass); color: var(--ink); }
+body dialog article header { border-color: var(--line); background: transparent; }
+body .status-bar { z-index: 20; }
+/* Primary sync actions share the same tokenized button treatment. Explicitly
+   reset the browser's default `outset` border on the catalog button. */
+body #syncButton,
+body .workspace-section #syncJobCatalogButton {
+  min-height: 38px;
+  border: 1px solid var(--forest);
+  border-radius: var(--radius-control);
+  background: var(--forest);
+  color: #fff;
+  box-shadow: none;
+  font-weight: 650;
+}
+body #syncButton:hover:not(:disabled),
+body #syncJobCatalogButton:hover:not(:disabled) {
+  border-color: var(--forest-hover);
+  background: var(--forest-hover);
+  color: #fff;
+}
+body #syncButton:disabled,
+body #syncJobCatalogButton:disabled {
+  border-color: var(--line);
+  background: var(--soft-bg);
+  color: var(--muted-text);
+  cursor: not-allowed;
+}
+@media (max-width: 680px) {
+  body .progress-sidebar { background: var(--surface-glass); }
+  body .app-shell { width: min(var(--workspace-width), calc(100% - 24px)); }
+}

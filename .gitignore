@@ -12,7 +12,6 @@ config/captures/*.json
 config/jd/*.json
 config/jd/*.md
 assets/
-docs/
 .pytest/
 .venv/
 *.tgz

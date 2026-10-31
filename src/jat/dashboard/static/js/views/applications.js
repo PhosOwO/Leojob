@@ -294,7 +294,7 @@
       currentView.appendChild(renderJdPanel(
         findMatch(table.headers, [entry.company, entry.role], entry.companyKey),
         entry.recordUuid,
-        {heading: "岗位资料", collapsibleFields: true},
+        {heading: "岗位资料", unifiedFields: true},
       ));
       const historyView = document.createElement("div");
       historyView.className = "application-feed-detail-view";
@@ -338,7 +338,7 @@
           jd.id = `history-jd-${item.record_uuid || entry.sourceIndex}`;
           jdToggle.setAttribute("aria-controls", jd.id);
           jd.hidden = true;
-          jd.appendChild(renderJdPanel(historyMatch, item.record_uuid, {heading: "岗位资料", collapsibleFields: true}));
+          jd.appendChild(renderJdPanel(historyMatch, item.record_uuid, {heading: "岗位资料", unifiedFields: true}));
           jdToggle.addEventListener("click", () => {
             const open = jd.hidden;
             animateFeedDisclosure(jd, open);
@@ -1087,17 +1087,26 @@
         ["部门", match.department],
         ["项目", match.project],
       ].filter(([, value]) => String(value || "").trim());
-      const displayFields = options.collapsibleFields
+      const displayFields = options.unifiedFields
         ? fields.filter(([label]) => !["地点", "部门", "项目"].includes(label))
         : fields;
       if (displayFields.length) {
-        if (options.collapsibleFields) {
-          const accordion = document.createElement("div");
-          accordion.className = "jd-accordion";
-          displayFields.forEach(([labelText, valueText], index) => {
-            renderJdAccordionItem(accordion, labelText, valueText, index === 0);
+        if (options.unifiedFields) {
+          const content = document.createElement("div");
+          content.className = "jd-unified-content";
+          displayFields.forEach(([labelText, valueText]) => {
+            const section = document.createElement("section");
+            section.className = "jd-unified-section";
+            const heading = document.createElement("h3");
+            heading.className = "jd-unified-heading";
+            heading.textContent = labelText;
+            const value = document.createElement("div");
+            value.className = "jd-unified-value";
+            value.textContent = valueText;
+            section.append(heading, value);
+            content.appendChild(section);
           });
-          panel.appendChild(accordion);
+          panel.appendChild(content);
         } else {
           const table = document.createElement("div");
           table.className = "jd-table";
@@ -1121,39 +1130,6 @@
       panel.appendChild(renderJdUpload(recordUuid));
 
       return panel;
-    }
-
-    function renderJdAccordionItem(parent, labelText, valueText, expanded) {
-      renderJdPanel.accordionSequence = (renderJdPanel.accordionSequence || 0) + 1;
-      const id = `application-jd-section-${renderJdPanel.accordionSequence}`;
-      const item = document.createElement("section");
-      item.className = `jd-accordion-item${expanded ? " is-open" : ""}`;
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "jd-accordion-toggle";
-      toggle.setAttribute("aria-expanded", String(expanded));
-      toggle.setAttribute("aria-controls", id);
-      const label = document.createElement("span");
-      label.textContent = labelText;
-      const caret = document.createElement("i");
-      caret.setAttribute("aria-hidden", "true");
-      toggle.append(label, caret);
-      const content = document.createElement("div");
-      content.className = "jd-accordion-panel";
-      content.id = id;
-      const inner = document.createElement("div");
-      const value = document.createElement("div");
-      value.className = "jd-table-value";
-      value.textContent = valueText;
-      inner.appendChild(value);
-      content.appendChild(inner);
-      toggle.addEventListener("click", () => {
-        const open = toggle.getAttribute("aria-expanded") !== "true";
-        toggle.setAttribute("aria-expanded", String(open));
-        item.classList.toggle("is-open", open);
-      });
-      item.append(toggle, content);
-      parent.appendChild(item);
     }
 
     function animateFeedDisclosure(panel, open) {

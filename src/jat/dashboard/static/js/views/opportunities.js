@@ -331,7 +331,7 @@ ${issueDetails}` : "";
         link.title = linkedRecord()?.intent?.detail || "打开招聘官网并跟踪投递进度";
         link.addEventListener("click", () => beginOpportunityApplication(linkedRecord(), selectedLink, link)); actionGroup.append(link);
       } else {
-        const noLink = document.createElement("button"); noLink.type = "button"; noLink.className = "job-apply-button"; noLink.textContent = "去投递"; noLink.disabled = true; noLink.title = "暂无招聘官网链接"; actionGroup.append(noLink);
+        const noLink = document.createElement("button"); noLink.type = "button"; noLink.className = "job-apply-button"; noLink.textContent = "官网链接未配置"; noLink.disabled = true; noLink.title = "暂无招聘官网链接，当前不可打开官网投递。"; noLink.setAttribute("aria-label", "无法投递：暂无招聘官网链接"); actionGroup.append(noLink);
       }
       const isFavorite = records.some(item => item.is_favorite);
       const favorite = document.createElement("button"); favorite.type = "button"; favorite.className = `job-favorite-button${isFavorite ? " is-active" : ""}`;

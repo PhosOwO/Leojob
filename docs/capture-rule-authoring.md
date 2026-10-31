@@ -1,21 +1,37 @@
-# Adding an application-progress rule from a capture
+# Capture Rule Authoring
 
-Use this procedure when a user supplies a company's `*-latest.json` capture and asks to connect or repair progress parsing. The capture is evidence for the rule; it is not itself a distributable fixture.
+用户提供 `*-latest.json` 并要求新增或修复公司投递进度解析时，按本指南处理。捕获文件只作为本机证据，不作为提交样例。
 
-## Procedure
+## Inspect the Capture
 
-1. **Identify the company and scope.** Read only capture metadata, request URL/method/status, response shapes, field names, field types, and the current rule for that company. Confirm there is no applicable builtin rule before proposing one. Discovery evidence sent to an LLM contains field paths and types only; never include response values, request headers, or query parameter values.
-2. **Select the personal application endpoint.** Exclude telemetry, login probes, job search, recommendations, and public job lists. Prefer evidence from both the endpoint route and the response structure. Record the exact host/path and method so the rule cannot match a broad class of requests.
-3. **Infer fields from names, types, and record context.** Prefer paths that resolve consistently across records. A job ID is not an application ID. If the capture has no verifiable application record ID, retain `None`; do not substitute a job ID. Sync may use a separate local fingerprint from the job title, application time, and available job IDs; that fingerprint is not an official application ID and can still collide when the source omits distinguishing fields. Such records may be parsed, but an active query rule is not enabled without a record ID. Unknown numeric progress values display `官网查看`; map a numeric code to a named stage only when the meaning is verified for that site. Integer epoch application times are normalized to UTC; update, publish, capture, and query times are not application times.
-4. **Add the rule without credentials.** Put endpoint and field paths in `src/jat/capture/rules.builtin.json`. Never put cookies, authorization headers, share tokens, user IDs, or captured record values in the rule. The capture import path derives local session credentials separately from the actual request.
-5. **Prove discovery without builtin guidance.** Run `ingest_capture_payload` against the real local capture using a temporary builtin-rule file that excludes this company. Do not edit the shared builtin file for this experiment. Capture parsing and SQL writes stay synchronous; a pending rule proposal must produce a warning and must not block or roll back successfully parsed rows. The asynchronous proposal worker must discover and replay directly from the capture without loading that company's builtin or active user rule. Confirm it enables a rule only after the selected endpoint, paths, IDs, full sample record count, and session configuration pass validation. Query availability requires HTTP 200 and a nonempty response body; business status and field-parse results are reported separately. If pagination fields are detected, do not enable a single-page rule until pagination is verified and handled.
-6. **Replay a sanitized fixture.** Build a small synthetic fixture with the same structural shape and fake IDs, titles, headers, and tokens. Verify the LLM input contains structural paths and types only, preserves stable application IDs, rejects job IDs and non-title fields, and treats unknown numeric stages as `官网查看`. Verify a rejected proposal leaves already written records intact, while a passed proposal stores the session and rule and can idempotently backfill records from the capture.
-7. **Exercise the query parser offline.** Mock a non-failure HTTP response in a test and pass it through `fetch_rule_based_applications`. This verifies the stored request and field paths without sending credentials to a real recruiting site. Do not make live website calls from automated tests.
-8. **Verify the user-facing state and link.** `可查询` means the authenticated interface has returned a non-failure response and the request configuration can be used. Show `认证失败` only for explicit authentication/session rejection; unrecognized response formats or endpoint shapes need a browser recapture, while connectivity and rate-limit failures remain retryable availability errors. For `官网查看`, render the sanitized personal-page URL as a link that opens in the user's existing Chrome profile, so Chrome reuses its signed-in session. Never put login headers into the URL.
-9. **Keep the evidence private.** Use the real capture locally for final confirmation, but keep it under ignored `config/captures/`. Commit only the builtin rule, synthetic regression fixture/test, and this procedure. Review the diff for tokens and personal data before finishing.
+- 只查看请求方法、主机、路径、状态码，响应结构、字段名称和类型，以及该公司的现有规则。
+- 选择个人投递接口；排除登录探测、遥测、职位搜索、推荐和公开职位列表。
+- 发送给规则发现过程的内容仅包含结构路径和类型，不包含响应值、请求头或查询参数值。
 
-## Anker example
+## Verify Rule Discovery
 
-The Anker capture identifies `POST /api/v1/search/user/applications` with records under `data.delivery_list`. Its builtin rule uses `job_post_info.title`, `application_id`, and numeric `current_stage.stage_id`. Isolated discovery must not use that builtin as evidence; replay validation preserves numeric stages as `官网查看`. The personal-page link opens in the user's existing Chrome profile.
+- 使用排除了该公司内置规则的临时规则文件；不要为此修改共享规则文件。
+- 直接从捕获文件发现并回放，不加载该公司的内置规则或用户规则。
+- 启用规则前，验证接口、字段、申请 ID、完整样例数量和会话配置。
+- 规则待处理或验证失败不得撤销已成功导入的记录。未确认并支持分页前，不启用分页接口。
 
-The tracked regression fixture in `tests/test_capture_llm_discovery.py` reproduces this structure with synthetic records and headers. It verifies builtin parsing, session generation, Dashboard state, safe personal-page URL generation, and an offline query response.
+## Add the Builtin Rule
+
+- 在 `src/jat/capture/rules.builtin.json` 中添加精确的主机、路径、方法和字段路径。
+- 不得把职位 ID 当作申请 ID。没有稳定申请 ID 时保留 `None`，且不启用主动查询。
+- 仅在数值状态含义已确认时映射；否则显示「官网查看」。
+- 只使用实际投递时间；更新时间、发布时间、捕获时间和查询时间均不算投递时间。
+- 规则中不得包含凭据或捕获到的字段值。
+
+## Verify Parsing
+
+- 使用伪造记录和凭据回放合成样例，检查发现输入只含结构信息、申请 ID 稳定、职位 ID 和无关字段被拒绝、未知状态使用兜底显示。
+- 确认被拒绝的规则提议不会删除已导入记录；通过验证的规则应保存规则与会话，并支持幂等补录。
+- 使用模拟 HTTP 响应离线测试 `fetch_rule_based_applications`。自动化测试不得访问招聘网站。
+- 仅当 HTTP 状态为 200 且响应正文非空时，才视为查询可用。分别报告业务状态和字段解析结果，并区分认证拒绝、格式或接口变化、连接错误及限流。
+
+## Protect Data and User State
+
+- 将原始捕获保留在已忽略的 `config/captures/` 目录。
+- 仅提交规则、合成回归样例和必要文档；完成前检查差异中没有凭据、令牌或个人数据。
+- 「官网查看」应链接到经过清理的个人页面地址，并在用户现有 Chrome 配置中打开。不得把登录请求头放进网址。

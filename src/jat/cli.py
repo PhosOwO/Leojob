@@ -149,6 +149,7 @@ def parse_args() -> argparse.Namespace:
     )
     dashboard.add_argument("--host", default="127.0.0.1", help="Bind host. Keep the default for safety.")
     dashboard.add_argument("--port", type=int, default=8770, help="Bind port.")
+    dashboard.add_argument("--demo", action="store_true", help="Run the shared Dashboard with isolated in-memory sample data.")
     dashboard.add_argument("--database", type=Path, default=DEFAULT_DATABASE_PATH, help="统一应用数据库路径。")
     dashboard.add_argument(
         "--sessions",

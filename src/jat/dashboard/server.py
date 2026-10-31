@@ -5,8 +5,10 @@ import base64
 import binascii
 import json
 import mimetypes
+import secrets
 import threading
 import time
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
@@ -22,8 +24,9 @@ from jat.dashboard.data import (
     update_database_company_label,
 )
 from jat.capture.preview import preview_capture_directory
-from jat.dashboard.page import STATIC_DIR, index_page
+from jat.dashboard.page import STATIC_DIR, demo_home_page, index_page
 from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
+from jat.dashboard.demo_backend import DemoBackend
 from jat.company import default_catalog, normalize_company_key
 from jat.jd.categories import category_payload, regenerate_jd_categories
 from jat.jd.manual_import import import_manual_jd
@@ -52,13 +55,14 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
         opportunities_sheet=args.opportunities_sheet,
         job_catalog_path=Path("config") / "job_catalog_snapshot.json",
         job_marks_path=Path("config") / "job_catalog_marks.json",
+        demo_mode=bool(getattr(args, "demo", False)),
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
     server.daemon_threads = True
 
     print("Dashboard running")
     print(f"URL: http://{args.host}:{args.port}")
-    print(f"Database: {database_path}")
+    print("Mode: demo (in-memory sample data)" if getattr(args, "demo", False) else f"Database: {database_path}")
     print("Press Ctrl+C to stop.")
 
     try:
@@ -80,9 +84,12 @@ def _build_handler(
     opportunities_sheet: str | None,
     job_catalog_path: Path,
     job_marks_path: Path,
+    demo_mode: bool = False,
 ) -> type[BaseHTTPRequestHandler]:
     sync_jobs: dict[str, dict[str, object]] = {}
     sync_jobs_lock = threading.Lock()
+    demo_backends: dict[str, DemoBackend] = {}
+    demo_backends_lock = threading.Lock()
 
     def run_sync_job(job_id: str) -> None:
         def update_progress(completed: int, total: int, company: str) -> None:
@@ -128,15 +135,43 @@ def _build_handler(
 
         def do_GET(self) -> None:
             route = urlparse(self.path).path
-            if route != "/health" and not self._is_local_request():
+            if route != "/health" and not demo_mode and not self._is_local_request():
                 self._send_json(403, {"ok": False, "error": "local requests only"})
                 return
+            if demo_mode:
+                self._get_demo_backend()
 
+            if demo_mode and route == "/":
+                self._send_html(200, demo_home_page())
+                return
+            if route in {"/demo", "/demo/"}:
+                if not demo_mode:
+                    self._send_json(404, {"ok": False, "error": "not found"})
+                    return
+                page = index_page()
+                page = page.replace("</body>", '  <script src="/static/js/demo.js" defer></script>\n</body>')
+                self._send_html(200, page)
+                return
             if route == "/":
                 self._send_html(200, index_page())
                 return
             if route.startswith("/static/"):
                 self._send_static_asset(route.removeprefix("/static/"))
+                return
+            if demo_mode:
+                if route == "/health":
+                    self._send_json(200, {"ok": True, "mode": "demo"})
+                elif route.startswith("/api/"):
+                    status, payload = self._get_demo_backend().get(route)
+                    if route == "/api/job-catalog/events" and status == 404:
+                        self.send_response(204)
+                        self.send_header("Cache-Control", "no-cache")
+                        self._send_demo_cookie()
+                        self.end_headers()
+                    else:
+                        self._send_json(status, payload)
+                else:
+                    self._send_json(404, {"ok": False, "error": "not found"})
                 return
             if route == "/api/table":
                 self._send_json(
@@ -239,6 +274,22 @@ def _build_handler(
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
+            if demo_mode:
+                backend = self._get_demo_backend()
+                if not route.startswith("/api/"):
+                    self._send_json(404, {"ok": False, "error": "not found"})
+                    return
+                try:
+                    payload = self._read_json_body(max_bytes=2_500_000)
+                except (ValueError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "演示请求格式无效。"})
+                    return
+                status, result = backend.post(route, payload)
+                if route == "/api/resume/category-advice" and status == 200 and self.headers.get("Accept", "").startswith("text/event-stream"):
+                    self._send_demo_advice_stream(result)
+                else:
+                    self._send_json(status, result)
+                return
             if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
@@ -634,6 +685,7 @@ def _build_handler(
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self._send_demo_cookie()
             self.end_headers()
             self.wfile.write(body)
 
@@ -642,8 +694,50 @@ def _build_handler(
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            self._send_demo_cookie()
             self.end_headers()
             self.wfile.write(data)
+
+        def _get_demo_backend(self) -> DemoBackend:
+            cookies = SimpleCookie()
+            try:
+                cookies.load(self.headers.get("Cookie", ""))
+            except Exception:
+                cookies = SimpleCookie()
+            morsel = cookies.get("jat_demo")
+            session_id = morsel.value if morsel else ""
+            with demo_backends_lock:
+                backend = demo_backends.get(session_id) if session_id else None
+                if backend is None:
+                    session_id = secrets.token_urlsafe(24)
+                    backend = DemoBackend()
+                    demo_backends[session_id] = backend
+                    if len(demo_backends) > 500:
+                        demo_backends.pop(next(iter(demo_backends)))
+                    self._demo_session_cookie = session_id
+                return backend
+
+        def _send_demo_cookie(self) -> None:
+            session_id = getattr(self, "_demo_session_cookie", "")
+            if demo_mode and session_id:
+                self.send_header("Set-Cookie", f"jat_demo={session_id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400")
+
+        def _send_demo_advice_stream(self, result: dict[str, object]) -> None:
+            advice = result.get("advice") or {}
+            comments = advice.get("comments", []) if isinstance(advice, dict) else []
+            frames = []
+            for comment in comments:
+                frames.append(f"event: comment\ndata: {json.dumps({'comment': comment}, ensure_ascii=False)}\n\n")
+            frames.append(f"event: complete\ndata: {json.dumps(result, ensure_ascii=False)}\n\n")
+            body = "".join(frames).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self._send_demo_cookie()
+            self.end_headers()
+            self.wfile.write(body)
 
         def _send_static_asset(self, asset_name: str) -> None:
             static_root = STATIC_DIR.resolve()
@@ -664,6 +758,7 @@ def _build_handler(
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache")
+            self._send_demo_cookie()
             self.end_headers()
             self.wfile.write(body)
 

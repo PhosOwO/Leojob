@@ -15,6 +15,10 @@ def index_page() -> str:
     return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
 
+def demo_home_page() -> str:
+    return (STATIC_DIR / "demo-home.html").read_text(encoding="utf-8")
+
+
 def html_page() -> str:
     """Inline index.html's local assets for compatibility with existing diagnostics."""
     page = index_page()

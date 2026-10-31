@@ -534,6 +534,7 @@
         refreshPendingProposalStates(cached.advice, currentResumeMarkdown, true);
       }
       const cached = adviceCache[activeCategoryId]; if (cached) renderAdvice(cached.advice);
+      setStatus("已撤销本次修改，简历已恢复到修改前内容。", "已撤销", "is-success");
     }
 
     function syncAdviceWithCurrentResume(advice) {
