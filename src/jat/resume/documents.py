@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -17,6 +18,8 @@ from docx.document import Document as DocumentObject
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from lxml import etree
+
+from jat.resume.jsonresume import json_resume_to_markdown, resume_text_to_json_resume
 
 
 MAX_RESUME_BYTES = 10 * 1024 * 1024
@@ -160,9 +163,44 @@ class LegacyDocResumeStrategy:
         return self._docx_strategy.export_docx(markdown, source_docx=source_docx, operations=operations)
 
 
+class JsonResumeStrategy:
+    """Imports the JSON Resume open standard (jsonresume.org), e.g. Reactive Resume exports."""
+
+    suffixes = frozenset({".json"})
+
+    def import_document(
+        self,
+        filename: str,
+        content: bytes,
+        *,
+        legacy_converter: Callable[[Path, Path], Path] | None = None,
+    ) -> ImportedResumeDocument:
+        del filename, legacy_converter
+        try:
+            data = json.loads(content.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ResumeDocumentError("JSON Resume 文件解析失败，请确认是合法 JSON。") from exc
+        try:
+            markdown = json_resume_to_markdown(data)
+        except ValueError as exc:
+            raise ResumeDocumentError(str(exc)) from exc
+        return ImportedResumeDocument(markdown, "json")
+
+    def export_docx(
+        self,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+    ) -> bytes:
+        del source_docx, operations
+        return markdown_to_docx(markdown)
+
+
 _DOCX_STRATEGY = DocxResumeStrategy()
 _RESUME_STRATEGIES: tuple[ResumeDocumentStrategy, ...] = (
     MarkdownResumeStrategy(),
+    JsonResumeStrategy(),
     _DOCX_STRATEGY,
     LegacyDocResumeStrategy(_DOCX_STRATEGY),
 )
@@ -224,6 +262,26 @@ class DocxResumeExportStrategy:
         return export_resume_docx(source_format, markdown, source_docx=source_docx, operations=operations)
 
 
+class JsonResumeExportStrategy:
+    output_format = "json"
+    mime_type = "application/json;charset=utf-8"
+    extension = ".json"
+
+    def export(
+        self,
+        source_format: str,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+        output_converter: Callable[[Path, Path, str], Path] | None = None,
+    ) -> bytes:
+        del source_format, source_docx, operations, output_converter
+        if not markdown.strip():
+            raise ResumeDocumentError("没有可导出的简历内容。")
+        return json.dumps(resume_text_to_json_resume(markdown), ensure_ascii=False, indent=2).encode("utf-8")
+
+
 class ConvertedResumeExportStrategy:
     def __init__(self, output_format: str, mime_type: str, extension: str) -> None:
         self.output_format = output_format
@@ -255,6 +313,7 @@ class ConvertedResumeExportStrategy:
 
 _RESUME_EXPORT_STRATEGIES: tuple[ResumeExportStrategy, ...] = (
     MarkdownResumeExportStrategy(),
+    JsonResumeExportStrategy(),
     DocxResumeExportStrategy(),
     ConvertedResumeExportStrategy("doc", "application/msword", ".doc"),
     ConvertedResumeExportStrategy("pdf", "application/pdf", ".pdf"),
@@ -267,7 +326,7 @@ def resolve_resume_strategy(filename_or_format: str) -> ResumeDocumentStrategy:
     for strategy in _RESUME_STRATEGIES:
         if suffix in strategy.suffixes:
             return strategy
-    raise ResumeDocumentError("仅支持 .md、.txt、.docx 和旧版 .doc 简历。")
+    raise ResumeDocumentError("仅支持 .md、.txt、.json、.docx 和旧版 .doc 简历。")
 
 
 def import_resume_document(
@@ -312,7 +371,7 @@ def resolve_resume_export_strategy(output_format: str) -> ResumeExportStrategy:
     for strategy in _RESUME_EXPORT_STRATEGIES:
         if strategy.output_format == normalized:
             return strategy
-    raise ResumeDocumentError("仅支持导出 .md、.doc、.docx 和 .pdf 格式。")
+    raise ResumeDocumentError("仅支持导出 .md、.json、.doc、.docx 和 .pdf 格式。")
 
 
 def export_resume_document(

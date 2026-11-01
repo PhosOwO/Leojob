@@ -1440,6 +1440,8 @@ body .capture-preview-list { border-color: var(--panel-border); background: var(
 body dialog article { border-color: var(--panel-border); background: var(--surface-glass); color: var(--ink); }
 body dialog article header { border-color: var(--line); background: transparent; }
 body .status-bar { z-index: 20; }
+body[data-active-tab="resume-workshop"] .status-bar { top: auto; bottom: 22px; transform: translate(-50%, 8px); }
+body[data-active-tab="resume-workshop"] .status-bar.is-visible { transform: translate(-50%, 0); }
 /* Primary sync actions share the same tokenized button treatment. Explicitly
    reset the browser's default `outset` border on the catalog button. */
 body #syncButton,
@@ -1468,4 +1470,923 @@ body #syncJobCatalogButton:disabled {
 @media (max-width: 680px) {
   body .progress-sidebar { background: var(--surface-glass); }
   body .app-shell { width: min(var(--workspace-width), calc(100% - 24px)); }
+}
+
+
+/* ── 本地体检报告（#resumePanel 内，adviceOutput 渲染） ── */
+body #resumePanel .check-report { display: grid; gap: 12px; }
+body #resumePanel .check-score { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); box-shadow: var(--card-shadow); }
+body #resumePanel .check-score-number { min-width: 64px; text-align: center; color: var(--forest); font-size: 34px; font-weight: 700; line-height: 1; }
+body #resumePanel .check-score-number.is-warning { color: #b26a00; }
+body #resumePanel .check-score-number.is-error { color: #c0392b; }
+body #resumePanel .check-score-meta { display: grid; gap: 4px; min-width: 0; }
+body #resumePanel .check-score-meta strong { color: var(--ink); font-size: 15px; }
+body #resumePanel .check-score-meta small { color: var(--muted-text); font-size: 12px; line-height: 1.5; }
+body #resumePanel .check-categories { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+body #resumePanel .check-category { display: grid; gap: 5px; padding: 9px 11px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); font-size: 12px; }
+body #resumePanel .check-category-head { display: flex; justify-content: space-between; color: var(--ink); font-weight: 650; }
+body #resumePanel .check-category-head span:last-child { color: var(--muted-text); font-weight: 700; }
+body #resumePanel .check-category-bar { height: 5px; border-radius: 999px; background: var(--soft-bg); overflow: hidden; }
+body #resumePanel .check-category-bar i { display: block; height: 100%; border-radius: 999px; background: var(--forest); }
+body #resumePanel .check-category-bar i.is-warning { background: #e67e22; }
+body #resumePanel .check-category-bar i.is-error { background: #c0392b; }
+body #resumePanel .check-category small { color: var(--muted-text); }
+body #resumePanel .check-finding { display: grid; gap: 4px; padding: 11px 13px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); }
+body #resumePanel .check-finding-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+body #resumePanel .check-finding-head strong { color: var(--ink); font-size: 13.5px; }
+body #resumePanel .check-finding p { margin: 0; color: var(--muted-text); font-size: 12.5px; line-height: 1.65; }
+body #resumePanel .check-coverage { display: grid; gap: 9px; padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); }
+body #resumePanel .check-coverage h4 { margin: 0; color: var(--ink); font-size: 13px; }
+body #resumePanel .check-coverage p { margin: 0; color: var(--muted-text); font-size: 12px; line-height: 1.6; }
+body #resumePanel .coverage-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+body #resumePanel .coverage-chip { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid var(--border-accent); border-radius: 999px; background: var(--forest-soft); color: var(--forest); font-size: 12px; }
+body #resumePanel .coverage-chip.is-missing { border-color: #f3d6d0; background: #fdf3f1; color: #a04030; }
+body #resumePanel .coverage-group-label { margin: 2px 0 0; color: var(--muted-text); font-size: 12px; font-weight: 650; }
+body #resumePanel .severity-badge { display: inline-flex; padding: 1px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+body #resumePanel .severity-badge.blocker { border-color: #f3cfc9; background: #fdf0ee; color: #b03a2e; }
+body #resumePanel .severity-badge.warning { border-color: #f0e2c6; background: #fdf7ea; color: #9c6708; }
+body #resumePanel .severity-badge.tip { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
+body #resumePanel .severity-badge.pass { border-color: #cde8d8; background: #f0faf4; color: #1e7a4d; }
+
+/* ── 简历工坊：复刻 DiyJobResume 的三栏工作台（主色换成本项目 forest 绿） ── */
+body #resumeWorkshopPanel {
+  position: relative; display: flex; flex-direction: column; height: calc(100vh - 36px); min-height: 560px;
+  padding: 0; overflow: hidden; container-type: inline-size; container-name: rs;
+}
+body #resumeWorkshopPanel[hidden] { display: none; }
+body #resumeWorkshopPanel .rs-header {
+  display: flex; align-items: center; gap: 18px; flex: 0 0 auto;
+  min-height: 54px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface-card);
+}
+body #resumeWorkshopPanel .rs-brand { display: flex; align-items: center; gap: 9px; color: var(--forest); min-width: 150px; }
+body #resumeWorkshopPanel .rs-brand > span { color: var(--ink); font-size: 15px; font-weight: 700; letter-spacing: 1px; line-height: 1.2; }
+body #resumeWorkshopPanel .rs-brand small { display: block; color: var(--muted-text); font-size: 9px; font-weight: 400; letter-spacing: 1.5px; }
+body #resumeWorkshopPanel .rs-doc-switch { position: relative; display: flex; align-items: center; gap: 4px; }
+body #resumeWorkshopPanel .rs-document-name {
+  width: 210px; padding: 7px 10px; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+  background: transparent; color: var(--ink); font-size: 13px; font-weight: 600;
+}
+body #resumeWorkshopPanel .rs-doc-toggle {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 30px; padding: 0 8px;
+  border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); color: var(--muted-text);
+}
+body #resumeWorkshopPanel .rs-doc-toggle:hover { border-color: var(--border-hover); background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-doc-menu {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: 260px;
+  border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card);
+  box-shadow: 0 10px 26px rgba(27, 39, 51, .16); overflow: hidden;
+}
+body #resumeWorkshopPanel .rs-doc-menu[hidden] { display: none; }
+body #resumeWorkshopPanel .rs-doc-menu-head { padding: 10px 13px 7px; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-doc-list { max-height: 200px; overflow-y: auto; }
+body #resumeWorkshopPanel .rs-doc-list button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 13px; border: 0; background: transparent; color: var(--ink); font-size: 12.5px; text-align: left;
+}
+body #resumeWorkshopPanel .rs-doc-list button:hover { background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-doc-list button.active { color: var(--forest); font-weight: 650; }
+body #resumeWorkshopPanel .rs-doc-actions { display: flex; gap: 7px; padding: 9px 13px 12px; }
+body #resumeWorkshopPanel .rs-doc-actions button { flex: 1 1 0; padding: 0 6px; }
+body #resumeWorkshopPanel .rs-doc-actions button.danger { color: #b03a2e; border-color: #f3cfc9; }
+body #resumeWorkshopPanel .rs-doc-actions button.danger:hover { border-color: #e8b0a6; background: #fdf0ee; color: #b03a2e; }
+body #resumeWorkshopPanel .rs-save-state { color: var(--muted-text); font-size: 11px; white-space: nowrap; }
+body #resumeWorkshopPanel .rs-header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+body #resumeWorkshopPanel .rs-icon-button {
+  display: inline-flex; min-height: 32px; align-items: center; justify-content: center; padding: 0 7px;
+  border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); color: var(--muted-text);
+}
+body #resumeWorkshopPanel .rs-icon-button:hover:not(:disabled) { border-color: var(--border-hover); background: var(--forest-soft); color: var(--forest); }
+body #resumeWorkshopPanel .rs-icon-button:disabled { opacity: .4; cursor: default; }
+body #resumeWorkshopPanel .rs-library-toggle { display: none; }
+body #resumeWorkshopPanel .rs-file-wrap { position: relative; }
+body #resumeWorkshopPanel .rs-file-wrap > button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 12px;
+  border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); color: var(--ink); font-size: 12px; font-weight: 600;
+}
+body #resumeWorkshopPanel .rs-file-wrap > button:hover { border-color: var(--border-hover); background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-file-menu {
+  position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: 190px;
+  border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card);
+  box-shadow: 0 10px 26px rgba(27, 39, 51, .16); padding: 5px;
+}
+body #resumeWorkshopPanel .rs-file-menu[hidden] { display: none; }
+body #resumeWorkshopPanel .rs-file-menu button {
+  display: flex; width: 100%; align-items: center; padding: 8px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); font-size: 12px; text-align: left;
+}
+body #resumeWorkshopPanel .rs-file-menu button:hover { background: var(--forest-soft); color: var(--forest); }
+body #resumeWorkshopPanel .rs-primary {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 14px;
+  border: 1px solid var(--forest); border-radius: var(--radius-control); background: var(--forest); color: #fff; font-size: 12.5px; font-weight: 650;
+}
+body #resumeWorkshopPanel .rs-primary:hover:not(:disabled) { border-color: var(--forest-hover); background: var(--forest-hover); color: #fff; }
+body #resumeWorkshopPanel .rs-primary:disabled { border-color: var(--line); background: var(--soft-bg); color: var(--muted-text); opacity: .68; cursor: not-allowed; }
+body #resumeWorkshopPanel .rs-workbench { display: flex; flex: 1; min-height: 0; }
+body #resumeWorkshopPanel .rs-editor {
+  display: flex; flex-direction: column; flex: 0 0 400px; min-width: 280px;
+  border-right: 1px solid var(--line); background: var(--surface-card);
+}
+body #resumeWorkshopPanel .rs-editor-heading { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 9px; }
+body #resumeWorkshopPanel .rs-mode-tabs { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft-bg); }
+body #resumeWorkshopPanel .rs-mode-tabs button {
+  min-height: 27px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--muted-text); font-size: 11.5px; font-weight: 650;
+}
+body #resumeWorkshopPanel .rs-mode-tabs button span { color: var(--muted-text); font-size: 9.5px; }
+body #resumeWorkshopPanel .rs-mode-tabs button[aria-selected="true"] { background: var(--surface-card); color: var(--ink); box-shadow: 0 1px 3px rgba(27, 39, 51, .12); }
+body #resumeWorkshopPanel .rs-editor-hint { padding: 0 13px 8px; color: var(--muted-text); font-size: 10.5px; }
+body #resumeWorkshopPanel .rs-simple-editor { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 10px; }
+body #resumeWorkshopPanel .rs-edit-field { position: relative; border-radius: 6px; padding: 2px 6px 2px 22px; margin: 1px 0; }
+body #resumeWorkshopPanel .rs-edit-field:hover, body #resumeWorkshopPanel .rs-edit-field:focus-within { background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-edit-field .rs-gutter {
+  position: absolute; left: 2px; top: 3px; width: 17px; min-height: 17px;
+  display: grid; place-items: center; color: var(--muted-text); font-size: 11px; cursor: grab; user-select: none;
+}
+body #resumeWorkshopPanel .rs-edit-field [contenteditable] {
+  outline: none; min-height: 1.4em; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--ink); border-bottom: 1px dashed transparent;
+}
+body #resumeWorkshopPanel .rs-edit-field [contenteditable]:empty::before { content: attr(data-placeholder); color: var(--muted-text); }
+body #resumeWorkshopPanel .rs-edit-field:focus-within [contenteditable] { border-bottom-color: var(--border-accent); }
+body #resumeWorkshopPanel .rs-simple-editor strong { font-weight: 700; }
+body #resumeWorkshopPanel .rs-simple-editor code {
+  padding: 0 3px; border-radius: 4px; background: var(--soft-bg); color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .9em;
+}
+body #resumeWorkshopPanel .field-name [contenteditable] { font-size: 19px; font-weight: 700; text-align: center; }
+body #resumeWorkshopPanel .field-section [contenteditable] { font-size: 14.5px; font-weight: 700; color: var(--forest); }
+body #resumeWorkshopPanel .field-entry [contenteditable] { font-size: 13px; font-weight: 650; }
+body #resumeWorkshopPanel .field-h4 [contenteditable], body #resumeWorkshopPanel .field-h5 [contenteditable], body #resumeWorkshopPanel .field-h6 [contenteditable] { font-size: 12.5px; font-weight: 650; }
+body #resumeWorkshopPanel .field-bullet [contenteditable] { font-size: 12.5px; }
+body #resumeWorkshopPanel .field-ordered [contenteditable] { font-size: 12.5px; }
+body #resumeWorkshopPanel .field-text [contenteditable] { font-size: 12.5px; }
+body #resumeWorkshopPanel .rs-edit-field.is-dragging { opacity: .45; }
+body #resumeWorkshopPanel .rs-edit-field.is-drop-target { box-shadow: inset 0 2px 0 var(--forest); }
+body #resumeWorkshopPanel .rs-edit-field .rs-gutter[aria-expanded="true"] { color: var(--forest); }
+.rs-line-menu {
+  position: fixed; z-index: 60; width: 184px; max-height: min(380px, 70vh); overflow-y: auto; padding: 5px;
+  border: 1px solid var(--panel-border); border-radius: 9px; background: var(--surface-card);
+  box-shadow: 0 12px 28px rgba(27, 39, 51, .18);
+}
+.rs-line-menu-title { padding: 5px 8px 3px; color: var(--muted-text); font-size: 10px; letter-spacing: .08em; }
+.rs-line-menu button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font-size: 12px; text-align: left;
+}
+.rs-line-menu button:hover { background: var(--forest-soft); color: var(--forest); }
+.rs-line-menu button.is-active { color: var(--forest); font-weight: 650; }
+.rs-line-menu button.is-danger { color: #b03a2e; }
+.rs-line-menu button.is-danger:hover { background: #fdf0ee; color: #b03a2e; }
+.rs-line-menu-divider { height: 1px; margin: 4px 3px; background: var(--line); }
+body #resumeWorkshopPanel .rs-editor-empty {
+  display: grid; place-items: center; gap: 10px; min-height: 240px; margin: 8px 4px; padding: 24px 18px;
+  border: 1px dashed var(--border-accent); border-radius: var(--radius-card); background: var(--surface-input); text-align: center;
+}
+body #resumeWorkshopPanel .rs-editor-empty strong { color: var(--ink); font-size: 13.5px; }
+body #resumeWorkshopPanel .rs-editor-empty p { margin: 0; color: var(--muted-text); font-size: 11.5px; line-height: 1.7; }
+body #resumeWorkshopPanel .rs-editor-empty button {
+  min-height: 32px; padding: 0 14px; border: 1px solid var(--forest); border-radius: var(--radius-control);
+  background: var(--forest); color: #fff; font-size: 12px; font-weight: 650;
+}
+body #resumeWorkshopPanel .rs-editor-empty button.is-ghost { border-color: var(--border-accent); background: var(--surface-card); color: var(--ink); }
+body #resumeWorkshopPanel .rs-markdown-editor {
+  flex: 1; min-height: 0; margin: 0 12px 10px; padding: 11px 12px; border: 1px solid var(--border-accent); border-radius: var(--radius-control);
+  background: var(--surface-input); color: var(--ink); resize: none; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px; line-height: 1.7; white-space: pre-wrap;
+}
+body #resumeWorkshopPanel .rs-add-paragraph {
+  display: flex; width: calc(100% - 24px); min-height: 34px; align-items: center; justify-content: center; gap: 6px;
+  margin: 0 12px 10px; border: 1px dashed var(--border-accent); border-radius: var(--radius-control);
+  background: transparent; color: var(--muted-text); font-size: 12px;
+}
+body #resumeWorkshopPanel .rs-add-paragraph:hover { border-color: var(--forest); background: var(--forest-soft); color: var(--forest); }
+body #resumeWorkshopPanel .rs-editor-footer {
+  display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 13px; border-top: 1px solid var(--line); color: var(--muted-text); font-size: 10.5px;
+}
+body #resumeWorkshopPanel .rs-doc-stats { color: var(--muted-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+body #resumeWorkshopPanel .rs-preview { display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--soft-bg); }
+body #resumeWorkshopPanel .rs-preview-toolbar { flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface-card); }
+body #resumeWorkshopPanel .rs-zoom-control { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-zoom-control input[type="range"] { flex: 1; min-width: 40px; height: 4px; accent-color: var(--forest); }
+body #resumeWorkshopPanel .rs-zoom-control button { min-width: 46px; min-height: 24px; padding: 0 6px; border: 0; background: transparent; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-zoom-control button:hover { color: var(--forest); }
+body #resumeWorkshopPanel .rs-page-count { white-space: nowrap; }
+body #resumeWorkshopPanel .rs-format-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+body #resumeWorkshopPanel .rs-format-toolbar i { width: 1px; height: 18px; background: var(--line); }
+body #resumeWorkshopPanel .rs-color-control { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-color-control input[type="color"] { width: 26px; height: 26px; padding: 1px; border: 1px solid var(--border-accent); border-radius: 6px; background: var(--surface-card); }
+body #resumeWorkshopPanel .rs-number-field { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-number-field input { width: 46px; min-height: 28px; padding: 0 5px; border: 1px solid var(--border-accent); border-radius: 6px; background: var(--surface-input); color: var(--ink); font-size: 11.5px; }
+body #resumeWorkshopPanel .rs-format-toolbar select {
+  min-height: 30px; padding: 0 24px 0 8px; border: 1px solid var(--border-accent); border-radius: 6px;
+  background: var(--surface-input); color: var(--ink); font-size: 11.5px;
+}
+body #resumeWorkshopPanel .rs-paper-workspace { flex: 1; min-height: 0; overflow: auto; padding: 16px 28px 56px; display: flex; flex-direction: column; align-items: center; gap: 30px; }
+body #resumeWorkshopPanel .rs-page-frame { position: relative; flex-shrink: 0; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .08); }
+body #resumeWorkshopPanel .workshop-paper {
+  position: relative; box-sizing: border-box; width: 794px; min-height: 1123px; margin: 0;
+  padding: 14mm 16mm; background: #fff; transform-origin: top left;
+}
+body #resumeWorkshopPanel .workshop-paper-empty {
+  margin: 110px 32px; color: #8a9aa4; font-size: 14px; line-height: 1.9; text-align: center;
+}
+body #resumeWorkshopPanel .rs-page-caption { position: absolute; top: -18px; left: 0; color: var(--muted-text); font-size: 9px; }
+body #resumeWorkshopPanel .rs-paper-end { margin: 0; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-library { display: flex; flex-direction: column; flex: 0 0 250px; border-left: 1px solid var(--line); background: var(--surface-card); }
+body #resumeWorkshopPanel .rs-library-heading { padding: 16px 16px 10px; }
+body #resumeWorkshopPanel .rs-library-heading h2 { margin: 0 0 6px; color: var(--ink); font-size: 15px; font-weight: 650; }
+body #resumeWorkshopPanel .rs-library-heading p { margin: 0; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-library-tabs { display: flex; margin: 0 14px; border-bottom: 1px solid var(--line); }
+body #resumeWorkshopPanel .rs-library-tabs button { flex: 1; min-height: 36px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted-text); font-size: 12px; }
+body #resumeWorkshopPanel .rs-library-tabs button[aria-selected="true"] { border-bottom: 2px solid var(--forest); color: var(--forest); font-weight: 650; }
+body #resumeWorkshopPanel .rs-library-scroll { flex: 1; overflow-y: auto; padding: 16px 14px 26px; }
+body #resumeWorkshopPanel .rs-library-note { margin: 0 0 12px; color: var(--muted-text); font-size: 10.5px; line-height: 1.6; }
+body #resumeWorkshopPanel .rs-template-card {
+  display: block; width: 100%; padding: 10px; margin-bottom: 14px; text-align: left; cursor: pointer;
+  border: 1px solid transparent; border-radius: 8px; background: var(--soft-bg);
+}
+body #resumeWorkshopPanel .rs-template-card:hover { border-color: var(--border-hover); }
+body #resumeWorkshopPanel .rs-template-card.active { border-color: var(--forest); background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-mini-paper {
+  height: 196px; margin: 0 4px 10px; padding: 12px 13px; overflow: hidden;
+  background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .07); color: #333;
+}
+body #resumeWorkshopPanel .rs-mini-paper strong { display: block; font-size: 10px; text-align: center; }
+body #resumeWorkshopPanel .rs-mini-paper small { display: block; margin: 4px 0 7px; color: #666; font-size: 4.5px; text-align: center; }
+body #resumeWorkshopPanel .rs-mini-paper > div { margin-bottom: 7px; }
+body #resumeWorkshopPanel .rs-mini-paper b { display: block; padding: 1px 0; border-bottom: 1px solid var(--mini-accent); color: var(--mini-accent); font-size: 6.5px; }
+body #resumeWorkshopPanel .rs-mini-paper span { display: block; width: 100%; height: 2px; margin: 4px 0; background: #dadad8; }
+body #resumeWorkshopPanel .rs-mini-paper span:last-child { width: 78%; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-blueprint strong,
+body #resumeWorkshopPanel .rs-mini-paper.mini-tagline strong { text-align: left; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-blueprint small,
+body #resumeWorkshopPanel .rs-mini-paper.mini-tagline small { text-align: left; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-blueprint b { border-bottom: 0; border-left: 2px solid var(--mini-accent); padding-left: 4px; background: color-mix(in srgb, var(--mini-accent) 7%, transparent); }
+body #resumeWorkshopPanel .rs-mini-paper.mini-inkline b { display: table; border: 0; padding: 1px 4px; background: #171717; color: #fff; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-inkline strong { color: #171717; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-tagline b { display: table; border: 0; padding: 1px 5px; border-radius: 2px; background: #171717; color: #fff; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-redline b { border-bottom-color: #f0d9d5; color: #b03a2e; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-redline strong { color: #b03a2e; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-qinglan b { border-bottom-color: #cfe3e6; color: #3d7a86; }
+body #resumeWorkshopPanel .rs-mini-paper.mini-qinglan strong { color: #3d7a86; }
+body #resumeWorkshopPanel .rs-template-name { display: flex; align-items: center; justify-content: space-between; color: var(--ink); font-size: 12.5px; font-weight: 650; }
+body #resumeWorkshopPanel .rs-template-name svg { color: var(--forest); }
+body #resumeWorkshopPanel .rs-template-card p { margin: 3px 0 0; color: var(--muted-text); font-size: 10.5px; }
+body #resumeWorkshopPanel .rs-module-card {
+  display: block; width: 100%; padding: 10px 12px; margin-bottom: 10px; text-align: left;
+  border: 1px solid var(--border-accent); border-radius: 8px; background: var(--surface-card);
+}
+body #resumeWorkshopPanel .rs-module-card strong { display: block; color: var(--ink); font-size: 12px; }
+body #resumeWorkshopPanel .rs-module-card span { display: block; margin-top: 2px; color: var(--muted-text); font-size: 10.5px; }
+body #resumeWorkshopPanel .rs-module-card:hover { border-color: var(--forest); background: var(--forest-soft); }
+@container rs (max-width: 1200px) {
+  body #resumeWorkshopPanel .rs-format-toolbar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  body #resumeWorkshopPanel .rs-format-toolbar > * { flex: 0 0 auto; }
+}
+/* 窄容器：样式库改为右侧浮层，预览不再被三栏挤成窄条。 */
+@container rs (max-width: 1110px) {
+  body #resumeWorkshopPanel .rs-editor { flex-basis: 300px; }
+  body #resumeWorkshopPanel .rs-library-toggle { display: inline-flex; }
+  body #resumeWorkshopPanel .rs-library {
+    position: absolute; z-index: 35; top: 54px; right: 0; bottom: 0; width: min(320px, 88%);
+    border-left: 1px solid var(--panel-border); box-shadow: -12px 0 30px rgba(27, 39, 51, .16);
+    transform: translateX(calc(100% + 24px)); transition: transform .2s ease; visibility: hidden;
+  }
+  body #resumeWorkshopPanel.is-library-open .rs-library { transform: none; visibility: visible; }
+}
+@container rs (max-width: 900px) {
+  body #resumeWorkshopPanel .rs-header { gap: 10px; padding: 0 12px; }
+  body #resumeWorkshopPanel .rs-brand { min-width: 0; }
+  body #resumeWorkshopPanel .rs-brand small,
+  body #resumeWorkshopPanel .rs-save-state { display: none; }
+  body #resumeWorkshopPanel .rs-document-name { width: 168px; }
+  body #resumeWorkshopPanel .rs-preview-toolbar { padding: 8px 10px; }
+  body #resumeWorkshopPanel .rs-paper-workspace { padding: 14px 18px 40px; }
+}
+@container rs (max-width: 720px) {
+  body #resumeWorkshopPanel .rs-brand > span { display: none; }
+  body #resumeWorkshopPanel .rs-document-name { width: 126px; }
+  body #resumeWorkshopPanel .rs-editor { flex-basis: 268px; min-width: 232px; }
+  body #resumeWorkshopPanel .rs-header-actions { gap: 5px; }
+  body #resumeWorkshopPanel .rs-file-wrap > button { padding: 0 9px; }
+  body #resumeWorkshopPanel .rs-page-count { display: none; }
+}
+
+/* ── 简历工坊：纸张排版（rstpl-*，配色自包含供打印 iframe 复用） ── */
+.rstpl { color: var(--rs-color, #243746); font-family: var(--rs-font, "Noto Sans SC", "Microsoft YaHei", sans-serif); font-size: var(--rs-size-text, 11.5pt); line-height: var(--rs-line-height, 1.6); }
+.rstpl .rs-name { margin: var(--rs-before-name, 0pt) 0 var(--rs-after-name, 2pt); color: var(--rs-accent, #1f7a4d); font-size: var(--rs-size-name, 22pt); font-weight: 700; letter-spacing: -.01em; }
+.rstpl .rs-section { margin: var(--rs-before-section, 8pt) 0 var(--rs-after-section, 4pt); font-size: var(--rs-size-section, 14pt); font-weight: 700; }
+.rstpl .rs-entry { margin: var(--rs-before-entry, 7pt) 0 var(--rs-after-entry, 2pt); font-size: var(--rs-size-entry, 12.5pt); font-weight: 650; }
+.rstpl .rs-h4, .rstpl .rs-h5, .rstpl .rs-h6 { margin: var(--rs-before-h4, 5pt) 0 var(--rs-after-h4, 2pt); font-size: var(--rs-size-h4, 12.5pt); font-weight: 650; }
+.rstpl .rs-text { margin: var(--rs-before-text, 0pt) 0 var(--rs-after-text, 0pt); }
+.rstpl .rs-list { margin: var(--rs-before-bullet, 2pt) 0 var(--rs-after-bullet, 2pt); padding-left: 20px; }
+.rstpl .rs-list li { margin: 2pt 0; font-size: var(--rs-size-bullet, 11.5pt); }
+.rstpl .rs-text + .rs-text { margin-top: 1pt; }
+.rstpl strong { font-weight: 700; }
+.rstpl code {
+  padding: 0 3pt; border-radius: 3pt; background: color-mix(in srgb, currentColor 8%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: .92em;
+}
+/* 经典 · 蓝线分区：板块标题带强调色下边线 */
+.rstpl-classic .rs-section { padding-bottom: 3pt; }
+/* 蓝图 · 研发履历：左对齐表头由内容决定，板块标题左侧粗竖条 */
+.rstpl-blueprint .rs-section { padding-left: 8pt; border-left: 3px solid var(--rs-accent, #1f7a4d); }
+/* 黑线 · 专业履历：黑色横线 + 大写间距 */
+.rstpl-inkline .rs-section { color: #171717; border-bottom: 1.5px solid #171717; padding-bottom: 3pt; letter-spacing: .06em; }
+.rstpl-inkline .rs-name { color: #171717; }
+/* 标签 · 技术履历：板块标题为深色标签块 */
+.rstpl-tagline .rs-section { display: inline-block; padding: 2pt 10pt; border-radius: 3pt; background: #171717; color: #fff; }
+.rstpl-tagline .rs-section { display: table; }
+/* 红序 · 架构履历：红色编号条 + 浅色分区底 */
+.rstpl-redline .rs-section { color: #b03a2e; border-bottom: 1px solid #f0d9d5; padding-bottom: 3pt; }
+.rstpl-redline .rs-name { color: #b03a2e; border-top: 3px solid #b03a2e; padding-top: 6pt; }
+/* 青岚 · 工程实践：青色细线 + 留白 */
+.rstpl-qinglan .rs-section { color: #3d7a86; border-bottom: 1px solid #cfe3e6; padding-bottom: 4pt; margin-top: 12pt; }
+.rstpl-qinglan .rs-name { color: #3d7a86; }
+.rstpl-redline .rs-section, .rstpl-qinglan .rs-section { font-size: var(--rs-size-section, 14pt); }
+
+/* ── 简历工坊：视觉打磨（hover / 焦点 / 过渡 / 模板缩略图差异） ── */
+body #resumeWorkshopPanel .rs-brand > svg { padding: 5px; border-radius: 8px; background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-document-name { border-radius: 6px; transition: background-color .15s ease, border-color .15s ease; }
+body #resumeWorkshopPanel .rs-document-name:hover { background: var(--soft-bg); }
+body #resumeWorkshopPanel .rs-document-name:focus { background: var(--surface-input); border-color: var(--border-accent); outline: none; }
+body #resumeWorkshopPanel .rs-edit-field { transition: background-color .12s ease, box-shadow .12s ease; }
+body #resumeWorkshopPanel .rs-edit-field:focus-within { background: var(--forest-soft); box-shadow: inset 2px 0 0 var(--forest); }
+body #resumeWorkshopPanel .rs-edit-field .rs-gutter { transition: color .12s ease; }
+body #resumeWorkshopPanel .rs-edit-field:hover .rs-gutter, body #resumeWorkshopPanel .rs-edit-field:focus-within .rs-gutter { color: var(--forest); }
+body #resumeWorkshopPanel .field-bullet .rs-gutter, body #resumeWorkshopPanel .field-ordered .rs-gutter { color: #8a9aa4; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar, body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar { width: 8px; height: 8px; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar-thumb, body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar-thumb,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar-thumb { border-radius: 999px; background: #cfd8dc; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar-thumb:hover, body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar-thumb:hover,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar-thumb:hover { background: #b0bec5; }
+body #resumeWorkshopPanel .rs-template-card { transition: border-color .15s ease, background-color .15s ease, transform .15s ease, box-shadow .15s ease; }
+body #resumeWorkshopPanel .rs-template-card:hover { border-color: var(--border-hover); transform: translateY(-2px); box-shadow: 0 8px 18px rgba(27, 39, 51, .10); }
+body #resumeWorkshopPanel .rs-template-card.active { border-color: var(--forest); background: var(--forest-soft); box-shadow: 0 6px 16px rgba(31, 122, 77, .14); }
+body #resumeWorkshopPanel .rs-mini-paper { border-radius: 3px; transition: box-shadow .15s ease; }
+body #resumeWorkshopPanel .rs-template-card:hover .rs-mini-paper { box-shadow: 0 3px 10px rgba(0, 0, 0, .12); }
+body #resumeWorkshopPanel .rs-module-card { transition: border-color .15s ease, background-color .15s ease; }
+body #resumeWorkshopPanel .rs-zoom-control button { border-radius: 6px; transition: background-color .12s ease, color .12s ease; }
+body #resumeWorkshopPanel .rs-zoom-control button:hover { background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-zoom-control input[type="range"] { border-radius: 999px; }
+body #resumeWorkshopPanel .editor-zoom, body #resumeWorkshopPanel .editor-canvas { z-index: 1; }
+
+/* 纸张排版精修：更接近成品的排印节奏 */
+.rstpl { font-size: var(--rs-size-text, 11.5pt); }
+.rstpl .rs-name { letter-spacing: -.015em; line-height: 1.25; }
+.rstpl .rs-section { letter-spacing: .02em; }
+.rstpl .rs-list li::marker { color: var(--rs-accent, #1f7a4d); }
+.rstpl .rs-text { color: var(--rs-color, #243746); }
+.rstpl-classic .rs-name { text-align: center; }
+.rstpl-classic .rs-section { display: flex; align-items: center; gap: 8pt; }
+.rstpl-classic .rs-section::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--rs-accent, #1f7a4d) 35%, transparent); }
+/* 黑线：黑底白字板块标题，稳重对比 */
+.rstpl-inkline .rs-section { background: #171717; color: #fff; display: table; padding: 2pt 9pt; border-bottom: 0; margin-left: -9pt; }
+/* 标签：板块标题为圆角标签 */
+.rstpl-tagline .rs-section { display: table; padding: 2.5pt 11pt; border-radius: 4pt; }
+/* 蓝图：竖条 + 微底色 */
+.rstpl-blueprint .rs-section { background: color-mix(in srgb, var(--rs-accent, #1f7a4d) 6%, transparent); padding-top: 2pt; padding-bottom: 2pt; }
+/* 青岚：细线 + 更大留白 */
+.rstpl-qinglan .rs-entry { margin-top: 9pt; }
+/* 红序：条目左红标记 */
+.rstpl-redline .rs-entry { padding-left: 9pt; border-left: 2.5px solid #e8b0a6; }
+.rstpl-redline .rs-entry:hover { border-left-color: #c43d3d; }
+
+/* ── 简历工坊 v2：参考 DiyJobResume 的分页纸张与三栏工作台 ── */
+body #resumeWorkshopPanel { --rs-editor-width: 340px; --rs-library-width: 220px; }
+body #resumeWorkshopPanel .rs-editor { flex: 0 0 var(--rs-editor-width, 400px); min-width: 260px; }
+body #resumeWorkshopPanel .rs-library { flex: 0 0 var(--rs-library-width, 270px); }
+body #resumeWorkshopPanel .rs-library-toggle { display: inline-flex; }
+body #resumeWorkshopPanel.is-editor-collapsed .rs-editor,
+body #resumeWorkshopPanel.is-editor-collapsed #studioEditorResizer { display: none; }
+body #resumeWorkshopPanel.is-library-closed .rs-library,
+body #resumeWorkshopPanel.is-library-closed #studioLibraryResizer { display: none; }
+body #resumeWorkshopPanel .rs-resizer {
+  position: relative; flex: 0 0 8px; align-self: stretch; cursor: col-resize; touch-action: none;
+  background: transparent; border: 0;
+}
+body #resumeWorkshopPanel .rs-resizer::after {
+  position: absolute; top: 50%; left: 3px; width: 2px; height: 36px; margin-top: -18px;
+  border-radius: 999px; background: var(--line); content: "";
+}
+body #resumeWorkshopPanel .rs-resizer:hover::after,
+body #resumeWorkshopPanel .rs-resizer:focus-visible::after { background: var(--forest); }
+body #resumeWorkshopPanel .rs-format-toolbar { flex-wrap: wrap; gap: 6px 5px; }
+body #resumeWorkshopPanel .rs-number-field input { width: 42px; }
+body #resumeWorkshopPanel #studioFont { max-width: 96px; }
+body #resumeWorkshopPanel .rs-tool-button {
+  display: inline-flex; width: 30px; min-height: 30px; align-items: center; justify-content: center;
+  padding: 0; border: 1px solid var(--border-accent); border-radius: 6px; background: var(--surface-card); color: var(--ink);
+}
+body #resumeWorkshopPanel .rs-tool-button:hover { border-color: var(--forest); background: var(--forest-soft); color: var(--forest); }
+body #resumeWorkshopPanel .rs-density-control { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-density-control select { min-height: 30px; padding: 0 22px 0 8px; border: 1px solid var(--border-accent); border-radius: 6px; background: var(--surface-input); color: var(--ink); font-size: 11.5px; }
+body #resumeWorkshopPanel .rs-add-paragraph { width: 100%; margin: 8px 0 18px; }
+
+/* 简单编辑：条目三列与选中态 */
+body #resumeWorkshopPanel .rs-edit-field.is-selected { background: var(--forest-soft); box-shadow: inset 2px 0 0 var(--forest); }
+body #resumeWorkshopPanel .field-entry [contenteditable] { display: flex; align-items: baseline; gap: 10px; }
+body #resumeWorkshopPanel .rs-edit-cell { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+body #resumeWorkshopPanel .rs-edit-cell:first-child { flex: 2 1 0; }
+body #resumeWorkshopPanel .rs-edit-cell:nth-child(2) { flex: 1.2 1 0; }
+body #resumeWorkshopPanel .rs-edit-cell:last-child:not(:first-child) { flex: 0 0 auto; text-align: right; white-space: nowrap; }
+body #resumeWorkshopPanel .rs-edit-cell:nth-child(2):not(:last-child) { text-align: center; }
+body #resumeWorkshopPanel .rs-edit-cell:has(> br:only-child)::before { color: var(--muted-text); content: attr(data-placeholder); font-size: 11px; font-weight: 400; }
+body #resumeWorkshopPanel .field-contact [contenteditable] { color: var(--muted-text); }
+
+/* 纸张与分页 */
+body #resumeWorkshopPanel .rs-paper-workspace { gap: 0; padding-bottom: 60px; }
+body #resumeWorkshopPanel .rs-pages { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 26px; }
+body #resumeWorkshopPanel .rs-page-frame { position: relative; flex: 0 0 auto; background: #fff; box-shadow: 0 2px 14px rgba(0, 0, 0, .1); }
+body #resumeWorkshopPanel .rs-page-caption { position: absolute; top: -18px; left: 0; color: var(--muted-text); font-size: 9px; }
+body #resumeWorkshopPanel .rs-paper {
+  position: relative; background: #fff; color: var(--rs-color); font-family: var(--rs-font);
+  line-height: var(--rs-line-height); overflow: hidden; transform-origin: top left;
+}
+body #resumeWorkshopPanel .rs-empty-paper {
+  display: grid; place-items: center; height: 100%; padding: 40px; color: #9aa7ae; font-size: 14px; line-height: 1.9; text-align: center;
+}
+body #resumeWorkshopPanel .rs-flow-row { position: relative; min-height: 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
+body #resumeWorkshopPanel .rs-row-name { font-weight: 700; }
+body #resumeWorkshopPanel .rs-row-contact { color: var(--rs-color); }
+body #resumeWorkshopPanel .rs-row-section { font-weight: 700; color: var(--rs-accent); }
+body #resumeWorkshopPanel .rs-row-h4,
+body #resumeWorkshopPanel .rs-row-h5,
+body #resumeWorkshopPanel .rs-row-h6 { font-weight: 700; }
+body #resumeWorkshopPanel .rs-row-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-weight: 700; }
+body #resumeWorkshopPanel .rs-entry-cell { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+body #resumeWorkshopPanel .rs-entry-cell:first-child { flex: 2 1 0; }
+body #resumeWorkshopPanel .rs-entry-cell:nth-child(2) { flex: 1.2 1 0; }
+body #resumeWorkshopPanel .rs-entry-cell.is-last:not(:first-child) { flex: 0 0 auto; text-align: right; white-space: nowrap; }
+body #resumeWorkshopPanel .rs-entry-cell:nth-child(2):not(.is-last) { text-align: center; }
+body #resumeWorkshopPanel .rs-row-bullet { padding-left: 16px; }
+body #resumeWorkshopPanel .rs-row-bullet:not(.is-continued)::before { position: absolute; left: 2px; content: "•"; font-weight: 700; }
+body #resumeWorkshopPanel .rs-row-ordered { padding-left: 24px; }
+body #resumeWorkshopPanel .rs-row-ordered:not(.is-continued)::before { position: absolute; left: 1px; content: attr(data-order) "."; font-weight: 500; }
+body #resumeWorkshopPanel .rs-flow-row .rs-ink { display: block; }
+body #resumeWorkshopPanel .rs-row-section .rs-ink { display: inline-block; }
+body #resumeWorkshopPanel .rs-flow-row a { color: var(--rs-accent); text-decoration: none; }
+body #resumeWorkshopPanel .rs-flow-row em { font-style: italic; font-synthesis: style; }
+body #resumeWorkshopPanel .rs-flow-row code {
+  padding: 1px 5px; border-radius: 3px; background: #eef0f3; color: #424a55;
+  font-family: inherit; font-size: .9em; line-height: 1.2;
+}
+body #resumeWorkshopPanel .rs-flow-row strong { font-weight: 700; }
+body #resumeWorkshopPanel .rs-flow-row.is-linked { background: color-mix(in srgb, var(--forest) 8%, transparent); }
+body #resumeWorkshopPanel .rs-paper.header-center .rs-row-name,
+body #resumeWorkshopPanel .rs-paper.header-center .rs-row-contact { text-align: center; }
+body #resumeWorkshopPanel .rs-paper.header-left .rs-row-name,
+body #resumeWorkshopPanel .rs-paper.header-left .rs-row-contact { text-align: left; }
+
+/* 模板：经典 / 蓝图 / 黑线 / 标签 / 红序 / 青岚 */
+body #resumeWorkshopPanel .tpl-classic .rs-row-section { border-bottom: 1.5px solid var(--rs-accent); padding-bottom: 3px; }
+body #resumeWorkshopPanel .tpl-blueprint .rs-row-section { display: flex; align-items: center; gap: 18px; border-bottom: 0; }
+body #resumeWorkshopPanel .tpl-blueprint .rs-row-section::after { flex: 1; height: 2px; background: color-mix(in srgb, var(--rs-accent) 22%, #fff); content: ""; }
+body #resumeWorkshopPanel .tpl-inkline .rs-row-name { color: #171717; }
+body #resumeWorkshopPanel .tpl-inkline .rs-row-section { border-bottom: 2px solid #171717; padding-bottom: 3px; }
+body #resumeWorkshopPanel .tpl-tagline .rs-row-name,
+body #resumeWorkshopPanel .tpl-tagline .rs-row-contact { text-align: left; }
+body #resumeWorkshopPanel .tpl-tagline .rs-row-section { border-bottom: 1px solid #c9c9c9; color: #fff; }
+body #resumeWorkshopPanel .tpl-tagline .rs-row-section .rs-ink {
+  min-width: 90px; padding: 0 12px; background: var(--rs-accent); clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
+}
+body #resumeWorkshopPanel .tpl-tagline .rs-row-section::after {
+  position: absolute; bottom: 0; left: 8px; z-index: -1; width: 90px; height: 85%; background: #d9d9d9; content: ""; transform: skew(10deg);
+}
+body #resumeWorkshopPanel .tpl-redline.rs-paper::before { position: absolute; inset: 0 0 auto; height: 12px; background: var(--rs-accent); content: ""; }
+body #resumeWorkshopPanel .tpl-redline .rs-row-section { padding-left: 10px; border: 0; border-left: 4px solid var(--rs-accent); background: color-mix(in srgb, var(--rs-accent) 6%, #fff); }
+body #resumeWorkshopPanel .tpl-qinglan .rs-row-name,
+body #resumeWorkshopPanel .tpl-qinglan .rs-row-contact { text-align: left; }
+body #resumeWorkshopPanel .tpl-qinglan .rs-row-section {
+  padding-left: 8px; color: var(--rs-accent); border-bottom: 1px solid color-mix(in srgb, var(--rs-accent) 35%, #fff);
+  border-left: 3px solid var(--rs-accent); background: linear-gradient(90deg, color-mix(in srgb, var(--rs-accent) 7%, #fff), #fff);
+}
+body #resumeWorkshopPanel .tpl-qinglan .rs-ink[data-title="教育背景"]::after { margin-left: 8px; content: "Education"; font-size: .85em; font-weight: 500; }
+body #resumeWorkshopPanel .tpl-qinglan .rs-ink[data-title="实习经历"]::after { margin-left: 8px; content: "Work Experience"; font-size: .85em; font-weight: 500; }
+body #resumeWorkshopPanel .tpl-qinglan .rs-ink[data-title="工作经历"]::after { margin-left: 8px; content: "Work Experience"; font-size: .85em; font-weight: 500; }
+body #resumeWorkshopPanel .tpl-qinglan .rs-ink[data-title="项目经历"]::after { margin-left: 8px; content: "Projects"; font-size: .85em; font-weight: 500; }
+body #resumeWorkshopPanel .tpl-qinglan .rs-ink[data-title="专业技能"]::after { margin-left: 8px; content: "Technical Skills"; font-size: .85em; font-weight: 500; }
+body #resumeWorkshopPanel .tpl-qinglan .rs-ink[data-title="专业奖项"]::after { margin-left: 8px; content: "Awards"; font-size: .85em; font-weight: 500; }
+
+/* 测量用的隐藏纸张 */
+body #resumeWorkshopPanel .rs-measure-host { height: auto; min-height: 0; }
+
+/* 图片 */
+body #resumeWorkshopPanel .rs-picture { position: absolute; z-index: 5; cursor: move; touch-action: none; outline: none; }
+body #resumeWorkshopPanel .rs-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+body #resumeWorkshopPanel .rs-picture.is-selected { outline: 1.5px solid var(--rs-accent); }
+body #resumeWorkshopPanel .rs-picture-delete {
+  position: absolute; top: -10px; right: -10px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 1px solid #f3cfc9; border-radius: 50%; background: #fff; color: #b03a2e; font-size: 14px; line-height: 1;
+}
+body #resumeWorkshopPanel .rs-picture-resize {
+  position: absolute; right: -4px; bottom: -4px; width: 12px; height: 12px; border: 1px solid #fff; border-radius: 2px;
+  background: var(--rs-accent); cursor: nwse-resize;
+}
+body #resumeWorkshopPanel .rs-picture-page {
+  position: absolute; bottom: -28px; left: 0; display: flex; align-items: center; gap: 4px; padding: 1px 5px;
+  border: 1px solid var(--border-accent); border-radius: 4px; background: #fff; color: var(--muted-text); font-size: 10px;
+}
+body #resumeWorkshopPanel .rs-picture-page select { min-height: 20px; padding: 0 2px; border: 0; background: transparent; font-size: 10px; }
+
+/* 模块列表 */
+body #resumeWorkshopPanel .rs-module-group { margin-bottom: 18px; }
+body #resumeWorkshopPanel .rs-module-group h3 { margin: 0 0 7px; color: var(--ink); font-size: 12.5px; font-weight: 650; }
+body #resumeWorkshopPanel .rs-module-card { margin-bottom: 7px; }
+
+/* 选区格式栏（挂到 body） */
+.rs-selection-tools {
+  position: fixed; z-index: 90; display: flex; gap: 2px; padding: 4px;
+  border: 1px solid var(--panel-border); border-radius: 8px; background: var(--surface-card); box-shadow: 0 10px 26px rgba(27, 39, 51, .2);
+}
+.rs-selection-tools[hidden] { display: none; }
+.rs-selection-tools button { width: 28px; min-height: 26px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--ink); font-size: 12px; font-weight: 700; }
+.rs-selection-tools button:hover { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
+
+/* 排版 / CSS 弹窗 */
+body #resumeWorkshopPanel .rs-modal-root { position: absolute; inset: 0; z-index: 80; }
+body #resumeWorkshopPanel .rs-modal-root[hidden] { display: none; }
+body #resumeWorkshopPanel .rs-modal-backdrop {
+  position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding: 56px 16px 24px;
+  background: rgba(20, 33, 40, .26); overflow: auto; backdrop-filter: blur(2px);
+}
+body #resumeWorkshopPanel .rs-modal-panel {
+  width: min(660px, 100%); max-height: calc(100% - 20px); overflow: auto; padding: 18px 20px 16px;
+  border: 1px solid var(--panel-border); border-radius: 14px; background: var(--surface-card); box-shadow: 0 22px 50px rgba(20, 33, 40, .24);
+}
+body #resumeWorkshopPanel .rs-modal-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+body #resumeWorkshopPanel .rs-modal-heading h2 { margin: 0 0 4px; color: var(--ink); font-size: 17px; }
+body #resumeWorkshopPanel .rs-modal-heading p { margin: 0; color: var(--muted-text); font-size: 11.5px; line-height: 1.6; }
+body #resumeWorkshopPanel .rs-modal-close { width: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted-text); font-size: 22px; line-height: 1; }
+body #resumeWorkshopPanel .rs-modal-close:hover { color: var(--ink); }
+body #resumeWorkshopPanel .rs-type-table { display: grid; gap: 4px; }
+body #resumeWorkshopPanel .rs-type-row { display: grid; grid-template-columns: minmax(90px, 1fr) 74px 74px 74px; gap: 7px; align-items: center; }
+body #resumeWorkshopPanel .rs-type-row strong { color: var(--ink); font-size: 12px; font-weight: 600; }
+body #resumeWorkshopPanel .rs-type-head { padding: 2px 0 5px; color: var(--muted-text); font-size: 10px; }
+body #resumeWorkshopPanel .rs-type-head span:not(:first-child) { text-align: center; }
+body #resumeWorkshopPanel .rs-type-row input {
+  width: 100%; min-height: 28px; padding: 0 6px; border: 1px solid var(--border-accent); border-radius: 6px;
+  background: var(--surface-input); color: var(--ink); font-size: 11.5px; text-align: center;
+}
+body #resumeWorkshopPanel .rs-page-settings { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+body #resumeWorkshopPanel .rs-page-settings label { display: grid; gap: 4px; color: var(--muted-text); font-size: 10.5px; }
+body #resumeWorkshopPanel .rs-page-settings input { width: 100%; min-height: 30px; padding: 0 6px; border: 1px solid var(--border-accent); border-radius: 6px; background: var(--surface-input); color: var(--ink); font-size: 12px; text-align: center; }
+body #resumeWorkshopPanel .rs-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+body #resumeWorkshopPanel .rs-modal-actions .rs-primary { min-height: 34px; padding: 0 18px; }
+body #resumeWorkshopPanel .rs-css-hint { margin: 0 0 8px; color: var(--muted-text); font-size: 11px; line-height: 1.65; }
+body #resumeWorkshopPanel .rs-css-editor {
+  width: 100%; min-height: 240px; padding: 10px 12px; border: 1px solid var(--border-accent); border-radius: 8px;
+  background: var(--surface-input); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.65; resize: vertical;
+}
+body #resumeWorkshopPanel .rs-css-error { margin: 7px 0 0; color: #b03a2e; font-size: 11.5px; }
+
+/* 响应式覆盖（放在最后，避免旧规则抢先） */
+@container rs (max-width: 1200px) {
+  body #resumeWorkshopPanel .rs-format-toolbar { flex-wrap: wrap; overflow: visible; }
+}
+@container rs (max-width: 1220px) {
+  body #resumeWorkshopPanel .rs-library-toggle { display: inline-flex; }
+  body #resumeWorkshopPanel .rs-library {
+    position: absolute; z-index: 35; top: 54px; right: 0; bottom: 0; width: min(320px, 88%);
+    border-left: 1px solid var(--panel-border); box-shadow: -12px 0 30px rgba(27, 39, 51, .16);
+    transform: translateX(calc(100% + 24px)); transition: transform .2s ease; visibility: hidden;
+  }
+  body #resumeWorkshopPanel.is-library-open .rs-library { transform: none; visibility: visible; }
+  body #resumeWorkshopPanel #studioLibraryResizer { display: none; }
+}
+@container rs (max-width: 900px) {
+  body #resumeWorkshopPanel .rs-header { gap: 10px; padding: 0 12px; }
+  body #resumeWorkshopPanel .rs-brand { min-width: 0; }
+  body #resumeWorkshopPanel .rs-brand small,
+  body #resumeWorkshopPanel .rs-save-state { display: none; }
+  body #resumeWorkshopPanel .rs-document-name { width: 168px; }
+  body #resumeWorkshopPanel .rs-editor { flex-basis: 300px; }
+  body #resumeWorkshopPanel #studioEditorResizer { display: none; }
+  body #resumeWorkshopPanel .rs-preview-toolbar { padding: 8px 10px; }
+  body #resumeWorkshopPanel .rs-paper-workspace { padding: 14px 18px 40px; }
+  body #resumeWorkshopPanel .rs-page-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container rs (max-width: 720px) {
+  body #resumeWorkshopPanel .rs-brand > span { display: none; }
+  body #resumeWorkshopPanel .rs-document-name { width: 126px; }
+  body #resumeWorkshopPanel .rs-editor { flex-basis: 268px; min-width: 232px; }
+  body #resumeWorkshopPanel .rs-header-actions { gap: 5px; }
+  body #resumeWorkshopPanel .rs-file-wrap > button { padding: 0 9px; }
+  body #resumeWorkshopPanel .rs-page-count { display: none; }
+}
+
+/* ── 纸张与行样式：全局副本，供隐藏测量节点与打印 iframe 使用 ── */
+.rs-pages { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 26px; }
+.rs-page-frame { position: relative; flex: 0 0 auto; background: #fff; box-shadow: 0 2px 14px rgba(0, 0, 0, .1); }
+.rs-page-caption { position: absolute; top: -18px; left: 0; color: #8e8e85; font-size: 9px; }
+.rs-paper {
+  position: relative; background: #fff; color: var(--rs-color); font-family: var(--rs-font);
+  line-height: var(--rs-line-height); overflow: hidden; transform-origin: top left;
+}
+.rs-empty-paper { display: grid; place-items: center; height: 100%; padding: 40px; color: #9aa7ae; font-size: 14px; line-height: 1.9; text-align: center; }
+.rs-flow-row { position: relative; min-height: 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rs-row-name { font-weight: 700; }
+.rs-row-contact { color: var(--rs-color); }
+.rs-row-section { font-weight: 700; color: var(--rs-accent); }
+.rs-row-h4, .rs-row-h5, .rs-row-h6 { font-weight: 700; }
+.rs-row-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-weight: 700; }
+.rs-entry-cell { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rs-entry-cell:first-child { flex: 2 1 0; }
+.rs-entry-cell:nth-child(2) { flex: 1.2 1 0; }
+.rs-entry-cell.is-last:not(:first-child) { flex: 0 0 auto; text-align: right; white-space: nowrap; }
+.rs-entry-cell:nth-child(2):not(.is-last) { text-align: center; }
+.rs-row-bullet { padding-left: 16px; }
+.rs-row-bullet:not(.is-continued)::before { position: absolute; left: 2px; content: "•"; font-weight: 700; }
+.rs-row-ordered { padding-left: 24px; }
+.rs-row-ordered:not(.is-continued)::before { position: absolute; left: 1px; content: attr(data-order) "."; font-weight: 500; }
+.rs-flow-row .rs-ink { display: block; }
+.rs-row-section .rs-ink { display: inline-block; }
+.rs-flow-row a { color: var(--rs-accent); text-decoration: none; }
+.rs-flow-row em { font-style: italic; font-synthesis: style; }
+.rs-flow-row code { padding: 1px 5px; border-radius: 3px; background: #eef0f3; color: #424a55; font-family: inherit; font-size: .9em; line-height: 1.2; }
+.rs-flow-row strong { font-weight: 700; }
+.rs-flow-row.is-linked { background: color-mix(in srgb, #1f7a4d 8%, transparent); }
+.rs-paper.header-center .rs-row-name, .rs-paper.header-center .rs-row-contact { text-align: center; }
+.rs-paper.header-left .rs-row-name, .rs-paper.header-left .rs-row-contact { text-align: left; }
+.tpl-classic .rs-row-section { border-bottom: 1.5px solid var(--rs-accent); padding-bottom: 3px; }
+.tpl-blueprint .rs-row-section { display: flex; align-items: center; gap: 18px; border-bottom: 0; }
+.tpl-blueprint .rs-row-section::after { flex: 1; height: 2px; background: color-mix(in srgb, var(--rs-accent) 22%, #fff); content: ""; }
+.tpl-inkline .rs-row-name { color: #171717; }
+.tpl-inkline .rs-row-section { border-bottom: 2px solid #171717; padding-bottom: 3px; }
+.tpl-tagline .rs-row-name, .tpl-tagline .rs-row-contact { text-align: left; }
+.tpl-tagline .rs-row-section { border-bottom: 1px solid #c9c9c9; color: #fff; }
+.tpl-tagline .rs-row-section .rs-ink { min-width: 90px; padding: 0 12px; background: var(--rs-accent); clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 100%, 0 100%); }
+.tpl-tagline .rs-row-section::after { position: absolute; bottom: 0; left: 8px; z-index: -1; width: 90px; height: 85%; background: #d9d9d9; content: ""; transform: skew(10deg); }
+.tpl-redline.rs-paper::before { position: absolute; inset: 0 0 auto; height: 12px; background: var(--rs-accent); content: ""; }
+.tpl-redline .rs-row-section { padding-left: 10px; border: 0; border-left: 4px solid var(--rs-accent); background: color-mix(in srgb, var(--rs-accent) 6%, #fff); }
+.tpl-qinglan .rs-row-name, .tpl-qinglan .rs-row-contact { text-align: left; }
+.tpl-qinglan .rs-row-section { padding-left: 8px; color: var(--rs-accent); border-bottom: 1px solid color-mix(in srgb, var(--rs-accent) 35%, #fff); border-left: 3px solid var(--rs-accent); background: linear-gradient(90deg, color-mix(in srgb, var(--rs-accent) 7%, #fff), #fff); }
+.tpl-qinglan .rs-ink[data-title="教育背景"]::after { margin-left: 8px; content: "Education"; font-size: .85em; font-weight: 500; }
+.tpl-qinglan .rs-ink[data-title="实习经历"]::after { margin-left: 8px; content: "Work Experience"; font-size: .85em; font-weight: 500; }
+.tpl-qinglan .rs-ink[data-title="工作经历"]::after { margin-left: 8px; content: "Work Experience"; font-size: .85em; font-weight: 500; }
+.tpl-qinglan .rs-ink[data-title="项目经历"]::after { margin-left: 8px; content: "Projects"; font-size: .85em; font-weight: 500; }
+.tpl-qinglan .rs-ink[data-title="专业技能"]::after { margin-left: 8px; content: "Technical Skills"; font-size: .85em; font-weight: 500; }
+.tpl-qinglan .rs-ink[data-title="专业奖项"]::after { margin-left: 8px; content: "Awards"; font-size: .85em; font-weight: 500; }
+.rs-measure-host { height: auto; min-height: 0; }
+.rs-picture { position: absolute; z-index: 5; cursor: move; touch-action: none; outline: none; }
+.rs-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.rs-picture.is-selected { outline: 1.5px solid var(--rs-accent); }
+.rs-picture-delete { position: absolute; top: -10px; right: -10px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid #f3cfc9; border-radius: 50%; background: #fff; color: #b03a2e; font-size: 14px; line-height: 1; }
+.rs-picture-resize { position: absolute; right: -4px; bottom: -4px; width: 12px; height: 12px; border: 1px solid #fff; border-radius: 2px; background: var(--rs-accent); cursor: nwse-resize; }
+.rs-picture-page { position: absolute; bottom: -28px; left: 0; display: flex; align-items: center; gap: 4px; padding: 1px 5px; border: 1px solid #cbd6da; border-radius: 4px; background: #fff; color: #75858e; font-size: 10px; }
+.rs-picture-page select { min-height: 20px; padding: 0 2px; border: 0; background: transparent; font-size: 10px; }
+body #resumeWorkshopPanel .rs-header-align { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+body #resumeWorkshopPanel .rs-header-align > span { margin-right: 4px; color: var(--muted-text); font-size: 10.5px; }
+body #resumeWorkshopPanel .rs-header-align button { min-height: 27px; padding: 0 10px; border: 1px solid var(--border-accent); border-radius: 6px; background: var(--surface-card); color: var(--muted-text); font-size: 11px; }
+body #resumeWorkshopPanel .rs-header-align button.is-active { border-color: var(--forest); background: var(--forest-soft); color: var(--forest); font-weight: 650; }
+.rs-flow-row[contenteditable="true"] { cursor: text; }
+.rs-flow-row[contenteditable="true"]:hover { background: color-mix(in srgb, var(--rs-accent, #1f7a4d) 4%, transparent); }
+.rs-flow-row[contenteditable="true"]:focus { outline: none; background: color-mix(in srgb, var(--rs-accent, #1f7a4d) 7%, transparent); }
+/* 服务端回退渲染（studio.py）的条目列与表头对齐 */
+.rstpl .rs-name { text-align: center; }
+.rstpl .rs-contact { text-align: center; }
+.rstpl .rs-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.rstpl .rs-entry .entry-cell { flex: 1; min-width: 0; }
+.rstpl .rs-entry .entry-cell:first-child { flex: 1.4; }
+.rstpl .rs-entry .entry-cell:nth-child(2) { flex: 1.1; }
+.rstpl .rs-entry .entry-cell:last-child:not(:first-child) { flex: 0 0 auto; text-align: right; white-space: nowrap; }
+.rstpl .rs-entry .entry-cell:nth-child(2):not(:last-child) { text-align: center; }
+body #resumeWorkshopPanel .rs-preview { container-type: inline-size; container-name: rspreview; }
+body #resumeWorkshopPanel #studioFont { max-width: none; }
+body #resumeWorkshopPanel .rs-toolbar-break { flex: 0 0 0; width: 0; height: 0; }
+@container rspreview (max-width: 660px) {
+  body #resumeWorkshopPanel .rs-toolbar-break { flex-basis: 100%; }
+}
+@container rs (max-width: 900px) {
+  body #resumeWorkshopPanel .field-entry [contenteditable] { flex-wrap: wrap; }
+  body #resumeWorkshopPanel .rs-edit-cell:first-child { flex: 1 0 100%; }
+  body #resumeWorkshopPanel .rs-edit-cell:nth-child(2) { flex: 1 0 100%; text-align: left; }
+  body #resumeWorkshopPanel .rs-edit-cell:last-child:not(:first-child) { flex: 1 0 100%; text-align: right; white-space: nowrap; }
+}
+
+/* ── 工坊布局修正：样式库始终可见；窄屏改为“编辑区 + 右列(预览/样式)” ── */
+body #resumeWorkshopPanel .rs-library {
+  position: static !important;
+  inset: auto !important;
+  width: auto !important;
+  visibility: visible !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+/* 左侧编辑区：更干净的文档式层级 */
+body #resumeWorkshopPanel .rs-editor { background: #fbfaf8; }
+body #resumeWorkshopPanel .rs-editor-heading { padding: 12px 14px 8px; }
+body #resumeWorkshopPanel .rs-editor-hint { padding: 0 15px 10px; }
+body #resumeWorkshopPanel .rs-simple-editor { padding: 2px 10px 14px; }
+body #resumeWorkshopPanel .rs-edit-field {
+  padding: 3px 8px 3px 24px; border: 1px solid transparent; border-radius: 7px;
+  transition: background-color .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+body #resumeWorkshopPanel .rs-edit-field:hover { background: color-mix(in srgb, #1f7a4d 5%, transparent); }
+body #resumeWorkshopPanel .rs-edit-field:focus-within,
+body #resumeWorkshopPanel .rs-edit-field.is-selected {
+  background: #fff; border-color: var(--border-accent); box-shadow: 0 2px 8px rgba(27, 39, 51, .06);
+}
+body #resumeWorkshopPanel .rs-edit-field .rs-gutter { top: 2px; opacity: .32; font-size: 12px; letter-spacing: -1px; }
+body #resumeWorkshopPanel .rs-edit-field:hover .rs-gutter,
+body #resumeWorkshopPanel .rs-edit-field:focus-within .rs-gutter { opacity: .9; color: var(--forest); }
+body #resumeWorkshopPanel .field-section { margin-top: 10px; }
+body #resumeWorkshopPanel .field-section [contenteditable] { padding-bottom: 3px; border-bottom: 1px solid color-mix(in srgb, #1f7a4d 18%, transparent); }
+body #resumeWorkshopPanel .field-name [contenteditable] { letter-spacing: .01em; }
+body #resumeWorkshopPanel .field-contact [contenteditable] { color: var(--muted-text); }
+body #resumeWorkshopPanel .field-bullet [contenteditable]::before { content: "•"; margin-right: 6px; color: var(--forest); font-weight: 700; }
+body #resumeWorkshopPanel .field-ordered [contenteditable]::before { content: attr(data-order) "."; margin-right: 6px; color: var(--muted-text); font-weight: 600; }
+body #resumeWorkshopPanel .rs-edit-cell:not(:first-child) { color: var(--muted-text); font-weight: 400; }
+body #resumeWorkshopPanel .rs-edit-cell:first-child { font-weight: 700; }
+body #resumeWorkshopPanel .rs-edit-cell:nth-child(2) { font-size: .94em; }
+body #resumeWorkshopPanel .rs-edit-cell:last-child:not(:first-child) { font-size: .88em; }
+
+/* 1101–1220：三栏保留，但压缩两侧，让样式库一直可见 */
+@container rs (max-width: 1220px) and (min-width: 1101px) {
+  body #resumeWorkshopPanel .rs-editor { flex-basis: 300px; }
+  body #resumeWorkshopPanel .rs-library { flex-basis: 200px; }
+  body #resumeWorkshopPanel #studioLibraryResizer { display: block; }
+}
+
+/* ≤1300：编辑区在左，预览在上、样式库固定在下，不再隐藏；优先保证纸张缩放 */
+@container rs (max-width: 1300px) {
+  body #resumeWorkshopPanel .rs-workbench {
+    display: grid;
+    grid-template-columns: minmax(240px, 40%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 230px;
+  }
+  body #resumeWorkshopPanel .rs-editor {
+    grid-column: 1; grid-row: 1 / span 2; display: flex; min-width: 0; min-height: 0;
+    border-right: 1px solid var(--line); border-bottom: 0;
+  }
+  body #resumeWorkshopPanel .rs-preview { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; border-bottom: 1px solid var(--line); }
+  body #resumeWorkshopPanel .rs-library {
+    display: flex; grid-column: 2; grid-row: 2; min-width: 0; min-height: 0;
+    border-left: 0; border-top: 1px solid var(--line); background: var(--surface-card);
+  }
+  body #resumeWorkshopPanel .rs-resizer { display: none !important; }
+  body #resumeWorkshopPanel #studioLibraryToggle { display: none !important; }
+  body #resumeWorkshopPanel.is-library-closed .rs-workbench { grid-template-rows: minmax(0, 1fr) 230px; }
+  body #resumeWorkshopPanel.is-library-closed .rs-preview { grid-row: 1; border-bottom: 1px solid var(--line); }
+  body #resumeWorkshopPanel.is-library-closed .rs-library { display: flex !important; }
+  body #resumeWorkshopPanel.is-editor-collapsed .rs-workbench { grid-template-columns: minmax(0, 1fr); }
+  body #resumeWorkshopPanel.is-editor-collapsed .rs-preview { grid-column: 1; grid-row: 1; }
+  body #resumeWorkshopPanel.is-editor-collapsed .rs-library { grid-column: 1; grid-row: 2; }
+  body #resumeWorkshopPanel .rs-preview-toolbar { padding: 6px 8px; }
+  body #resumeWorkshopPanel .rs-format-toolbar { gap: 4px; }
+  body #resumeWorkshopPanel .rs-zoom-control { gap: 8px; margin-bottom: 5px; }
+  body #resumeWorkshopPanel .rs-number-field input { width: 40px; }
+  body #resumeWorkshopPanel .rs-paper-workspace { padding: 10px 12px 20px; }
+  body #resumeWorkshopPanel .rs-library-heading { padding: 9px 14px 5px; }
+  body #resumeWorkshopPanel .rs-library-heading h2 { margin: 0; font-size: 13.5px; }
+  body #resumeWorkshopPanel .rs-library-heading p { display: none; }
+  body #resumeWorkshopPanel .rs-library-tabs { margin: 0 10px; }
+  body #resumeWorkshopPanel .rs-library-tabs button { min-height: 30px; font-size: 11.5px; }
+  body #resumeWorkshopPanel .rs-library-scroll { padding: 8px 12px 12px; }
+  body #resumeWorkshopPanel .rs-library-note { display: none; }
+  body #resumeWorkshopPanel #studioTemplateGallery { display: flex; gap: 9px; overflow-x: auto; padding-bottom: 4px; }
+  body #resumeWorkshopPanel .rs-template-card { flex: 0 0 148px; margin: 0; padding: 7px; border-radius: 8px; }
+  body #resumeWorkshopPanel .rs-mini-paper { height: 88px; margin: 0 0 6px; padding: 7px 8px; }
+  body #resumeWorkshopPanel .rs-mini-paper strong { font-size: 7.5px; }
+  body #resumeWorkshopPanel .rs-mini-paper small { margin: 2px 0 4px; font-size: 4px; }
+  body #resumeWorkshopPanel .rs-mini-paper > div { margin-bottom: 4px; }
+  body #resumeWorkshopPanel .rs-mini-paper b { font-size: 5.5px; }
+  body #resumeWorkshopPanel .rs-template-name { font-size: 10.5px; }
+  body #resumeWorkshopPanel .rs-template-card p { display: none; }
+  body #resumeWorkshopPanel #studioModuleList { max-height: 100%; overflow-y: auto; }
+  body #resumeWorkshopPanel .rs-module-group { margin-bottom: 9px; }
+  body #resumeWorkshopPanel .rs-module-group h3 { margin-bottom: 4px; font-size: 11px; }
+  body #resumeWorkshopPanel .rs-module-card { margin-bottom: 5px; padding: 7px 9px; }
+  body #resumeWorkshopPanel .rs-module-card strong { font-size: 11px; }
+  body #resumeWorkshopPanel .rs-module-card span { font-size: 9.5px; }
+}
+
+/* ≤1000：经历行在编辑器内改成“公司 / 岗位 / 时间”三行，避免挤成一团 */
+@container rs (max-width: 1000px) {
+  body #resumeWorkshopPanel .field-entry [contenteditable] { flex-wrap: wrap; gap: 2px 10px; }
+  body #resumeWorkshopPanel .rs-edit-cell:first-child { flex: 1 0 100%; }
+  body #resumeWorkshopPanel .rs-edit-cell:nth-child(2) { flex: 1 0 100%; text-align: left; }
+  body #resumeWorkshopPanel .rs-edit-cell:last-child:not(:first-child) { flex: 1 0 100%; text-align: right; white-space: nowrap; }
+}
+
+/* ≤720：进一步压缩头部，保证撤销/文件/打印始终可见 */
+@container rs (max-width: 720px) {
+  body #resumeWorkshopPanel .rs-header { gap: 7px; padding: 0 9px; }
+  body #resumeWorkshopPanel .rs-header-actions { gap: 4px; }
+  body #resumeWorkshopPanel .rs-file-wrap > button { padding: 0 8px; }
+  body #resumeWorkshopPanel .rs-primary { padding: 0 10px; }
+  body #resumeWorkshopPanel .rs-brand { display: none; }
+}
+/* 编辑器内的经历行：两行紧凑布局（公司 + 时间，岗位另起一行） */
+body #resumeWorkshopPanel .rs-editor { container-type: inline-size; container-name: rsedit; }
+@container rsedit (max-width: 520px) {
+  body #resumeWorkshopPanel .field-entry [contenteditable] {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+    column-gap: 10px; row-gap: 1px; align-items: baseline;
+  }
+  body #resumeWorkshopPanel .field-entry .rs-edit-cell:first-child { grid-column: 1; grid-row: 1; font-weight: 700; }
+  body #resumeWorkshopPanel .field-entry .rs-edit-cell:last-child:not(:first-child) {
+    grid-column: 2; grid-row: 1; text-align: right; white-space: nowrap; color: var(--muted-text); font-size: .88em;
+  }
+  body #resumeWorkshopPanel .field-entry .rs-edit-cell:nth-child(2):not(:last-child) {
+    grid-column: 1 / -1; grid-row: 2; text-align: left; color: var(--muted-text); font-size: .94em;
+  }
+}
+/* 窄屏恢复品牌标识（样式库开关已隐藏，头部有空间） */
+@container rs (max-width: 720px) {
+  body #resumeWorkshopPanel .rs-brand { display: flex; min-width: 0; }
+  body #resumeWorkshopPanel .rs-brand > span { display: block; }
+  body #resumeWorkshopPanel .rs-document-name { width: 112px; }
+}
+@media (max-width: 900px) {
+  body #resumeWorkshopPanel { height: calc(100vh - 116px); min-height: 520px; }
+}
+/* 窄屏工具条只保留高频项；页边距与字体收进“间距与字号”面板 */
+@container rs (max-width: 1100px) {
+  body #resumeWorkshopPanel .rs-format-toolbar .rs-number-field,
+  body #resumeWorkshopPanel .rs-format-toolbar #studioFont,
+  body #resumeWorkshopPanel .rs-format-toolbar .rs-toolbar-break { display: none; }
+}
+body #resumeWorkshopPanel .rs-page-settings { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+body #resumeWorkshopPanel .rs-page-settings select {
+  width: 100%; min-height: 30px; padding: 0 6px; border: 1px solid var(--border-accent); border-radius: 6px;
+  background: var(--surface-input); color: var(--ink); font-size: 12px;
+}
+@container rs (max-width: 900px) {
+  body #resumeWorkshopPanel .rs-page-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container rs (max-width: 640px) {
+  body #resumeWorkshopPanel .rs-brand { display: none !important; }
+  body #resumeWorkshopPanel .rs-document-name { width: 100px; }
+}
+@media (max-width: 1100px) {
+  body[data-active-tab="resume-workshop"] .status-bar { left: 21%; max-width: 36%; }
+}
+@container rs (max-width: 1220px) {
+  body #resumeWorkshopPanel #studioEditorResizer,
+  body #resumeWorkshopPanel #studioLibraryResizer { display: none !important; }
+}
+/* ── 视觉收敛：头部、工具条、滚动条与模板细节 ── */
+body #resumeWorkshopPanel .rs-toggle-button { gap: 6px; padding: 0 10px; color: var(--muted-text); font-size: 12px; font-weight: 600; }
+body #resumeWorkshopPanel .rs-toggle-button:hover { color: var(--forest); border-color: var(--border-hover); background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-button-label { line-height: 1; }
+body #resumeWorkshopPanel .rs-save-state { display: inline-flex; align-items: center; gap: 6px; }
+body #resumeWorkshopPanel .rs-save-state::before { width: 6px; height: 6px; border-radius: 50%; background: var(--forest); opacity: .65; content: ""; }
+body #resumeWorkshopPanel .rs-page-controls { display: flex; align-items: center; gap: 6px; }
+body #resumeWorkshopPanel .rs-control-label { color: var(--muted-text); font-size: 10px; letter-spacing: .08em; }
+body #resumeWorkshopPanel .rs-number-field { gap: 4px; }
+body #resumeWorkshopPanel .rs-number-field input {
+  width: 44px; min-height: 30px; padding: 0 4px; border-radius: 7px; text-align: center;
+  appearance: textfield; -moz-appearance: textfield;
+}
+body #resumeWorkshopPanel .rs-number-field input::-webkit-outer-spin-button,
+body #resumeWorkshopPanel .rs-number-field input::-webkit-inner-spin-button,
+body #resumeWorkshopPanel .rs-page-settings input::-webkit-outer-spin-button,
+body #resumeWorkshopPanel .rs-page-settings input::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
+body #resumeWorkshopPanel .rs-page-settings input { appearance: textfield; -moz-appearance: textfield; }
+body #resumeWorkshopPanel .rs-color-control input[type="color"] { width: 24px; height: 24px; border-radius: 5px; }
+body #resumeWorkshopPanel .rs-tool-button { border-radius: 7px; color: var(--muted-text); }
+body #resumeWorkshopPanel .rs-tool-button:hover { color: var(--forest); }
+body #resumeWorkshopPanel .rs-format-toolbar select,
+body #resumeWorkshopPanel .rs-density-control select { border-radius: 7px; }
+body #resumeWorkshopPanel .rs-format-toolbar i { height: 16px; opacity: .8; }
+
+body #resumeWorkshopPanel .rs-simple-editor,
+body #resumeWorkshopPanel .rs-library-scroll,
+body #resumeWorkshopPanel .rs-paper-workspace,
+body #resumeWorkshopPanel .rs-markdown-editor { scrollbar-width: thin; scrollbar-color: #c7d3cd transparent; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar,
+body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar,
+body #resumeWorkshopPanel .rs-markdown-editor::-webkit-scrollbar { width: 6px; height: 6px; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar-track,
+body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar-track,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar-track,
+body #resumeWorkshopPanel .rs-markdown-editor::-webkit-scrollbar-track { background: transparent; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar-thumb,
+body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar-thumb,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar-thumb,
+body #resumeWorkshopPanel .rs-markdown-editor::-webkit-scrollbar-thumb { border-radius: 999px; background: #c7d3cd; }
+body #resumeWorkshopPanel .rs-simple-editor::-webkit-scrollbar-thumb:hover,
+body #resumeWorkshopPanel .rs-library-scroll::-webkit-scrollbar-thumb:hover,
+body #resumeWorkshopPanel .rs-paper-workspace::-webkit-scrollbar-thumb:hover,
+body #resumeWorkshopPanel .rs-markdown-editor::-webkit-scrollbar-thumb:hover { background: #a9bab3; }
+
+body #resumeWorkshopPanel .tpl-tagline .rs-row-section .rs-ink,
+.tpl-tagline .rs-row-section .rs-ink { padding: 3px 13px; border-radius: 4px; letter-spacing: .02em; }
+body #resumeWorkshopPanel .tpl-tagline .rs-row-section { border-bottom-color: #d6d6d2; }
+body #resumeWorkshopPanel .rs-template-check { color: var(--forest); font-size: 12px; }
+.rs-template-check[hidden] { display: none; }
+body #resumeWorkshopPanel .rs-modal-actions .rs-modal-ghost { border-color: var(--border-accent); background: var(--surface-card); color: var(--muted-text); }
+body #resumeWorkshopPanel .rs-modal-actions .rs-modal-ghost:hover { border-color: var(--forest); background: var(--forest-soft); color: var(--forest); }
+
+@container rs (max-width: 1100px) {
+  body #resumeWorkshopPanel .rs-page-controls { display: none; }
+  body #resumeWorkshopPanel .rs-button-label { display: none; }
+  body #resumeWorkshopPanel .rs-toggle-button { gap: 0; padding: 0 7px; }
+}
+@media (max-width: 1300px) {
+  body[data-active-tab="resume-workshop"] .status-bar { left: 21%; max-width: 36%; }
 }

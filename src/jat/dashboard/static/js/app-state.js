@@ -11,11 +11,13 @@
     const button = document.querySelector("#syncButton");
     const progressTab = document.querySelector("#progressTab");
     const resumeTab = document.querySelector("#resumeTab");
+    const resumeWorkshopTab = document.querySelector("#resumeWorkshopTab");
     const capturePreviewTab = document.querySelector("#capturePreviewTab");
     const progressPanel = document.querySelector("#progressPanel");
     const opportunitiesPanel = document.querySelector("#opportunitiesPanel");
     const applicationsWorkspace = document.querySelector("#applicationsWorkspace");
     const resumePanel = document.querySelector("#resumePanel");
+    const resumeWorkshopPanel = document.querySelector("#resumeWorkshopPanel");
     const capturePreviewPanel = document.querySelector("#capturePreviewPanel");
     const refreshCapturePreviewButton = document.querySelector("#refreshCapturePreviewButton");
     const capturePreviewList = document.querySelector("#capturePreviewList");
@@ -140,9 +142,11 @@
       if (resumeSidebar) resumeSidebar.hidden = !showingResume;
       progressTab.setAttribute("aria-selected", String(showingProgress));
       resumeTab.setAttribute("aria-selected", String(showingResume));
+      resumeWorkshopTab.setAttribute("aria-selected", String(name === "resume-workshop"));
       capturePreviewTab.setAttribute("aria-selected", String(showingCapturePreview));
       progressPanel.hidden = !showingProgress;
       resumePanel.hidden = !showingResume;
+      resumeWorkshopPanel.hidden = name !== "resume-workshop";
       capturePreviewPanel.hidden = !showingCapturePreview;
       button.hidden = !showingProgress;
       if (showingProgress) {

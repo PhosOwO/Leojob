@@ -13,6 +13,10 @@
       loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败", "刷新失败", "is-error"));
     });
     resumeTab.addEventListener("click", () => showTab("resume"));
+    resumeWorkshopTab.addEventListener("click", () => {
+      showTab("resume-workshop");
+      if (typeof syncStudioZoom === "function") syncStudioZoom();
+    });
     capturePreviewTab.addEventListener("click", () => showTab("capture-preview"));
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) stopApplicationEvents();

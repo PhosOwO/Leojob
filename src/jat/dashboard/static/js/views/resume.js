@@ -1126,3 +1126,149 @@
       } catch (_error) {
       }
     }
+
+    /* 本地体检：不依赖模型服务，对当前简历做确定性检查并统计 JD 关键词覆盖。 */
+    const localChecksButton = document.querySelector("#localChecksButton");
+    const RESUME_CHECK_CATEGORY_LABELS = { contact: "联系方式", basics: "基本信息", dates: "时间段", sections: "段落结构" };
+    const RESUME_CHECK_SEVERITY_LABELS = { blocker: "阻断", warning: "警告", tip: "建议" };
+
+    function resumeCheckScoreTone(score) {
+      if (score >= 80) return "";
+      if (score >= 55) return "is-warning";
+      return "is-error";
+    }
+    function renderCheckSeverityBadge(severity, textOverride) {
+      const badge = document.createElement("span");
+      badge.className = `severity-badge ${severity}`;
+      badge.textContent = textOverride || RESUME_CHECK_SEVERITY_LABELS[severity] || severity;
+      return badge;
+    }
+    function renderCheckChips(container, terms, className, label) {
+      const heading = document.createElement("p");
+      heading.className = "coverage-group-label";
+      heading.textContent = label;
+      container.appendChild(heading);
+      if (!terms || !terms.length) return;
+      const chips = document.createElement("div");
+      chips.className = "coverage-chips";
+      for (const term of terms) {
+        const chip = document.createElement("span");
+        chip.className = `coverage-chip ${className}`;
+        chip.textContent = term;
+        chips.appendChild(chip);
+      }
+      container.appendChild(chips);
+    }
+    function renderLocalCheckReport(report, jdCoverage) {
+      const root = document.createElement("section");
+      root.className = "check-report";
+      const scoreCard = document.createElement("div");
+      scoreCard.className = "check-score";
+      const number = document.createElement("div");
+      number.className = `check-score-number ${resumeCheckScoreTone(report.score)}`;
+      number.textContent = String(report.score);
+      const meta = document.createElement("div");
+      meta.className = "check-score-meta";
+      const title = document.createElement("strong");
+      title.textContent = `本地体检完成：${report.passed_checks}/${report.applicable_checks} 项检查通过`;
+      const note = document.createElement("small");
+      note.textContent = report.capped_by.length
+        ? `总分被「${report.capped_by.join("、")}」问题限制封顶；文风类建议不计入评分。`
+        : "评分按维度加权计算；文风类建议只提示、不计入评分。";
+      meta.append(title, note);
+      scoreCard.append(number, meta);
+      root.appendChild(scoreCard);
+
+      const categories = document.createElement("div");
+      categories.className = "check-categories";
+      for (const entry of report.categories) {
+        const card = document.createElement("div");
+        card.className = "check-category";
+        const head = document.createElement("div");
+        head.className = "check-category-head";
+        const name = document.createElement("span");
+        name.textContent = RESUME_CHECK_CATEGORY_LABELS[entry.category] || entry.category;
+        const value = document.createElement("span");
+        value.textContent = String(entry.score);
+        head.append(name, value);
+        const bar = document.createElement("div");
+        bar.className = "check-category-bar";
+        const fill = document.createElement("i");
+        fill.style.width = `${entry.score}%`;
+        fill.className = resumeCheckScoreTone(entry.score);
+        bar.appendChild(fill);
+        const detail = document.createElement("small");
+        detail.textContent = `${entry.passed}/${entry.applicable} 项通过 · 权重 ${entry.weight}%`;
+        card.append(head, bar, detail);
+        categories.appendChild(card);
+      }
+      root.appendChild(categories);
+
+      if (!report.findings.length) {
+        const clean = document.createElement("div");
+        clean.className = "check-finding";
+        const head = document.createElement("div");
+        head.className = "check-finding-head";
+        const strong = document.createElement("strong");
+        strong.textContent = "没有发现可机检的问题";
+        head.append(renderCheckSeverityBadge("pass", "通过"), strong);
+        clean.appendChild(head);
+        root.appendChild(clean);
+      }
+      for (const finding of report.findings) {
+        const card = document.createElement("div");
+        card.className = "check-finding";
+        const head = document.createElement("div");
+        head.className = "check-finding-head";
+        const strong = document.createElement("strong");
+        strong.textContent = finding.title;
+        head.append(renderCheckSeverityBadge(finding.severity), strong);
+        const body = document.createElement("p");
+        body.textContent = finding.body;
+        card.append(head, body);
+        root.appendChild(card);
+      }
+
+      if (jdCoverage && jdCoverage.total_terms > 0) {
+        const coverage = document.createElement("div");
+        coverage.className = "check-coverage";
+        const heading = document.createElement("h4");
+        heading.textContent = `JD 关键词覆盖（${jdCategories.find(item => item.id === activeCategoryId)?.label || "当前分类"}）`;
+        const summary = document.createElement("p");
+        summary.textContent = `命中 ${jdCoverage.matched_count}/${jdCoverage.total_terms} 个术语` +
+          (jdCoverage.stuffed_terms?.length ? `；以下词出现频率远高于 JD 本身，有堆砌嫌疑：${jdCoverage.stuffed_terms.join("、")}` : "") +
+          "。覆盖数与体检分数分开统计，覆盖不代表匹配度。";
+        coverage.append(heading, summary);
+        renderCheckChips(coverage, jdCoverage.missing_terms, "is-missing", "简历中未出现");
+        renderCheckChips(coverage, jdCoverage.matched_terms, "", "简历已覆盖");
+        root.appendChild(coverage);
+      }
+      return root;
+    }
+    async function runLocalChecks() {
+      const text = currentResumeMarkdown || uploadedResumeText;
+      if (!text || !text.trim()) { setStatus("请先上传简历文件", "待上传", "is-warning"); return; }
+      localChecksButton.disabled = true;
+      setStatus("正在本地体检", "检查中", "");
+      try {
+        const response = await fetch(DashboardApiRoutes.resumeChecks, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ resume_text: text, category_id: activeCategoryId || "" }),
+        });
+        const result = await readJsonResponse(response, "本地体检失败");
+        if (!response.ok || !result.ok) throw new Error(result.error || "本地体检失败");
+        adviceOutput.replaceChildren(renderLocalCheckReport(result.report, result.jd_coverage || null));
+        adviceOutput.hidden = false;
+        resumeReadyView.hidden = true;
+        setStatus("本地体检完成，内容未离开本机。", "已完成", "is-success");
+      } catch (error) {
+        setStatus(error.message || "本地体检失败", "失败", "is-error");
+      } finally {
+        localChecksButton.disabled = Boolean(generateAdviceButton.disabled);
+      }
+    }
+    localChecksButton.addEventListener("click", runLocalChecks);
+    const syncLocalChecksButton = () => { localChecksButton.disabled = generateAdviceButton.disabled; };
+    new MutationObserver(syncLocalChecksButton).observe(generateAdviceButton, {attributes: true, attributeFilter: ["disabled"]});
+    syncLocalChecksButton();
