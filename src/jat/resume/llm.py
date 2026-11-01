@@ -62,6 +62,40 @@ def load_llm_config(config_path: Path | None = None) -> LlmConfig:
     return result
 
 
+def test_llm_connection(config: LlmConfig) -> None:
+    """Send a tiny completion request without logging or returning secret data."""
+    _validate_config(config)
+    payload = {
+        "model": config.model,
+        "messages": [{"role": "user", "content": "Reply with {\"ok\":true}."}],
+        "response_format": {"type": "json_object"},
+    }
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = request.Request(
+        f"{config.base_url}/chat/completions", data=body,
+        headers={"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with request.urlopen(req, timeout=min(config.timeout_seconds, 20)) as response:
+            result = json.loads(response.read(64_000).decode("utf-8"))
+    except error.HTTPError as exc:
+        message = {
+            401: "认证失败，请检查 API Key。",
+            403: "服务拒绝访问，请检查账号权限。",
+            404: "服务地址或模型名称不存在。",
+            429: "服务限流或额度不足。",
+        }.get(exc.code, f"模型服务返回 HTTP {exc.code}。")
+        raise ResumeLlmError(message) from None
+    except (error.URLError, TimeoutError, OSError):
+        raise ResumeLlmError("无法连接模型服务，请检查服务地址和网络。") from None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ResumeLlmError("模型服务响应格式无效。") from None
+    choices = result.get("choices") if isinstance(result, dict) else None
+    if not isinstance(choices, list) or not choices:
+        raise ResumeLlmError("模型服务未返回有效结果，请检查模型名称和接口兼容性。")
+
+
 def complete_json(
     *,
     system_prompt: str,

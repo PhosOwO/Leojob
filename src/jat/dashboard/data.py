@@ -266,7 +266,14 @@ def _latest_application_per_company(records: list[dict[str, object]]) -> list[di
         if company_key not in latest or rank[:2] > latest[company_key][:2]:
             latest[company_key] = rank
     selected_ids = {id(item[2]) for item in latest.values()}
-    return [record for record in records if id(record) in selected_ids]
+    selected = [record for record in records if id(record) in selected_ids]
+    return sorted(
+        selected,
+        key=lambda record: (
+            str(record.get("company_created_at") or record.get("created_at") or ""),
+            str(record.get("company_uuid") or record.get("company_key") or ""),
+        ),
+    )
 
 
 def _record_timestamp(value: object) -> float | None:

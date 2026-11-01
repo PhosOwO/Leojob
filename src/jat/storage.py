@@ -399,7 +399,8 @@ def list_applications(path: Path, *, include_archived: bool = False) -> list[dic
     with database_session(path) as connection:
         where = "" if include_archived else "WHERE a.is_archived=0 AND COALESCE(c.is_archived,0)=0"
         rows = connection.execute(
-            f"SELECT a.*,c.display_name AS _company_display_name,c.is_archived AS _company_archived "
+            f"SELECT a.*,c.display_name AS _company_display_name,c.is_archived AS _company_archived, "
+            f"c.created_at AS company_created_at "
             f"FROM applications a LEFT JOIN companies c ON c.company_uuid=a.company_uuid {where} ORDER BY a.rowid"
         ).fetchall()
     records = []

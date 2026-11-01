@@ -26,6 +26,7 @@ from jat.dashboard.data import (
 from jat.capture.preview import preview_capture_directory
 from jat.dashboard.page import STATIC_DIR, demo_home_page, index_page
 from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
+from jat.dashboard.settings import read_api_settings, save_api_settings, test_api_connection
 from jat.dashboard.demo_backend import DemoBackend
 from jat.company import default_catalog, normalize_company_key
 from jat.jd.categories import category_payload, regenerate_jd_categories
@@ -249,6 +250,21 @@ def _build_handler(
             if route == "/api/config":
                 self._send_json(200, {"ok": True, "database": str(database_path.resolve())})
                 return
+            if route == "/api/settings":
+                try:
+                    settings = read_api_settings(llm_config_path, job_catalog_path.parent / "job_catalog.toml")
+                    table = read_database_table(database_path, sessions_path)
+                    settings["connections"] = {
+                        "queryable_companies": sum(1 for enabled in table["query_enabled"] if enabled),
+                        "tracked_companies": len(table["rows"]),
+                    }
+                    self._send_json(200, {
+                        "ok": True,
+                        "settings": settings,
+                    })
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
             if route == "/api/resume/skills":
                 self._send_json(200, {"ok": True, "skills": list_skills(Path("config/resume_skills"))})
                 return
@@ -290,12 +306,42 @@ def _build_handler(
                 else:
                     self._send_json(status, result)
                 return
-            if route not in {"/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
+            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
             if not self._is_local_request():
                 self._send_json(403, {"ok": False, "error": "local requests only"})
+                return
+
+            if route == "/api/settings/test":
+                try:
+                    payload = self._read_json_body(max_bytes=32_000)
+                    test_api_connection(
+                        llm_config_path=llm_config_path,
+                        tencent_config_path=job_catalog_path.parent / "job_catalog.toml",
+                        payload=payload,
+                    )
+                    self._send_json(200, {"ok": True})
+                except ValueError as exc:
+                    self._send_json(422, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(502, {"ok": False, "error": "连通性测试失败，请检查本机服务和网络。"})
+                return
+
+            if route == "/api/settings":
+                try:
+                    payload = self._read_json_body(max_bytes=32_000)
+                    settings = save_api_settings(
+                        llm_config_path=llm_config_path,
+                        tencent_config_path=job_catalog_path.parent / "job_catalog.toml",
+                        payload=payload,
+                    )
+                    self._send_json(200, {"ok": True, "settings": settings})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "本地配置保存失败。"})
                 return
 
             if route == "/api/jd/categories/regenerate":
@@ -335,7 +381,7 @@ def _build_handler(
 
             if route == "/api/job-catalog/sync":
                 try:
-                    result = sync_tencent_docs(job_catalog_path)
+                    result = sync_tencent_docs(job_catalog_path, job_catalog_path.parent / "job_catalog.toml")
                     self._send_json(200, {"ok": True, **result})
                 except ValueError as exc:
                     self._send_json(422, {"ok": False, "error": str(exc)})
