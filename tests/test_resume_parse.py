@@ -97,3 +97,31 @@ icon:email [me@example.com](mailto:me@example.com) ｜icon:wechat 微信号：Xi
     assert parsed.skills[0].category == "AI / Agent"
 
 
+def test_parse_resume_recognizes_plain_pdf_section_headings() -> None:
+    parsed = parse_resume_text(
+        """
+张三
+13800138000
+
+实习经历 INTERNSHIP EXPERIENCE
+均胜电子 | 数字化
+IT 系统实习生
+2026.08 - 2026.10
+- 搭建流程自动化平台，节省工时 50 小时/月。
+
+项目经历
+秋招网申流程助手
+- 实现投递进度跟踪和简历分析。
+
+专业技能 SKILLS
+- 开发语言：Python、Java
+"""
+    )
+
+    assert parsed.internships
+    assert "搭建流程自动化平台" in parsed.internships[0].raw_text
+    assert parsed.projects
+    assert "秋招网申流程助手" in parsed.projects[0].raw_text
+    assert parsed.skills[0].category == "开发语言"
+
+

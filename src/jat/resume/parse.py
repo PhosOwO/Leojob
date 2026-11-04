@@ -108,14 +108,33 @@ def _split_top_level_sections(text: str) -> dict[str, list[str]]:
 
 
 def _section_key(line: str) -> str | None:
-    match = re.match(r"^##\s+(.+?)\s*$", line.strip())
-    if not match:
+    stripped = line.strip()
+    match = re.match(r"^##\s+(.+?)\s*$", stripped)
+    title = _strip_markdown(match.group(1)).strip() if match else _plain_section_title(stripped)
+    if not title:
         return None
-    title = _strip_markdown(match.group(1)).strip()
     for key, aliases in SECTION_ALIASES.items():
         if any(alias in title for alias in aliases):
             return key
-    return f"other:{title}"
+    return f"other:{title}" if match else None
+
+
+def _plain_section_title(line: str) -> str:
+    """Recognize standalone headings extracted from PDF or plain-text resumes."""
+    plain = _strip_markdown(line).strip().strip(":：")
+    if not plain or len(plain) > 48:
+        return ""
+    compact = re.sub(r"\s+", "", plain)
+    for aliases in SECTION_ALIASES.values():
+        for alias in aliases:
+            if compact == alias:
+                return alias
+            if not compact.startswith(alias):
+                continue
+            suffix = compact[len(alias):].strip("/|｜·:：-_—()（）")
+            if suffix and suffix.isascii() and re.fullmatch(r"[A-Za-z/&_-]+", suffix):
+                return plain
+    return ""
 
 
 def _extract_title_and_intro(lines: list[str]) -> tuple[str, list[str]]:
