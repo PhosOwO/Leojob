@@ -8,6 +8,7 @@ from jat.capture.discovery import candidates_for_llm, discover_candidates
 from jat.capture import applications_from_capture
 from jat.capture.ingest import _process_rule_proposal, ingest_capture_payload
 from jat.capture.rules import CaptureRule, applications_from_rule, applications_from_rules, load_builtin_rules
+from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.config import load_session_configs
 from jat.core.models import ApplicationEndpointConfig, SessionConfig
 from jat.dashboard.data import read_database_table
@@ -176,6 +177,72 @@ def test_baidu_ingest_keeps_record_when_progress_is_missing(tmp_path: Path, monk
     assert summary.database_rows_written == 2
     assert len(rows) == 2
     assert sum(row["official_progress"] == "官网查看" for row in rows) == 1
+
+
+def test_ctrip_builtin_rule_replays_and_queries_offline(tmp_path: Path, monkeypatch) -> None:
+    response = {"retCode": "0", "retMessage": "", "total": "2", "applyJobAdList": [
+        {"mokaApplicationId": "application-1", "jobId": "job-9", "jobTitle": "系统工程师",
+         "phaseInfoCN": "面试中", "statusInfoCN": "处理中", "applyTime": "2026-11-03 10:30:00"},
+        {"mokaApplicationId": "application-2", "jobId": "job-10", "jobTitle": "IT工程师",
+         "phaseInfoCN": "已投递", "statusInfoCN": "处理中", "applyTime": "2026-11-04 09:00:00"},
+    ]}
+    capture = {
+        "company": "job-ctrip-com", "pageUrl": "https://job.ctrip.com/personal/applications",
+        "requests": [{
+            "url": "https://job.ctrip.com/api/hrrecruit/getApplyJobRecord", "method": "POST",
+            "responseStatus": 200, "responseJson": response,
+        }],
+    }
+    applications, rule = applications_from_rules(
+        capture, company="job-ctrip-com", rules=load_builtin_rules(), diagnostics=False,
+    )
+    assert rule is not None and rule.source == "builtin"
+    assert [item.source_id for item in applications] == ["application-1", "application-2"]
+    assert [item.raw_status for item in applications] == ["面试中", "已投递"]
+    assert all(item.source_id != str(item.extra["jobId"]) for item in applications)
+
+    class FakeResponse(io.BytesIO):
+        status = 200
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    sent_payload: dict[str, object] = {}
+
+    def fake_urlopen(request, **_kwargs):
+        sent_payload.update(json.loads(request.data.decode("utf-8")))
+        return FakeResponse(json.dumps(response).encode("utf-8"))
+
+    monkeypatch.setattr("jat.progress.rule_based.urllib.request.urlopen", fake_urlopen)
+    sessions_path = tmp_path / "sessions.toml"
+    nested_payload = {
+        "head": {"language": "zh-CN", "version": "fixture"},
+        "page": "1", "size": "10",
+    }
+    import_session_payload_to_sessions(
+        payload={
+            "company": "job-ctrip-com", "base_url": "https://job.ctrip.com",
+            "headers": {"cookie": "fixture-only", "content-type": "application/json"},
+            "applications": {
+                "method": "POST", "url": "/api/hrrecruit/getApplyJobRecord",
+                "items_path": "applyJobAdList", "job_title_path": "jobTitle",
+                "status_path": "phaseInfoCN", "id_path": "mokaApplicationId",
+                "applied_at_path": "applyTime", "status_paths": ["phaseInfoCN", "statusInfoCN"],
+                "payload": nested_payload,
+            },
+        },
+        sessions_path=sessions_path,
+    )
+    session = load_session_configs(sessions_path)["job-ctrip-com"]
+    queried = fetch_rule_based_applications(session)
+    assert sent_payload == nested_payload
+    assert isinstance(sent_payload["head"], dict)
+    assert [item.source_id for item in queried] == ["application-1", "application-2"]
+    assert [item.raw_status for item in queried] == ["面试中", "已投递"]
 
 
 def test_discover_candidates_extracts_structural_evidence_for_unknown_capture() -> None:

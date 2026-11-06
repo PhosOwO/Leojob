@@ -911,6 +911,24 @@ def _refresh_archived_capture(
                       "capture_host": capture_host})
     if fingerprint:
         app_extra["source_fingerprint"] = fingerprint
+    now = datetime.now().isoformat(timespec="seconds")
+
+    def restore_identity() -> None:
+        connection.execute(
+            "UPDATE companies SET is_archived=0,updated_at=? WHERE company_uuid=?",
+            (now, registry["company_uuid"]),
+        )
+        connection.execute(
+            "UPDATE applications SET is_archived=0,archive_scope=NULL,archived_at=NULL,archive_reason=NULL "
+            "WHERE record_uuid=?",
+            (record_uuid,),
+        )
+        connection.execute(
+            "UPDATE application_identity_registry SET state='active',record_location='active',updated_at=? "
+            "WHERE company_uuid=? AND record_uuid=?",
+            (now, registry["company_uuid"], record_uuid),
+        )
+
     if active is not None:
         _upsert_row(connection, {
             **dict(active), "company": company_label or company_key,
@@ -918,11 +936,7 @@ def _refresh_archived_capture(
             "application_status": raw_status, "official_progress": raw_status,
             "extra_data": {**_json_object(active["extra_data"]), **app_extra},
         })
-        connection.execute(
-            "UPDATE applications SET is_archived=1,archived_at=COALESCE(archived_at,?),"
-            "archive_scope=COALESCE(archive_scope,'identity'),archive_reason=COALESCE(archive_reason,'user_deleted') WHERE record_uuid=?",
-            (datetime.now().isoformat(timespec="seconds"), record_uuid),
-        )
+        restore_identity()
         return
 
     archived = connection.execute("SELECT * FROM archived_applications WHERE record_uuid=?", (record_uuid,)).fetchone()
@@ -947,14 +961,14 @@ def _refresh_archived_capture(
         "source_application_id": str(getattr(app, "source_id", None) or ""),
         "source_fingerprint": fingerprint or record.get("source_fingerprint"),
         "extra_data": old_extra,
-        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "is_archived": False,
+        "archive_scope": None,
+        "archived_at": None,
+        "archive_reason": None,
+        "updated_at": now,
     })
-    connection.execute(
-        "UPDATE archived_applications SET record_json=?,source_application_id=COALESCE(?,source_application_id),"
-        "source_fingerprint=COALESCE(?,source_fingerprint) WHERE record_uuid=?",
-        (json.dumps(record, ensure_ascii=False, default=str), str(getattr(app, "source_id", None) or "") or None,
-         fingerprint or None, record_uuid),
-    )
+    _upsert_row(connection, record)
+    restore_identity()
 
 
 def upsert_capture_applications(
