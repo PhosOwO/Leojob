@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tomllib
 from pathlib import Path
 
@@ -550,7 +551,9 @@ def test_session_import_writes_parseable_nested_application_payload(tmp_path: Pa
     )
 
     config = tomllib.loads(sessions_path.read_text(encoding="utf-8"))
-    assert config["bilibili"]["applications"]["payload"] == {"pageNum": 1, "pageSize": 20}
+    assert json.loads(config["bilibili"]["applications"]["payload_json"]) == {
+        "pageNum": 1, "pageSize": 20,
+    }
 
 
 def test_inspect_capture_detects_tencent_apply_process_detail() -> None:

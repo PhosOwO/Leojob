@@ -20,6 +20,7 @@ from jat.resume.documents import (
     DocxResumeStrategy,
     LegacyDocResumeStrategy,
     MarkdownResumeStrategy,
+    PdfResumeStrategy,
     ResumeDocumentError,
     apply_resume_edits_to_docx,
     docx_to_markdown,
@@ -27,6 +28,7 @@ from jat.resume.documents import (
     export_resume_docx,
     import_resume_document,
     import_resume_document_full,
+    pdf_to_markdown,
     resolve_resume_strategy,
 )
 
@@ -88,8 +90,42 @@ def test_document_formats_are_selected_by_strategy() -> None:
     assert isinstance(resolve_resume_strategy("resume.md"), MarkdownResumeStrategy)
     assert isinstance(resolve_resume_strategy("docx"), DocxResumeStrategy)
     assert isinstance(resolve_resume_strategy("resume.doc"), LegacyDocResumeStrategy)
+    assert isinstance(resolve_resume_strategy("resume.pdf"), PdfResumeStrategy)
     with pytest.raises(ResumeDocumentError, match="仅支持"):
-        resolve_resume_strategy("resume.pdf")
+        resolve_resume_strategy("resume.rtf")
+
+
+def test_pdf_import_extracts_text_for_analysis(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Page:
+        def extract_text(self) -> str:
+            return "张三\n\nPython 后端工程师\n负责平台开发"
+
+    class Reader:
+        is_encrypted = False
+        pages = [Page()]
+
+    monkeypatch.setattr("jat.resume.documents.PdfReader", lambda *_args, **_kwargs: Reader())
+
+    markdown, source_format = import_resume_document("resume.pdf", b"%PDF-1.7\ncontent")
+
+    assert source_format == "pdf"
+    assert "Python 后端工程师" in markdown
+    assert "负责平台开发" in markdown
+
+
+def test_pdf_import_rejects_scanned_document_without_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Page:
+        def extract_text(self) -> str:
+            return ""
+
+    class Reader:
+        is_encrypted = False
+        pages = [Page()]
+
+    monkeypatch.setattr("jat.resume.documents.PdfReader", lambda *_args, **_kwargs: Reader())
+
+    with pytest.raises(ResumeDocumentError, match="OCR"):
+        pdf_to_markdown(b"%PDF-1.7\nscanned")
 
 
 def test_docx_import_extracts_body_table_and_text_box_content() -> None:
@@ -197,6 +233,8 @@ def test_dashboard_exposes_word_import_rewrite_and_export() -> None:
     page = html_page()
 
     assert ".doc,.docx" in page
+    assert ".pdf" in page
+    assert "application/pdf" in page
     assert page.count('id="exportResumeButton"') == 1
     assert 'id="exportResumeMarkdownButton"' not in page
     assert 'id="exportResumeWordButton"' not in page
@@ -207,6 +245,7 @@ def test_dashboard_exposes_word_import_rewrite_and_export() -> None:
     assert "sourceStart: block.sourceStart + start" in page
     assert "rewrite_operations: wordRewriteOperations" in page
     assert "replacementMismatch" not in page
+    assert "已自动忽略" in page
 
 
 def test_dashboard_word_endpoints_export_applied_rewrite(tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import tomllib
 import threading
@@ -11,6 +12,7 @@ from pathlib import Path
 from jat.core.config import load_session_configs
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
 from jat.capture.session_helper import HELPER_PROTOCOL_VERSION, _build_handler
+from jat.progress.rule_based import fetch_rule_based_applications
 from jat.storage import connect_database
 
 
@@ -46,6 +48,84 @@ def test_import_session_payload_to_sessions(tmp_path: Path) -> None:
     assert config.headers["cookie"] == "SESSION=example"
     assert config.applications is not None
     assert config.applications.items_path == "result.list"
+
+
+def test_nested_json_payload_survives_session_round_trip_and_query(tmp_path: Path, monkeypatch) -> None:
+    sessions_path = tmp_path / "config" / "sessions.toml"
+    request_payload = {
+        "head": {"language": "zh-CN", "features": ["campus", "progress"]},
+        "filters": [{"type": "campus", "enabled": True, "weight": 1.5}],
+        "page": 1,
+        "optional": None,
+        "empty_object": {},
+        "empty_list": [],
+    }
+    import_session_payload_to_sessions(
+        payload={
+            "company": "nested-example",
+            "base_url": "https://jobs.example.test",
+            "headers": {"cookie": "fixture-only", "content-type": "application/json"},
+            "applications": {
+                "method": "POST", "url": "/api/applications", "items_path": "data.rows",
+                "job_title_path": "jobTitle", "status_path": "status", "id_path": "applicationId",
+                "payload": request_payload,
+            },
+        },
+        sessions_path=sessions_path,
+    )
+
+    raw = tomllib.loads(sessions_path.read_text(encoding="utf-8"))
+    assert isinstance(raw["nested-example"]["applications"]["payload_json"], str)
+    session = load_session_configs(sessions_path)["nested-example"]
+    assert session.applications is not None
+    assert session.applications.payload == request_payload
+    assert isinstance(session.applications.payload["head"], dict)
+    assert isinstance(session.applications.payload["filters"], list)
+    assert isinstance(session.applications.payload["filters"][0]["enabled"], bool)
+    assert isinstance(session.applications.payload["filters"][0]["weight"], float)
+    assert session.applications.payload["optional"] is None
+
+    class FakeResponse(io.BytesIO):
+        status = 200
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    sent_payload: dict[str, object] = {}
+
+    def fake_urlopen(request, **_kwargs):
+        sent_payload.update(json.loads(request.data.decode("utf-8")))
+        response = {"code": 0, "data": {"rows": [{
+            "applicationId": "application-1", "jobTitle": "平台工程师", "status": "面试中",
+        }]}}
+        return FakeResponse(json.dumps(response, ensure_ascii=False).encode("utf-8"))
+
+    monkeypatch.setattr("jat.progress.rule_based.urllib.request.urlopen", fake_urlopen)
+    applications = fetch_rule_based_applications(session)
+    assert sent_payload == request_payload
+    assert [(item.source_id, item.job_title, item.raw_status) for item in applications] == [
+        ("application-1", "平台工程师", "面试中"),
+    ]
+
+
+def test_session_import_rejects_unsupported_request_payload_type(tmp_path: Path) -> None:
+    sessions_path = tmp_path / "config" / "sessions.toml"
+    payload = {
+        **SESSION_PAYLOAD,
+        "applications": {**SESSION_PAYLOAD["applications"], "payload": {"invalid": object()}},
+    }
+
+    try:
+        import_session_payload_to_sessions(payload=payload, sessions_path=sessions_path)
+    except SessionImportError as exc:
+        assert "unsupported type" in str(exc)
+    else:
+        raise AssertionError("unsupported request payload was accepted")
+    assert not sessions_path.exists()
 
 
 def test_import_session_payload_accepts_new_company(tmp_path: Path) -> None:

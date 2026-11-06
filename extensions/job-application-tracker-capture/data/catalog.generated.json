@@ -254,6 +254,17 @@
       "jd": {
         "collector": "niuke"
       }
+    },
+    {
+      "key": "job-ctrip-com",
+      "label": "携程",
+      "aliases": [
+        "携程",
+        "job.ctrip.com"
+      ],
+      "domains": [
+        "job.ctrip.com"
+      ]
     }
   ]
 }

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from jat.resume.category_advice import _generate_with_llm, _quote_belongs_to_section, build_resume_sections, generate_category_advice
+from jat.resume.category_advice import _generate_with_llm, _normalize_comments, _quote_belongs_to_section, _resolve_source_quote, build_resume_sections, generate_category_advice
+from jat.resume.parse import parse_resume_text
 
 
 def test_quote_validation_accepts_markdown_formatting_differences() -> None:
@@ -19,6 +20,32 @@ def test_quote_validation_accepts_markdown_formatting_differences() -> None:
     assert _quote_belongs_to_section("项目说明：使用 Python 开发并交付。", resume_markdown)
     assert _quote_belongs_to_section("项目说明：使用 Python 开发并交付。", parsed_section)
     assert not _quote_belongs_to_section("项目说明：使用 Java 开发并交付。", resume_markdown)
+
+
+def test_pdf_quote_is_mapped_back_to_exact_source_across_layout_spacing() -> None:
+    source = "负责 PPAP 不同项目提交文件数量多，\n来源不统一、跨文件核验耗时。"
+
+    resolved = _resolve_source_quote("负责PPAP不同项目提交文件数量多, 来源不统一", source)
+
+    assert resolved == "负责 PPAP 不同项目提交文件数量多，\n来源不统一"
+    assert _resolve_source_quote("负责 Java 平台开发", source) == ""
+
+
+def test_invalid_target_quote_falls_back_to_exact_rewrite_original() -> None:
+    source = "负责 PPAP 不同项目提交文件数量多，来源不统一。"
+    comments = _normalize_comments(
+        [{
+            "anchor_id": "other:resume_body",
+            "target_quote": "负责供应商资料自动核验",
+            "rewrite": {"original": "负责PPAP不同项目提交文件数量多", "suggested": "负责 PPAP 多项目资料核验"},
+        }],
+        {"other:resume_body"},
+        {"other:resume_body": {"raw_text": source}},
+        source,
+    )
+
+    assert comments[0]["target_quote"] == "负责 PPAP 不同项目提交文件数量多"
+    assert comments[0]["rewrite"]["original"] == "负责 PPAP 不同项目提交文件数量多"
 
 
 def test_model_prompt_sends_resume_once_and_keeps_local_anchor_validation(monkeypatch) -> None:
@@ -40,6 +67,15 @@ def test_model_prompt_sends_resume_once_and_keeps_local_anchor_validation(monkey
     assert '"raw_text"' not in user_prompt
     assert '"anchor_id":"project:1"' in user_prompt
     assert _quote_belongs_to_section("使用 Python 构建检索服务。", resume_sections[0]["raw_text"])
+
+
+def test_unstructured_pdf_text_gets_analyzable_fallback_section() -> None:
+    resume_text = "张三\nPython 后端工程师\n负责自动化平台开发并交付。"
+    sections = build_resume_sections(parse_resume_text(resume_text).to_dict())
+
+    assert sections[-1]["anchor_id"] == "other:resume_body"
+    assert sections[-1]["title"] == "简历正文"
+    assert sections[-1]["raw_text"] == resume_text
 
 
 def test_generate_category_advice_normalizes_fake_llm_output(tmp_path: Path) -> None:
@@ -164,25 +200,43 @@ def test_generate_category_advice_rejects_unknown_category(tmp_path: Path) -> No
         raise AssertionError("expected ValueError")
 
 
-def test_generate_category_advice_rejects_unknown_anchor_and_false_original(tmp_path: Path) -> None:
+def test_generate_category_advice_filters_invalid_comments_and_keeps_valid_ones(tmp_path: Path) -> None:
     jd_matches = tmp_path / "jd_matches.json"
     categories_path = tmp_path / "jd_categories.json"
     jd_matches.write_text(json.dumps([{"company_label": "腾讯", "applied_title": "工程师", "requirements": "沟通能力"}], ensure_ascii=False), encoding="utf-8")
     categories_path.write_text(json.dumps([{"id": "eng", "label": "工程师", "job_keys": ["腾讯|工程师"]}], ensure_ascii=False), encoding="utf-8")
     resume = "## 专业技能\n- Python"
 
-    for comment in (
-        {"anchor_id": "unknown", "rewrite": {"original": "Python", "suggested": "Python"}},
-        {"anchor_id": "skills", "rewrite": {"original": "Java", "suggested": "Java 工程"}},
-        {"anchor_id": "skills", "target_quote": "不存在的原文", "rewrite": {"original": "Python", "suggested": "Python 3"}},
-    ):
-        with pytest.raises(ValueError, match="提案"):
-            generate_category_advice(
-                category_id="eng",
-                resume_text=resume,
-                jd_matches_path=jd_matches,
-                categories_path=categories_path,
-                llm=lambda category, jobs, parsed: {"comments": [comment]},
-            )
+    invalid = {"anchor_id": "unknown", "rewrite": {"original": "Python", "suggested": "Python"}}
+    valid = {
+        "anchor_id": "skills",
+        "target_quote": "Python",
+        "title": "补充技能证据",
+        "rewrite": {"original": "Python", "suggested": "Python 自动化开发"},
+    }
+    result = generate_category_advice(
+        category_id="eng",
+        resume_text=resume,
+        jd_matches_path=jd_matches,
+        categories_path=categories_path,
+        llm=lambda category, jobs, parsed: {"comments": [invalid, valid]},
+    )
+
+    assert len(result["advice"]["comments"]) == 1
+    assert result["advice"]["comments"][0]["title"] == "补充技能证据"
+    assert result["advice"]["discarded_comment_count"] == 1
+
+    all_invalid = generate_category_advice(
+        category_id="eng",
+        resume_text=resume,
+        jd_matches_path=jd_matches,
+        categories_path=categories_path,
+        llm=lambda category, jobs, parsed: {"comments": [
+            invalid,
+            {"anchor_id": "skills", "rewrite": {"original": "Java", "suggested": "Java 工程"}},
+        ]},
+    )
+    assert all_invalid["advice"]["comments"] == []
+    assert all_invalid["advice"]["discarded_comment_count"] == 2
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Callable
 
@@ -94,6 +95,7 @@ def normalize_category_advice(
     if not isinstance(raw_comments, list):
         raise ValueError("大模型返回的提案格式无效，请重新分析。")
     comments = _normalize_comments(raw_comments, known_anchor_ids, resume_sections_by_id, resume_markdown)
+    discarded_comment_count = len(raw_comments) - len(comments)
     comment_counts = _comment_counts(comments)
     return {
         "review_summary": _limit(_text(data.get("review_summary")), 240),
@@ -115,6 +117,7 @@ def normalize_category_advice(
             for section in resume_sections
         ],
         "comments": comments,
+        "discarded_comment_count": discarded_comment_count,
     }
 
 
@@ -214,6 +217,18 @@ def build_resume_sections(resume_data: dict[str, object]) -> list[dict[str, str]
                 ),
             }
         )
+    if not any(section["kind"] != "basic" for section in sections):
+        full_text = _text(resume_data.get("full_text"))
+        if full_text:
+            sections.append(
+                {
+                    "anchor_id": "other:resume_body",
+                    "kind": "other",
+                    "title": "简历正文",
+                    "subtitle": "未识别到明确章节，按完整正文分析",
+                    "raw_text": full_text,
+                }
+            )
     return sections
 
 
@@ -278,6 +293,23 @@ def _normalize_comments(
         return []
     comments: list[dict[str, object]] = []
     for index, item in enumerate(value, start=1):
+        try:
+            normalized = _normalize_comment(
+                item, index, known_anchor_ids, resume_sections_by_id, resume_markdown,
+            )
+        except (KeyError, ValueError):
+            continue
+        comments.append(normalized)
+    return comments
+
+
+def _normalize_comment(
+    item: object,
+    index: int,
+    known_anchor_ids: set[str],
+    resume_sections_by_id: dict[str, dict[str, str]],
+    resume_markdown: str,
+) -> dict[str, object]:
         if not isinstance(item, dict):
             raise ValueError("大模型返回的提案格式无效，请重新分析。")
         anchor_id = _text(item.get("anchor_id"))
@@ -313,47 +345,47 @@ def _normalize_comments(
         section_text = resume_sections_by_id[anchor_id]["raw_text"]
         original = _text(rewrite.get("original"))
         suggested = _text(rewrite.get("suggested"))
-        if target_quote and (
-            (resume_markdown and not _quote_belongs_to_section(target_quote, resume_markdown))
-            or not _quote_belongs_to_section(target_quote, section_text)
-        ):
-            raise ValueError("大模型提案中的定位原文与当前简历不符，请重新分析。")
-        if suggested and (
-            not original
-            or (resume_markdown and not _quote_belongs_to_section(original, resume_markdown))
-            or not _quote_belongs_to_section(original, section_text)
-        ):
-            raise ValueError("大模型改写提案中的原文与当前简历不符，请重新分析。")
+        section_original = _resolve_source_quote(original, section_text) if original else ""
+        resume_original = _resolve_source_quote(section_original or original, resume_markdown) if resume_markdown else section_original
+        if target_quote:
+            section_quote = _resolve_source_quote(target_quote, section_text)
+            resume_quote = _resolve_source_quote(section_quote or target_quote, resume_markdown) if resume_markdown else section_quote
+            if not section_quote or not resume_quote:
+                resume_quote = resume_original
+            if not resume_quote:
+                raise ValueError("大模型提案中的定位原文与当前简历不符，请重新分析。")
+            target_quote = resume_quote
+        if suggested:
+            if not original or not section_original or not resume_original:
+                raise ValueError("大模型改写提案中的原文与当前简历不符，请重新分析。")
+            original = resume_original
         if not target_quote and original:
             target_quote = original
         if not target_quote:
             raise ValueError("大模型提案缺少可定位的简历原文，请重新分析。")
-        comments.append(
-            {
-                "id": f"c{index}",
-                "anchor_id": anchor_id,
-                "target_quote": target_quote,
-                "type": comment_type,
-                "priority": priority,
-                "title": _limit(_strip_leading_number(_text(item.get("title"))), 16),
-                "summary": _limit(_text(item.get("summary")), 60),
-                "reason": _limit(_text(item.get("reason")) or _text(item.get("summary")), 160),
-                "actions": [_limit(text, 30) for text in _string_list(item.get("actions"))[:4]],
-                "rewrite": {
-                    "original": _text(rewrite.get("original")),
-                    "suggested": _text(rewrite.get("suggested")),
-                },
-                "details": {
-                    "jd_evidence": [_limit(text, 60) for text in _string_list(details.get("jd_evidence"))[:2]],
-                    "resume_evidence": [_limit(text, 60) for text in _string_list(details.get("resume_evidence"))[:2]],
-                    "risk": _limit(_text(details.get("risk")), 60),
-                },
-                "missing_evidence": [_limit(text, 60) for text in _string_list(item.get("missing_evidence"))[:4]],
-                "interview_questions": [_limit(text, 60) for text in _string_list(item.get("interview_questions"))[:4]],
-                "status": "pending",
-            }
-        )
-    return comments
+        return {
+            "id": f"c{index}",
+            "anchor_id": anchor_id,
+            "target_quote": target_quote,
+            "type": comment_type,
+            "priority": priority,
+            "title": _limit(_strip_leading_number(_text(item.get("title"))), 16),
+            "summary": _limit(_text(item.get("summary")), 60),
+            "reason": _limit(_text(item.get("reason")) or _text(item.get("summary")), 160),
+            "actions": [_limit(text, 30) for text in _string_list(item.get("actions"))[:4]],
+            "rewrite": {
+                "original": original,
+                "suggested": _text(rewrite.get("suggested")),
+            },
+            "details": {
+                "jd_evidence": [_limit(text, 60) for text in _string_list(details.get("jd_evidence"))[:2]],
+                "resume_evidence": [_limit(text, 60) for text in _string_list(details.get("resume_evidence"))[:2]],
+                "risk": _limit(_text(details.get("risk")), 60),
+            },
+            "missing_evidence": [_limit(text, 60) for text in _string_list(item.get("missing_evidence"))[:4]],
+            "interview_questions": [_limit(text, 60) for text in _string_list(item.get("interview_questions"))[:4]],
+            "status": "pending",
+        }
 
 
 def _comment_counts(comments: list[dict[str, object]]) -> dict[str, int]:
@@ -380,6 +412,43 @@ def _quote_belongs_to_section(quote: str, section_text: str) -> bool:
     normalized_quote = _normalize_quote_for_section(quote)
     normalized_section = _normalize_quote_for_section(section_text)
     return bool(normalized_quote and normalized_quote in normalized_section)
+
+
+def _resolve_source_quote(quote: str, source: str) -> str:
+    """Map a model quote back to exact source text without accepting paraphrases."""
+    if not quote or not source:
+        return ""
+    if quote in source:
+        return quote
+
+    normalized_quote, _ = _layout_search_text(quote)
+    normalized_source, offsets = _layout_search_text(source)
+    if normalized_quote:
+        start = normalized_source.find(normalized_quote)
+        if start >= 0:
+            end = start + len(normalized_quote) - 1
+            return source[offsets[start] : offsets[end] + 1].strip()
+
+    # Existing Markdown resumes may omit formatting markers in a model quote.
+    return quote if _quote_belongs_to_section(quote, source) else ""
+
+
+def _layout_search_text(text: str) -> tuple[str, list[int]]:
+    punctuation = {
+        "：": ":", "，": ",", "。": ".", "；": ";", "！": "!", "？": "?",
+        "（": "(", "）": ")", "【": "[", "】": "]", "“": '"', "”": '"',
+        "‘": "'", "’": "'", "—": "-", "–": "-", "－": "-", "～": "~",
+    }
+    normalized: list[str] = []
+    offsets: list[int] = []
+    for index, character in enumerate(text):
+        if character == "\ufeff" or character.isspace() or character == "\u00a0":
+            continue
+        value = punctuation.get(character, unicodedata.normalize("NFKC", character)).casefold()
+        for output_character in value:
+            normalized.append(output_character)
+            offsets.append(index)
+    return "".join(normalized), offsets
 
 
 def _normalize_quote_for_section(text: str) -> str:
