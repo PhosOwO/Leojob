@@ -18,12 +18,16 @@ from docx.document import Document as DocumentObject
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from lxml import etree
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from jat.resume.jsonresume import json_resume_to_markdown, resume_text_to_json_resume
 
 
 MAX_RESUME_BYTES = 10 * 1024 * 1024
 MAX_DOCX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_PDF_PAGES = 200
+MAX_PDF_TEXT_CHARACTERS = 2_000_000
 _OLE_SIGNATURE = bytes.fromhex("D0CF11E0A1B11AE1")
 
 
@@ -125,6 +129,32 @@ class DocxResumeStrategy:
         return apply_resume_edits_to_docx(source_docx, operations)
 
 
+class PdfResumeStrategy:
+    suffixes = frozenset({".pdf"})
+
+    def import_document(
+        self,
+        filename: str,
+        content: bytes,
+        *,
+        legacy_converter: Callable[[Path, Path], Path] | None = None,
+    ) -> ImportedResumeDocument:
+        del filename, legacy_converter
+        if not content.startswith(b"%PDF-"):
+            raise ResumeDocumentError("该文件不是有效的 PDF 文档。")
+        return ImportedResumeDocument(pdf_to_markdown(content), "pdf")
+
+    def export_docx(
+        self,
+        markdown: str,
+        *,
+        source_docx: bytes | None = None,
+        operations: Sequence[Mapping[str, object]] = (),
+    ) -> bytes:
+        del source_docx, operations
+        return markdown_to_docx(markdown)
+
+
 class LegacyDocResumeStrategy:
     suffixes = frozenset({".doc"})
 
@@ -202,6 +232,7 @@ _RESUME_STRATEGIES: tuple[ResumeDocumentStrategy, ...] = (
     MarkdownResumeStrategy(),
     JsonResumeStrategy(),
     _DOCX_STRATEGY,
+    PdfResumeStrategy(),
     LegacyDocResumeStrategy(_DOCX_STRATEGY),
 )
 
@@ -326,7 +357,7 @@ def resolve_resume_strategy(filename_or_format: str) -> ResumeDocumentStrategy:
     for strategy in _RESUME_STRATEGIES:
         if suffix in strategy.suffixes:
             return strategy
-    raise ResumeDocumentError("仅支持 .md、.txt、.json、.docx 和旧版 .doc 简历。")
+    raise ResumeDocumentError("仅支持 .md、.txt、.json、.pdf、.docx 和旧版 .doc 简历。")
 
 
 def import_resume_document(
@@ -421,6 +452,45 @@ def docx_to_markdown(content: bytes) -> str:
             raise ResumeDocumentError("Word 文档中没有可提取文字，可能是图片或扫描版简历；请先进行 OCR，或另存为包含可选中文字的 Word 文档。")
         raise ResumeDocumentError("Word 文档中没有可用于分析的文字。请确认正文不是嵌入对象，并尝试在 Word 中另存为 .docx。")
     return result
+
+
+def pdf_to_markdown(content: bytes) -> str:
+    try:
+        reader = PdfReader(BytesIO(content), strict=False)
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ResumeDocumentError("PDF 已加密，请解除密码保护后重新上传。")
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise ResumeDocumentError(f"PDF 页数不能超过 {MAX_PDF_PAGES} 页。")
+
+        pages: list[str] = []
+        total_characters = 0
+        for page in reader.pages:
+            text = _normalize_pdf_text(page.extract_text() or "")
+            if not text:
+                continue
+            total_characters += len(text)
+            if total_characters > MAX_PDF_TEXT_CHARACTERS:
+                raise ResumeDocumentError("PDF 中可提取的文字过多，无法安全读取。")
+            pages.append(text)
+    except ResumeDocumentError:
+        raise
+    except (PdfReadError, OSError, ValueError, TypeError) as exc:
+        raise ResumeDocumentError("PDF 已损坏或无法读取。") from exc
+    except Exception as exc:
+        raise ResumeDocumentError("PDF 文字提取失败，请检查文件后重试。") from exc
+
+    result = "\n\n".join(pages).strip()
+    if not result:
+        raise ResumeDocumentError("PDF 中没有可用于分析的文字，可能是图片或扫描版；请先进行 OCR 后重新上传。")
+    return result
+
+
+def _normalize_pdf_text(value: str) -> str:
+    value = value.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
+    value = "".join(character for character in value if character in {"\n", "\t"} or ord(character) >= 32)
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in value.split("\n")]
+    normalized = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", normalized).strip()
 
 
 def markdown_to_docx(markdown: str) -> bytes:

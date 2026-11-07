@@ -7,6 +7,17 @@
       return "other";
     }
 
+    function applicationFeedProgressTone(progress) {
+      const status = String(progress || "");
+      if (/未能解析|认证失败|需手动更新|暂不可查询|不可查询/.test(status)) return "attention";
+      if (/拒绝|淘汰|不通过|未录用|流程结束|已结束/.test(status)) return "closed";
+      if (/offer|录用|入职|薪资|背调/i.test(status)) return "offer";
+      if (/面试/.test(status)) return "interview";
+      if (/笔试|测评/.test(status)) return "exam";
+      if (/初筛|筛选|简历评估/.test(status)) return "screening";
+      return "neutral";
+    }
+
     function applicationFeedIsActive(progress) {
       return !/流程结束|已结束|不通过|淘汰|未录用/.test(String(progress || ""));
     }
@@ -67,7 +78,8 @@
           historyCount: table.history_counts?.[sourceIndex] || 1,
         };
       });
-      entries.sort((left, right) => (right.date?.getTime() || 0) - (left.date?.getTime() || 0));
+      // The server provides rows in stable company-created order. Keep that order
+      // here so querying a company cannot move its card ahead of the others.
       renderCompanyFavoriteLists(entries);
 
       const counts = {all: entries.length, interview: 0, exam: 0, attention: 0, active: 0, closed: 0, stale: 0};
@@ -153,24 +165,35 @@
         company.textContent = entry.company;
         company.title = entry.company;
         infoRow.appendChild(company);
-        const status = document.createElement("span");
-        status.className = `application-status status-${entry.category}`;
-        status.textContent = entry.progress;
-        status.title = `官网进度：${entry.progress}`;
         const syncStatus = document.createElement("span");
         syncStatus.className = "application-feed-sync-status";
         syncStatus.textContent = entry.syncStatus || "官网状态记录";
         syncStatus.title = entry.syncStatus || "官网当前进度记录";
         if (/可查询/.test(entry.syncStatus)) syncStatus.classList.add("is-ready");
         else if (/手动|认证失败|不可查询|查询失败|暂不可/.test(entry.syncStatus)) syncStatus.classList.add("needs-attention");
-        infoRow.append(status, syncStatus);
+        infoRow.append(syncStatus);
         const role = document.createElement("p");
         role.className = "application-feed-role";
         role.textContent = entry.role;
         role.title = entry.role;
+        const roleLine = document.createElement("div");
+        roleLine.className = "application-feed-role-line";
+        roleLine.appendChild(role);
+        const progressTag = document.createElement("span");
+        progressTag.className = "application-feed-progress-tag";
+        progressTag.classList.add(`progress-tone-${applicationFeedProgressTone(entry.progress)}`);
+        const progressLabel = document.createElement("span");
+        progressLabel.className = "application-feed-progress-label";
+        progressLabel.textContent = "进度";
+        const progressValue = document.createElement("span");
+        progressValue.className = "application-feed-progress-value";
+        progressValue.textContent = entry.progress;
+        progressValue.title = `官网进度：${entry.progress}`;
+        progressTag.append(progressLabel, progressValue);
+        roleLine.appendChild(progressTag);
         const info = document.createElement("div");
         info.className = "application-feed-content-main";
-        info.append(infoRow, role);
+        info.append(infoRow, roleLine);
         body.append(info);
 
         const actionBar = document.createElement("div");

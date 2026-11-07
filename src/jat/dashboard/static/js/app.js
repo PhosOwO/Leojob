@@ -8,6 +8,25 @@
       }
     });
     button.addEventListener("click", syncNow);
+    settingsButton.addEventListener("click", () => {
+      apiSettingsDialog.showModal();
+      loadApiSettings();
+    });
+    closeApiSettings.addEventListener("click", () => apiSettingsDialog.close());
+    apiSettingsDialog.addEventListener("click", event => {
+      if (event.target === apiSettingsDialog) apiSettingsDialog.close();
+    });
+    document.querySelectorAll("[data-toggle-secret]").forEach(toggle => toggle.addEventListener("click", () => {
+      const input = document.getElementById(toggle.dataset.toggleSecret);
+      const visible = input.type === "password";
+      input.type = visible ? "text" : "password";
+      toggle.textContent = visible ? "隐藏" : "显示";
+      toggle.setAttribute("aria-pressed", String(visible));
+    }));
+    saveLlmSettings.addEventListener("click", () => saveApiSettings("llm"));
+    saveTencentSettings.addEventListener("click", () => saveApiSettings("tencent_docs"));
+    testLlmSettings.addEventListener("click", () => testApiSettings("llm"));
+    testTencentSettings.addEventListener("click", () => testApiSettings("tencent_docs"));
     progressTab.addEventListener("click", () => {
       showTab("progress");
       loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败", "刷新失败", "is-error"));
@@ -380,6 +399,100 @@
         if (restoreFocus && document.activeElement === document.body) exportResumeButton.focus();
       }
     }
+    async function loadApiSettings() {
+      llmSettingsMessage.textContent = "";
+      tencentSettingsMessage.textContent = "";
+      try {
+        const response = await fetch(DashboardApiRoutes.settings, {cache: "no-store"});
+        const result = await response.json();
+        if (response.status === 404) throw Object.assign(new Error("请重启 Dashboard 后重试"), {settingsUnavailable: true});
+        if (!response.ok || !result.ok) throw new Error(result.error || "读取失败");
+        const {llm, tencent_docs: tencent, connections} = result.settings;
+        llmBaseUrl.value = llm.base_url || "";
+        llmModel.value = llm.model || "";
+        llmTimeout.value = llm.timeout_seconds || "60";
+        llmApiKey.value = "";
+        llmApiKey.placeholder = llm.api_key_source === "environment"
+          ? "由环境变量提供" : llm.api_key_configured ? "已保存，留空保留" : "输入 API Key";
+        llmSettingsStatus.textContent = llm.api_key_configured ? "已连接" : "未连接";
+        llmSettingsMessage.textContent = llm.environment_override ? "环境变量优先生效" : "";
+        tencentDocsToken.value = "";
+        tencentDocsToken.placeholder = tencent.token_source === "environment"
+          ? "由环境变量提供" : tencent.token_configured ? "已保存，留空保留" : "输入访问令牌";
+        tencentSettingsStatus.textContent = tencent.token_configured ? "已连接" : "未连接";
+        tencentSettingsMessage.textContent = tencent.environment_override ? "环境变量优先生效" : "";
+        progressConnectionStatus.textContent = `${connections.queryable_companies} 家可查询`;
+        captureExtensionStatus.textContent = document.documentElement.dataset.jatCaptureExtension === "connected"
+          ? "已连接" : "未连接";
+      } catch (error) {
+        const unavailable = error.settingsUnavailable === true;
+        llmSettingsStatus.textContent = unavailable ? "需重启" : "读取失败";
+        tencentSettingsStatus.textContent = unavailable ? "需重启" : "读取失败";
+        progressConnectionStatus.textContent = unavailable ? "需重启" : "读取失败";
+        captureExtensionStatus.textContent = document.documentElement.dataset.jatCaptureExtension === "connected"
+          ? "已连接" : "未连接";
+        llmSettingsMessage.textContent = error.message || "读取配置失败";
+      }
+    }
+
+    async function saveApiSettings(service) {
+      const buttonEl = service === "llm" ? saveLlmSettings : saveTencentSettings;
+      const messageEl = service === "llm" ? llmSettingsMessage : tencentSettingsMessage;
+      const secretEl = service === "llm" ? llmApiKey : tencentDocsToken;
+      const payload = service === "llm"
+        ? {service, base_url: llmBaseUrl.value, model: llmModel.value, api_key: llmApiKey.value, timeout_seconds: llmTimeout.value}
+        : {service, token: tencentDocsToken.value};
+      buttonEl.disabled = true;
+      messageEl.textContent = "保存中…";
+      try {
+        const response = await fetch(DashboardApiRoutes.settings, {
+          method: "POST",
+          headers: {"content-type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (response.status === 404) throw new Error("请重启 Dashboard 后重试");
+        if (!response.ok || !result.ok) throw new Error(result.error || "保存失败");
+        secretEl.value = "";
+        await loadApiSettings();
+        const settings = result.settings[service];
+        messageEl.textContent = settings.environment_override
+          ? "已保存；环境变量优先生效" : "已保存到本机";
+      } catch (error) {
+        messageEl.textContent = error.message || "保存失败";
+      } finally {
+        buttonEl.disabled = false;
+      }
+    }
+
+    async function testApiSettings(service) {
+      const buttonEl = service === "llm" ? testLlmSettings : testTencentSettings;
+      const messageEl = service === "llm" ? llmSettingsMessage : tencentSettingsMessage;
+      const statusEl = service === "llm" ? llmSettingsStatus : tencentSettingsStatus;
+      const payload = service === "llm"
+        ? {service, base_url: llmBaseUrl.value, model: llmModel.value, api_key: llmApiKey.value, timeout_seconds: llmTimeout.value}
+        : {service, token: tencentDocsToken.value};
+      buttonEl.disabled = true;
+      messageEl.textContent = "测试中…";
+      try {
+        const response = await fetch(DashboardApiRoutes.settingsTest, {
+          method: "POST",
+          headers: {"content-type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (response.status === 404) throw new Error("请重启 Dashboard 后重试");
+        if (!response.ok || !result.ok) throw new Error(result.error || "连接失败");
+        statusEl.textContent = "已连接";
+        messageEl.textContent = "连接成功";
+      } catch (error) {
+        statusEl.textContent = "连接失败";
+        messageEl.textContent = error.message || "连接失败";
+      } finally {
+        buttonEl.disabled = false;
+      }
+    }
+
     clearLegacyAdviceCache();
     loadResumeSkills().catch(error => setStatus(error.message, "失败", "is-error"));
     loadDashboard().catch(error => {

@@ -415,10 +415,15 @@
     function refreshProposalList(advice, list, annotationMap = currentResumeAnnotationMap) {
       list.replaceChildren();
       const all = advice.comments || [];
+      const discarded = Number(advice.discarded_comment_count || 0);
       if (!all.length) {
-        appendParagraphWithClass(list, "本次分析没有返回修改批注，因此没有对应高亮。请重新分析。", "proposal-empty-state");
+        const message = discarded
+          ? `模型返回的 ${discarded} 条建议均无法在当前简历中安全定位，已自动忽略。请重新分析。`
+          : "本次分析没有返回修改批注，因此没有对应高亮。请重新分析。";
+        appendParagraphWithClass(list, message, "proposal-empty-state");
         return;
       }
+      if (discarded) appendParagraphWithClass(list, `已自动忽略 ${discarded} 条无法准确定位原文的建议，其余建议仍可正常使用。`, "proposal-empty-state");
       const active = all.filter(comment => !["rejected", "ignored"].includes(comment.status));
       const ordered = annotationMap?.orderedComments || active;
       const visible = ordered.filter(comment => active.includes(comment));

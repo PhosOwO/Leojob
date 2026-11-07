@@ -300,6 +300,32 @@
       "status_map": {},
       "kind": "list",
       "source": "builtin"
+    },
+    {
+      "company": "job-ctrip-com",
+      "method": "POST",
+      "url_contains": "job.ctrip.com/api/hrrecruit/getApplyJobRecord",
+      "items_path": "applyJobAdList",
+      "job_title_path": "jobTitle",
+      "status_path": "phaseInfoCN",
+      "id_path": "mokaApplicationId",
+      "applied_at_path": "applyTime",
+      "job_title_paths": [
+        "jobTitle"
+      ],
+      "status_paths": [
+        "phaseInfoCN",
+        "statusInfoCN"
+      ],
+      "id_paths": [
+        "mokaApplicationId"
+      ],
+      "applied_at_paths": [
+        "applyTime"
+      ],
+      "status_map": {},
+      "kind": "list",
+      "source": "builtin"
     }
   ]
 }

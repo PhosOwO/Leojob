@@ -6,6 +6,13 @@ import tomllib
 from pathlib import Path
 
 from jat.company import validate_company_key
+from jat.core.request_payload import (
+    RequestPayloadError,
+    dumps_request_payload,
+    normalize_request_payload,
+    request_payload_from_config,
+    request_payloads_equal,
+)
 
 
 class SessionImportError(ValueError):
@@ -65,11 +72,35 @@ def import_session_payload_to_sessions(
         _require_auth_header(saved_headers)
 
     applications = payload.get("applications")
+    expected_request_payload: dict[str, object] | None = None
     if isinstance(applications, dict):
-        company_config["applications"] = _clean_config_dict(applications)
+        applications_without_payload = {
+            key: value for key, value in applications.items() if str(key) != "payload"
+        }
+        cleaned_applications = _clean_config_dict(applications_without_payload)
+        if "payload" in applications:
+            try:
+                expected_request_payload = normalize_request_payload(applications["payload"])
+                cleaned_applications["payload_json"] = dumps_request_payload(expected_request_payload)
+            except RequestPayloadError as exc:
+                raise SessionImportError(str(exc)) from exc
+        company_config["applications"] = cleaned_applications
 
     sessions_path.parent.mkdir(parents=True, exist_ok=True)
-    sessions_path.write_text(_dumps_toml(raw_config), encoding="utf-8")
+    serialized = _dumps_toml(raw_config)
+    try:
+        reloaded = tomllib.loads(serialized)
+    except tomllib.TOMLDecodeError as exc:
+        raise SessionImportError("generated session TOML is invalid") from exc
+    if expected_request_payload is not None:
+        try:
+            reloaded_applications = reloaded[company_key]["applications"]
+            reloaded_payload = request_payload_from_config(reloaded_applications)
+        except (KeyError, TypeError, RequestPayloadError) as exc:
+            raise SessionImportError("request payload was not preserved after session serialization") from exc
+        if not request_payloads_equal(expected_request_payload, reloaded_payload):
+            raise SessionImportError("request payload types changed after session serialization")
+    sessions_path.write_text(serialized, encoding="utf-8")
 
 
 def _require_auth_header(headers: dict[object, object]) -> None:
@@ -94,16 +125,37 @@ def _clean_config_dict(values: dict[object, object]) -> dict[str, object]:
                 cleaned[key_text] = nested
             continue
         if isinstance(value, list | tuple):
-            items = [str(item).strip() for item in value if str(item).strip() and str(item).strip().upper() != "TODO"]
+            items = [_clean_config_value(item) for item in value]
+            items = [item for item in items if item is not _OMIT]
             if items:
                 cleaned[key_text] = items
             continue
-
-        value_text = str(value).strip()
-        if not value_text or value_text.upper() == "TODO":
-            continue
-        cleaned[key_text] = value
+        cleaned_value = _clean_config_value(value)
+        if cleaned_value is not _OMIT:
+            cleaned[key_text] = cleaned_value
     return cleaned
+
+
+_OMIT = object()
+
+
+def _clean_config_value(value: object) -> object:
+    if value is None:
+        return _OMIT
+    if isinstance(value, str):
+        text = value.strip()
+        return _OMIT if not text or text.upper() == "TODO" else value
+    if isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, dict):
+        nested = _clean_config_dict(value)
+        return nested if nested else _OMIT
+    if isinstance(value, (list, tuple)):
+        items = [_clean_config_value(item) for item in value]
+        filtered = [item for item in items if item is not _OMIT]
+        return filtered if filtered else _OMIT
+    text = str(value).strip()
+    return _OMIT if not text or text.upper() == "TODO" else text
 
 
 def _load_raw_toml(path: Path) -> dict[str, object]:
@@ -122,33 +174,21 @@ def _dumps_toml(config: dict[str, object]) -> str:
     for company, values in config.items():
         if not isinstance(values, dict):
             continue
-
-        company_key = _toml_key(str(company))
-        lines.append(f"[{company_key}]")
-        for key, value in values.items():
-            if isinstance(value, dict):
-                continue
-            lines.append(f"{key} = {_toml_value(value)}")
-        lines.append("")
-
-        for section_name in ["headers", "applications"]:
-            section = values.get(section_name)
-            if isinstance(section, dict):
-                lines.append(f"[{company_key}.{section_name}]")
-                for key, value in section.items():
-                    if isinstance(value, dict):
-                        continue
-                    lines.append(f"{_toml_key(str(key))} = {_toml_value(value)}")
-                lines.append("")
-
-                for key, value in section.items():
-                    if isinstance(value, dict):
-                        lines.append(f"[{company_key}.{section_name}.{_toml_key(str(key))}]")
-                        for nested_key, nested_value in value.items():
-                            lines.append(f"{_toml_key(str(nested_key))} = {_toml_value(nested_value)}")
-                        lines.append("")
+        _append_toml_table(lines, (_toml_key(str(company)),), values)
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _append_toml_table(lines: list[str], path: tuple[str, ...], values: dict[object, object]) -> None:
+    lines.append(f"[{'.'.join(path)}]")
+    for key, value in values.items():
+        if isinstance(value, dict):
+            continue
+        lines.append(f"{_toml_key(str(key))} = {_toml_value(value)}")
+    lines.append("")
+    for key, value in values.items():
+        if isinstance(value, dict):
+            _append_toml_table(lines, (*path, _toml_key(str(key))), value)
 
 
 def _toml_key(key: str) -> str:
@@ -163,5 +203,10 @@ def _toml_value(value: object) -> str:
     if isinstance(value, int | float):
         return str(value)
     if isinstance(value, list | tuple):
-        return "[" + ", ".join(json.dumps(str(item), ensure_ascii=False) for item in value) + "]"
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        items = ", ".join(
+            f"{_toml_key(str(key))} = {_toml_value(item)}" for key, item in value.items()
+        )
+        return "{ " + items + " }"
     return json.dumps(str(value), ensure_ascii=False)

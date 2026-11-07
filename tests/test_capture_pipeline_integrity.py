@@ -349,7 +349,7 @@ def test_company_aliases_share_uuid_and_unknown_company_keys_stay_distinct(tmp_p
     assert len(dewu_ids) == 1
 
 
-def test_archived_capture_identity_stays_archived_until_company_restore(tmp_path: Path) -> None:
+def test_recapturing_archived_identity_restores_it_to_the_dashboard(tmp_path: Path) -> None:
     db = tmp_path / "applications.sqlite3"
     app = RawApplication(
         company="acmejobs", job_title="平台研发", raw_status="简历筛选", source_id="apply-archive-1",
@@ -365,13 +365,17 @@ def test_archived_capture_identity_stays_archived_until_company_restore(tmp_path
         db, [RawApplication(company="acmejobs", job_title="平台研发", raw_status="面试中", source_id="apply-archive-1")],
         company_label="Acme", capture_uuid="c2", capture_host="jobs.acme.test",
     ) == (1, 0)
-    assert list_applications(db) == []
-
-    assert restore_company_applications(db, list_applications(db, include_archived=True)[0]["company_uuid"]) == 1
     restored = list_applications(db)
     assert len(restored) == 1
     assert restored[0]["record_uuid"] == original_uuid
     assert restored[0]["official_progress"] == "面试中"
+    with connect_database(db) as connection:
+        assert connection.execute(
+            "SELECT is_archived FROM companies WHERE company_uuid=?", (restored[0]["company_uuid"],)
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT state FROM application_identity_registry WHERE record_uuid=?", (original_uuid,)
+        ).fetchone()[0] == "active"
 
 
 def test_company_archive_keeps_opportunity_link_and_restore_reveals_it(tmp_path: Path) -> None:

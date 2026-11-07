@@ -1,5 +1,7 @@
 /* Single source of truth for the existing local Dashboard API routes. */
 window.DashboardApiRoutes = Object.freeze({
+  settings: "/api/settings",
+  settingsTest: "/api/settings/test",
   capturePreview: "/api/capture-preview",
   table: "/api/table",
   tableCompany: "/api/table/company",

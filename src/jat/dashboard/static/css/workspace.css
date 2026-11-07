@@ -590,8 +590,31 @@ body .application-feed-entry-top { grid-template-columns: 34px minmax(0, 1fr) au
 body .application-company-mark { border-color: var(--panel-border); border-radius: 10px; background: var(--forest-soft); color: var(--forest); }
 body .application-feed-info-row h4 { color: var(--ink); font-size: 15px; }
 body .application-feed-role { color: var(--muted-text); font-size: 13px; }
+body .application-feed-role-line { display: flex; min-width: 0; align-items: center; gap: 8px; margin-top: 4px; white-space: nowrap; }
+body .application-feed-role-line .application-feed-role { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body .application-status,
 body .application-feed-sync-status { max-width: 160px; }
+body .application-feed-content-main { display: block; grid-column: 2; grid-row: 1 / 3; min-width: 0; }
+body .application-feed-progress-tag {
+  display: inline-flex; max-width: 100%; flex: 0 0 auto; align-items: center; gap: 6px; margin-top: 0; padding: 3px 9px;
+  border: 1px solid var(--progress-tag-border, var(--border-accent)); border-radius: 999px;
+  background: var(--progress-tag-bg, var(--forest-soft)); color: var(--progress-tag-color, var(--muted-text));
+  font-size: 11px; line-height: 1.45; vertical-align: top;
+}
+body .application-feed-progress-tag.progress-tone-neutral { --progress-tag-bg:#edf2f4; --progress-tag-border:#d8e1e5; --progress-tag-color:#536a76; }
+body .application-feed-progress-tag.progress-tone-screening { --progress-tag-bg:#f1edfa; --progress-tag-border:#ded5f0; --progress-tag-color:#69539a; }
+body .application-feed-progress-tag.progress-tone-exam { --progress-tag-bg:#fff3dc; --progress-tag-border:#f0d9a8; --progress-tag-color:#8a5f1b; }
+body .application-feed-progress-tag.progress-tone-interview { --progress-tag-bg:#eaf3fa; --progress-tag-border:#c8dfed; --progress-tag-color:#27638e; }
+body .application-feed-progress-tag.progress-tone-offer { --progress-tag-bg:#edf7f2; --progress-tag-border:#c9e3d5; --progress-tag-color:#26724d; }
+body .application-feed-progress-tag.progress-tone-attention { --progress-tag-bg:#fff0e8; --progress-tag-border:#f0d2c1; --progress-tag-color:#9a5635; }
+body .application-feed-progress-tag.progress-tone-closed { --progress-tag-bg:#edf0f2; --progress-tag-border:#d9dfe2; --progress-tag-color:#65727a; }
+body .application-feed-progress-label { flex: 0 0 auto; color: inherit; font-weight: 550; opacity: .78; }
+body .application-feed-progress-value {
+  min-width: 0; overflow: hidden; padding: 0 !important; border: 0; border-radius: 0;
+  background: transparent !important; color: var(--progress-tag-color, var(--forest)) !important; font-size: 11px; font-weight: 700;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+body .application-feed-progress-value::before { margin-right: 6px; color: inherit; content: "·"; opacity: .7; }
 body .application-feed-disclosure { margin-left: 42px; color: var(--forest); }
 body .application-feed-disclosure:hover { background: var(--forest-soft); }
 body .application-feed-details { margin-left: 42px; border-color: var(--line); }
@@ -690,7 +713,7 @@ body .application-feed-item.is-expanded .application-feed-card { height: auto; }
 body .application-feed-entry-top { grid-template-columns: 39px minmax(0, 1fr) max-content; grid-template-rows: auto auto; gap: 5px 10px; align-items: center; }
 body .application-company-mark { width: 39px; height: 39px; grid-column: 1; grid-row: 1 / 3; }
 body .application-feed-content { display: contents; }
-body .application-feed-content-main { display: contents; }
+body .application-feed-content-main { display: block; grid-column: 2; grid-row: 1 / 3; min-width: 0; }
 body .application-feed-info-row { display: flex; min-width: 0; grid-column: 2; grid-row: 1; align-items: center; justify-content: flex-start; gap: 7px; flex-wrap: nowrap; }
 body .application-feed-info-row h4 { flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; font-size: 14px; }
 body .application-feed-info-row .application-status,
@@ -1421,7 +1444,6 @@ body .application-feed-item { border-color: var(--line); }
 body .application-feed-card,
 body .job-card,
 body .opportunity-card { border-color: var(--panel-border); background: var(--surface-card); color: var(--ink); }
-body .application-feed-item:hover,
 body .job-card:hover,
 body .opportunity-card:hover { background: var(--row-hover); }
 body table thead th { background: var(--surface-table-heading); color: var(--ink); }
@@ -1439,6 +1461,53 @@ body .empty-state,
 body .capture-preview-list { border-color: var(--panel-border); background: var(--surface-card); color: var(--muted-text); }
 body dialog article { border-color: var(--panel-border); background: var(--surface-glass); color: var(--ink); }
 body dialog article header { border-color: var(--line); background: transparent; }
+
+body .app-sidebar .sidebar-settings { display:flex; flex:0 0 auto; justify-content:flex-end; margin-top:auto; padding:12px 3px 2px; border-top:1px solid var(--line); }
+body .app-sidebar .settings-button { display:grid; width:38px; min-width:38px; min-height:38px; place-items:center; margin:0; padding:6px; border:0; border-radius:0; background:transparent; color:var(--muted-text); }
+body .app-sidebar .settings-button svg { display:block; width:23px; height:23px; }
+body .app-sidebar .settings-button:hover { border:0; background:transparent; color:var(--forest); }
+#apiSettingsDialog { width:min(420px, calc(100vw - 36px)); max-height: min(84vh, 760px); padding:0; overflow:auto; border:1px solid var(--panel-border); border-radius:14px; background:var(--surface-glass); color:var(--ink); box-shadow:var(--panel-shadow); }
+#apiSettingsDialog::backdrop { background:rgba(17,31,42,.46); backdrop-filter:blur(2px); }
+#apiSettingsDialog .api-settings-dialog { display:grid; gap:11px; margin:0; padding:15px; }
+#apiSettingsDialog header,
+.api-settings-section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+#apiSettingsDialog header { margin:0; padding:0 0 10px; border-bottom:1px solid var(--line); }
+#apiSettingsDialog h3,
+#apiSettingsDialog h4 { margin:0; color:var(--ink); }
+#apiSettingsDialog h3 { font-size:16px; font-weight:700; }
+#apiSettingsDialog h4 { font-size:13px; font-weight:700; }
+#apiSettingsDialog button { display:inline-flex; align-items:center; justify-content:center; min-height:32px; margin:0; border:1px solid var(--border-accent); border-radius:8px; background:var(--surface-card); color:var(--ink); font:inherit; font-size:12px; font-weight:620; box-shadow:none; cursor:pointer; transition:background-color .15s,border-color .15s,color .15s; }
+#apiSettingsDialog button:hover:not(:disabled) { border-color:var(--border-hover); background:var(--forest-soft); color:var(--forest); }
+#apiSettingsDialog button:focus-visible { outline:var(--focus-ring-width) solid var(--focus-outline); outline-offset:2px; }
+#apiSettingsDialog #closeApiSettings { flex:0 0 30px; width:30px; min-height:30px; padding:0; border:0; background:transparent; color:var(--muted-text); font-size:19px; }
+.api-settings-section { display:grid; gap:9px; padding:12px; border:1px solid var(--panel-border); border-radius:11px; background:var(--surface-card); }
+.api-settings-section-heading { min-height:22px; }
+.api-settings-status { padding:2px 8px; border-radius:999px; background:var(--soft-bg); color:var(--muted-text); font-size:10px; white-space:nowrap; }
+.api-settings-section label { display:grid; gap:4px; color:var(--muted-text); font-size:11px; font-weight:600; }
+.api-settings-section input { width:100%; min-width:0; min-height:34px; margin:0; padding:6px 9px; border:1px solid var(--border-accent); border-radius:8px; background:var(--surface-input); color:var(--ink); font:inherit; font-size:12px; }
+.api-settings-section input:focus-visible { border-color:var(--border-hover); outline:var(--focus-ring-width) solid var(--focus-outline); outline-offset:1px; box-shadow:var(--focus-shadow); }
+.api-secret-field { display:flex; align-items:center; gap:6px; }
+.api-secret-field input { flex:1 1 auto; }
+.api-secret-field button { flex:0 0 48px; width:48px; min-height:30px !important; padding:0 6px; border-color:transparent !important; background:transparent !important; color:var(--forest) !important; font-size:11px !important; }
+.api-secret-field button:hover:not(:disabled) { background:var(--forest-soft) !important; }
+.api-settings-advanced summary { width:max-content; color:var(--muted-text); font-size:11px; cursor:pointer; }
+.api-settings-advanced label { margin-top:8px; }
+.api-settings-advanced input { max-width:100px; }
+.api-settings-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:30px; }
+.api-settings-actions [role="status"] { min-width:0; color:var(--muted-text); font-size:10px; line-height:1.4; }
+.api-settings-buttons { display:flex; flex:0 0 auto; gap:6px; }
+.api-settings-actions button { flex:0 0 auto; width:auto; min-width:60px; min-height:30px; padding:0 10px; }
+.api-settings-actions #saveLlmSettings,
+.api-settings-actions #saveTencentSettings { border-color:var(--forest); background:var(--forest); color:#fff; }
+.api-settings-actions #saveLlmSettings:hover:not(:disabled),
+.api-settings-actions #saveTencentSettings:hover:not(:disabled) { border-color:var(--forest-hover); background:var(--forest-hover); color:#fff; }
+.api-settings-actions button:disabled { opacity:.58; cursor:wait; }
+.api-connection-row { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--muted-text); font-size:11px; }
+@media (max-width:600px) {
+  .app-header { gap:8px; padding:0 8px; }
+  .view-tab { padding:0 8px; font-size:12px; }
+  body .app-sidebar .settings-button { width:36px; min-width:36px; min-height:36px; }
+}
 body .status-bar { z-index: 20; }
 body[data-active-tab="resume-workshop"] .status-bar { top: auto; bottom: 22px; transform: translate(-50%, 8px); }
 body[data-active-tab="resume-workshop"] .status-bar.is-visible { transform: translate(-50%, 0); }

@@ -4,15 +4,17 @@ import hashlib
 import base64
 import difflib
 import json
-import os
 import re
 import unicodedata
+import urllib.error
 import urllib.request
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from jat.dashboard.settings import read_tencent_docs_token
 
 DOC_URL = "https://docs.qq.com/smartsheet/DUXJLSnZoTVFhVUVs?tab=tkaHEa&viewId=vKWCWH"
 FIELDS = ["公司名称", "所在行业", "招聘类型", "招聘岗位", "工作地点", "内推链接", "内推码", "备注", "笔试时间表", "截止日期", "对接人"]
@@ -103,19 +105,11 @@ def _application_company_matches(application_companies: set[str], catalog_keys: 
             matches.setdefault(key, set()).add(company)
     return matches
 
-def sync_tencent_docs(snapshot_path: Path) -> dict[str, Any]:
+def sync_tencent_docs(snapshot_path: Path, token_config_path: Path | None = None) -> dict[str, Any]:
     """Read the configured SmartSheet through Tencent's read-only MCP tools."""
-    token = os.environ.get("TENCENT_DOCS_TOKEN", "").strip()
-    if os.name == "nt":
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as env_key:
-                user_token = str(winreg.QueryValueEx(env_key, "TENCENT_DOCS_TOKEN")[0]).strip()
-                token = user_token or token
-        except (OSError, ImportError):
-            pass
+    token = read_tencent_docs_token(token_config_path)
     if not token:
-        raise ValueError("未找到 TENCENT_DOCS_TOKEN。请在 Windows 用户环境变量中配置令牌后重新启动 Dashboard。")
+        raise ValueError("请先在设置中配置腾讯文档令牌。")
 
     def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(
@@ -211,6 +205,58 @@ def sync_tencent_docs(snapshot_path: Path) -> dict[str, Any]:
     if len(records) != expected_total:
         raise ValueError(f"腾讯文档只返回 {len(records)}/{expected_total} 条记录；本机岗位快照已保留。")
     return import_capture({"requests": [{"responseJson": {"jobCatalogGrid": True, "complete": True, "headers": FIELDS, "rows": records}}]}, snapshot_path)
+
+
+def test_tencent_docs_connection(config_path: Path, token_override: str = "") -> None:
+    """Verify read access to the configured document without downloading records."""
+    token = token_override or read_tencent_docs_token(config_path)
+    if not token:
+        raise ValueError("请先配置腾讯文档令牌。")
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "smartsheet.list_fields",
+            "arguments": {"file_id": MCP_FILE_ID, "sheet_id": MCP_SHEET_ID, "view_id": MCP_VIEW_ID},
+        },
+    }
+    req = urllib.request.Request(
+        MCP_ENDPOINT,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": token, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as response:
+            envelope = json.loads(response.read(256_000).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        message = "令牌无效或没有文档访问权限。" if exc.code in {401, 403} else f"腾讯文档服务返回 HTTP {exc.code}。"
+        raise ValueError(message) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ValueError("无法连接腾讯文档服务，请检查网络。") from None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("腾讯文档服务响应格式无效。") from None
+    if not isinstance(envelope, dict) or envelope.get("error"):
+        raise ValueError("腾讯文档接口拒绝了请求，请检查令牌和文档权限。")
+    result = envelope.get("result")
+    if not isinstance(result, dict) or result.get("isError"):
+        raise ValueError("无法读取目标腾讯文档，请检查文档权限。")
+    fields: object = result.get("fields")
+    for item in result.get("content", []):
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            continue
+        try:
+            parsed = json.loads(item["text"])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            if parsed.get("error"):
+                raise ValueError("无法读取目标腾讯文档，请检查文档权限。")
+            fields = parsed.get("fields", fields)
+            break
+    if not isinstance(fields, list) or not fields:
+        raise ValueError("令牌有效，但无法读取目标腾讯文档字段。")
 
 
 def read_catalog(

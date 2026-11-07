@@ -4,6 +4,7 @@ import tomllib
 from pathlib import Path
 
 from jat.core.models import ApplicationEndpointConfig, SessionConfig
+from jat.core.request_payload import request_payload_from_config
 
 
 def load_session_configs(path: Path) -> dict[str, SessionConfig]:
@@ -42,9 +43,7 @@ def _parse_applications(raw: object) -> ApplicationEndpointConfig | None:
     if not raw.get("url"):
         return None
 
-    payload = raw.get("payload") or {}
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = request_payload_from_config(raw)
 
     return ApplicationEndpointConfig(
         method=str(raw.get("method", "GET")).upper(),
