@@ -22,7 +22,6 @@ window.DashboardApiRoutes = Object.freeze({
   jdCategoriesRegenerate: "/api/jd/categories/regenerate",
   jdManualUpload: "/api/jd/manual-upload",
   resumeCategoryAdvice: "/api/resume/category-advice",
-  resumeChecks: "/api/resume/checks",
   resumeImport: "/api/resume/import",
   resumeExport: "/api/resume/export",
   resumePreview: "/api/resume/preview",

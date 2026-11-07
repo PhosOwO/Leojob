@@ -1542,41 +1542,6 @@ body #syncJobCatalogButton:disabled {
 }
 
 
-/* ── 本地体检报告（#resumePanel 内，adviceOutput 渲染） ── */
-body #resumePanel .check-report { display: grid; gap: 12px; }
-body #resumePanel .check-score { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); box-shadow: var(--card-shadow); }
-body #resumePanel .check-score-number { min-width: 64px; text-align: center; color: var(--forest); font-size: 34px; font-weight: 700; line-height: 1; }
-body #resumePanel .check-score-number.is-warning { color: #b26a00; }
-body #resumePanel .check-score-number.is-error { color: #c0392b; }
-body #resumePanel .check-score-meta { display: grid; gap: 4px; min-width: 0; }
-body #resumePanel .check-score-meta strong { color: var(--ink); font-size: 15px; }
-body #resumePanel .check-score-meta small { color: var(--muted-text); font-size: 12px; line-height: 1.5; }
-body #resumePanel .check-categories { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-body #resumePanel .check-category { display: grid; gap: 5px; padding: 9px 11px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); font-size: 12px; }
-body #resumePanel .check-category-head { display: flex; justify-content: space-between; color: var(--ink); font-weight: 650; }
-body #resumePanel .check-category-head span:last-child { color: var(--muted-text); font-weight: 700; }
-body #resumePanel .check-category-bar { height: 5px; border-radius: 999px; background: var(--soft-bg); overflow: hidden; }
-body #resumePanel .check-category-bar i { display: block; height: 100%; border-radius: 999px; background: var(--forest); }
-body #resumePanel .check-category-bar i.is-warning { background: #e67e22; }
-body #resumePanel .check-category-bar i.is-error { background: #c0392b; }
-body #resumePanel .check-category small { color: var(--muted-text); }
-body #resumePanel .check-finding { display: grid; gap: 4px; padding: 11px 13px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); }
-body #resumePanel .check-finding-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-body #resumePanel .check-finding-head strong { color: var(--ink); font-size: 13.5px; }
-body #resumePanel .check-finding p { margin: 0; color: var(--muted-text); font-size: 12.5px; line-height: 1.65; }
-body #resumePanel .check-coverage { display: grid; gap: 9px; padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); }
-body #resumePanel .check-coverage h4 { margin: 0; color: var(--ink); font-size: 13px; }
-body #resumePanel .check-coverage p { margin: 0; color: var(--muted-text); font-size: 12px; line-height: 1.6; }
-body #resumePanel .coverage-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-body #resumePanel .coverage-chip { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid var(--border-accent); border-radius: 999px; background: var(--forest-soft); color: var(--forest); font-size: 12px; }
-body #resumePanel .coverage-chip.is-missing { border-color: #f3d6d0; background: #fdf3f1; color: #a04030; }
-body #resumePanel .coverage-group-label { margin: 2px 0 0; color: var(--muted-text); font-size: 12px; font-weight: 650; }
-body #resumePanel .severity-badge { display: inline-flex; padding: 1px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
-body #resumePanel .severity-badge.blocker { border-color: #f3cfc9; background: #fdf0ee; color: #b03a2e; }
-body #resumePanel .severity-badge.warning { border-color: #f0e2c6; background: #fdf7ea; color: #9c6708; }
-body #resumePanel .severity-badge.tip { border-color: var(--border-accent); background: var(--forest-soft); color: var(--forest); }
-body #resumePanel .severity-badge.pass { border-color: #cde8d8; background: #f0faf4; color: #1e7a4d; }
-
 /* ── 简历工坊：复刻 DiyJobResume 的三栏工作台（主色换成本项目 forest 绿） ── */
 body #resumeWorkshopPanel {
   position: relative; display: flex; flex-direction: column; height: calc(100vh - 36px); min-height: 560px;
@@ -2459,3 +2424,30 @@ body #resumeWorkshopPanel .rs-modal-actions .rs-modal-ghost:hover { border-color
 @media (max-width: 1300px) {
   body[data-active-tab="resume-workshop"] .status-bar { left: 21%; max-width: 36%; }
 }
+
+/* ── 精修：预览桌面的层次、纸张质感与模板卡交互 ── */
+body #resumeWorkshopPanel .rs-preview {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(31, 122, 77, .06) 0%, rgba(31, 122, 77, 0) 55%),
+    linear-gradient(180deg, #eef2ef 0%, #e6ebe7 100%);
+}
+body #resumeWorkshopPanel .rs-paper-workspace {
+  background-image: radial-gradient(rgba(23, 42, 32, .05) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+body #resumeWorkshopPanel .rs-page-frame {
+  border: 1px solid rgba(23, 42, 32, .08);
+  box-shadow: 0 1px 2px rgba(23, 42, 32, .08), 0 6px 18px rgba(23, 42, 32, .10), 0 22px 48px rgba(23, 42, 32, .12);
+}
+body #resumeWorkshopPanel .rs-template-card { cursor: pointer; }
+body #resumeWorkshopPanel .rs-template-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-hover);
+  box-shadow: 0 4px 14px rgba(23, 42, 32, .12);
+}
+body #resumeWorkshopPanel .rs-template-card.is-active {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 1px var(--forest), 0 4px 14px rgba(31, 122, 77, .16);
+}
+body #resumeWorkshopPanel .rs-edit-field { transition: background-color .12s ease, box-shadow .12s ease; }
+body #resumeWorkshopPanel .rs-edit-field:hover { background: rgba(31, 122, 77, .05); }

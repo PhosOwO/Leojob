@@ -105,52 +105,6 @@ def test_preview_endpoint_rejects_unknown_template(tmp_path: Path) -> None:
         server.server_close()
 
 
-def test_checks_endpoint_returns_local_report(tmp_path: Path) -> None:
-    server, port = _start_server(tmp_path)
-    try:
-        result = _post(port, "/api/resume/checks", {"resume_text": RESUME})
-        assert result["ok"] is True
-        report = result["report"]
-        assert report["score"] >= 90
-        codes = {finding["code"] for finding in report["findings"]}
-        assert "THIN_RESUME" in codes
-        assert {entry["category"] for entry in report["categories"]} == {
-            "contact", "basics", "dates", "sections",
-        }
-        assert "jd_coverage" not in result
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_checks_endpoint_covers_pasted_jd(tmp_path: Path) -> None:
-    server, port = _start_server(tmp_path)
-    try:
-        result = _post(port, "/api/resume/checks", {
-            "resume_text": RESUME,
-            "jd_text": "任职要求：熟悉 Golang、Kubernetes 和分布式系统，了解高并发场景。",
-        })
-        assert result["ok"] is True
-        coverage = result["jd_coverage"]
-        assert coverage["total_terms"] > 0
-        # Golang 按别名表规范化为 go（K8s→Kubernetes 同理）。
-        assert "go" in [term["term"] for term in coverage["terms"]]
-        assert set(coverage["matched_terms"]) | set(coverage["missing_terms"]) >= {"go", "kubernetes"}
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_checks_endpoint_rejects_empty_resume(tmp_path: Path) -> None:
-    server, port = _start_server(tmp_path)
-    try:
-        result = _post(port, "/api/resume/checks", {"resume_text": "   "})
-        assert result["ok"] is False
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
 def test_jsonresume_import_via_unified_endpoint(tmp_path: Path) -> None:
     server, port = _start_server(tmp_path)
     try:
@@ -183,15 +137,14 @@ def test_jsonresume_export_via_unified_endpoint(tmp_path: Path) -> None:
         server.server_close()
 
 
-def test_frontend_exposes_local_checks_and_jsonresume() -> None:
+def test_frontend_exposes_jsonresume_and_drops_local_checks() -> None:
     static_dir = Path(__file__).parents[1] / "src" / "jat" / "dashboard" / "static"
     index = (static_dir / "index.html").read_text(encoding="utf-8")
     resume_view = (static_dir / "js" / "views" / "resume.js").read_text(encoding="utf-8")
     api_routes = (static_dir / "js" / "api.js").read_text(encoding="utf-8")
 
-    assert 'id="localChecksButton"' in index
-    assert "function runLocalChecks()" in resume_view
-    assert "DashboardApiRoutes.resumeChecks" in resume_view
-    assert 'resumeChecks: "/api/resume/checks"' in api_routes
     assert ".json" in index
     assert 'data-export-format="json"' in index
+    assert 'id="localChecksButton"' not in index
+    assert "runLocalChecks" not in resume_view
+    assert "resumeChecks" not in api_routes

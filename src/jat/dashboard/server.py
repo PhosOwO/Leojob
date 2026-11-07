@@ -32,10 +32,8 @@ from jat.company import default_catalog, normalize_company_key
 from jat.jd.categories import category_payload, regenerate_jd_categories
 from jat.jd.manual_import import import_manual_jd
 from jat.resume.category_advice import generate_category_advice
-from jat.resume.checks import run_resume_checks
 from jat.resume.studio import render_paper
-from jat.resume.jd_match import match_job_description, match_job_digests
-from jat.resume.job_digest import find_job_digest, read_job_digests
+from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
 from jat.resume.documents import ResumeDocumentError, export_resume_document, import_resume_document_full
 from jat.resume.skills import delete_skill, list_skills, save_skill
@@ -309,7 +307,7 @@ def _build_handler(
                 else:
                     self._send_json(status, result)
                 return
-            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/checks", "/api/resume/preview", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
+            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/preview", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -700,35 +698,6 @@ def _build_handler(
                     self._send_json(200, {"ok": True, "skill": skill, "skills": list_skills(Path("config/resume_skills"))})
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
-                return
-
-            if route == "/api/resume/checks":
-                try:
-                    payload = self._read_json_body()
-                    resume_text = str(payload.get("resume_text") or "")
-                    if not resume_text.strip():
-                        self._send_json(400, {"ok": False, "error": "请先上传或粘贴简历内容。"})
-                        return
-                    report = run_resume_checks(resume_text)
-                    result: dict[str, object] = {"ok": True, "report": report.to_dict()}
-                    category_id = str(payload.get("category_id") or "").strip()
-                    jd_text = str(payload.get("jd_text") or "").strip()
-                    if jd_text:
-                        # 粘贴的任意 JD：覆盖统计直接对这份文本，不依赖已分类的 JD。
-                        result["jd_coverage"] = match_job_description(jd_text, resume_text).to_dict()
-                    elif category_id and category_id != "none":
-                        categories = read_jd_categories(jd_categories_path)
-                        category = next((item for item in categories if item.id == category_id), None)
-                        if category is not None:
-                            jobs = read_job_digests(database_path)
-                            category_jobs = [job for key in category.job_keys if (job := find_job_digest(jobs, key))]
-                            if category_jobs:
-                                result["jd_coverage"] = match_job_digests(category_jobs, resume_text).to_dict()
-                    self._send_json(200, result)
-                except ValueError as exc:
-                    self._send_json(400, {"ok": False, "error": str(exc)})
-                except Exception as exc:
-                    self._send_json(500, {"ok": False, "error": str(exc)})
                 return
 
             if route == "/api/resume/preview":
