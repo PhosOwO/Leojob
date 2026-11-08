@@ -15,6 +15,10 @@ config/jd/*.md
 assets/
 .pytest/
 .venv/
+node_modules/
+src/jat/agent/runtime/node_modules/
+reports/
+tests
 *.tgz
 *.pyc
 __pycache__/

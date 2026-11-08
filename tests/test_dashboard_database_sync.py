@@ -100,6 +100,7 @@ def test_sync_database_records_original_row_write_error_and_continues(tmp_path: 
     assert rows["row-succeeds"]["official_progress"] == "新进度乙"
     assert rows["row-succeeds"]["sync_status"] == "已同步"
     assert summary.rows_updated == 1
+    assert summary.database_write_failures == 1
 
     logs = [json.loads(line) for path in diagnostics_dir.rglob("*.log") for line in path.read_text(encoding="utf-8").splitlines()]
     failure = next(event for event in logs if event["error_code"] == "sync.WRITE_FAILED")

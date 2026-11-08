@@ -12,6 +12,7 @@ from urllib import error, request
 from typing import Callable
 
 from jat.resume.llm_diagnostics import LlmInteractionLog, endpoint_metadata
+from jat.privacy import PrivacyError, assert_model_request_safe
 
 
 MAX_MODEL_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -104,6 +105,7 @@ def complete_json(
     config_path: Path | None = None,
     diagnostic_operation: str | None = None,
     thinking_mode: str | None = None,
+    privacy_purpose: str = "resume",
 ) -> dict[str, object]:
     journal = LlmInteractionLog(diagnostic_operation) if diagnostic_operation else None
     try:
@@ -134,6 +136,10 @@ def complete_json(
         }
         payload.update(_thinking_parameters(llm_config.base_url, thinking_mode))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        try:
+            assert_model_request_safe(body.decode("utf-8"), purpose=privacy_purpose)
+        except PrivacyError as exc:
+            raise ResumeLlmError(str(exc)) from None
         req = request.Request(
             f"{llm_config.base_url}/chat/completions",
             data=body,
@@ -244,6 +250,7 @@ def complete_json(
 def complete_json_stream(
     *, system_prompt: str, user_prompt: str, on_comment: Callable[[dict[str, object]], None],
     config_path: Path | None = None, thinking_mode: str | None = None,
+    privacy_purpose: str = "resume",
 ) -> tuple[dict[str, object], int, int]:
     """Read OpenAI-compatible SSE, forwarding only complete comments from its JSON content."""
     llm_config = load_llm_config(config_path)
@@ -255,6 +262,10 @@ def complete_json_stream(
         "response_format": {"type": "json_object"}, "stream": True}
     payload.update(_thinking_parameters(llm_config.base_url, thinking_mode))
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    try:
+        assert_model_request_safe(body.decode("utf-8"), purpose=privacy_purpose)
+    except PrivacyError as exc:
+        raise ResumeLlmError(str(exc)) from None
     req = request.Request(f"{llm_config.base_url}/chat/completions", data=body, headers={
         "Authorization": f"Bearer {llm_config.api_key}", "Content-Type": "application/json",
         "Accept": "text/event-stream"}, method="POST")
