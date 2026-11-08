@@ -318,8 +318,6 @@ def _thinking_parameters(base_url: str, thinking_mode: str | None) -> dict[str, 
         raise ResumeLlmError("思考模式无效，请重新选择。")
     host = (urlsplit(base_url).hostname or "").lower()
     if host != "api.deepseek.com" and not host.endswith(".deepseek.com"):
-        if thinking_mode == "non_thinking":
-            raise ResumeLlmError("当前模型服务不支持切换到非思考模式。")
         return {}
     return {"thinking": {"type": "enabled" if thinking_mode == "thinking" else "disabled"}}
 

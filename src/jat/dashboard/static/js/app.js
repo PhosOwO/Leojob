@@ -32,9 +32,13 @@
       loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败", "刷新失败", "is-error"));
     });
     resumeTab.addEventListener("click", () => showTab("resume"));
-    resumeWorkshopTab.addEventListener("click", () => {
-      showTab("resume-workshop");
+    resumeStudioTab.addEventListener("click", () => {
+      showTab("resume-studio");
       if (typeof syncStudioZoom === "function") syncStudioZoom();
+    });
+    resumeWorkshopTab.addEventListener("click", () => {
+      showTab("resume-workshop-home");
+      if (activeDashboardTab === "resume-workshop" && typeof syncStudioZoom === "function") syncStudioZoom();
     });
     capturePreviewTab.addEventListener("click", () => showTab("capture-preview"));
     document.addEventListener("visibilitychange", () => {
@@ -132,14 +136,21 @@
     resumeCategorySelect.addEventListener("change", () => {
       if (activeResumeAnalysisController) return;
       activeCategoryId = resumeCategorySelect.value;
+      resumeCategorySelect.blur();
+      resumeTargetSummary.setAttribute("aria-expanded", "false");
+      resumeTargetPopover.hidden = true;
       activeAnchorId = ""; activeCommentId = "";
       renderCachedAdvice();
     });
     resumeSkillSelect.addEventListener("change", updateAnalysisModeLabel);
     resumeThinkingMode.addEventListener("change", () => {
       if (activeResumeAnalysisController) return;
+      resumeThinkingMode.blur();
       try { localStorage.setItem("resumeThinkingMode", resumeThinkingMode.value); } catch (_) {}
     });
+    resumeThinkingMode.addEventListener("pointerdown", () => resumeThinkingMode.classList.add("is-pointer-focused"));
+    resumeThinkingMode.addEventListener("keydown", () => resumeThinkingMode.classList.remove("is-pointer-focused"));
+    resumeThinkingMode.addEventListener("blur", () => resumeThinkingMode.classList.remove("is-pointer-focused"));
     analysisModeSummary.addEventListener("click", () => {
       if (activeResumeAnalysisController) return;
       const expanded = analysisModeSummary.getAttribute("aria-expanded") === "true";
@@ -147,7 +158,17 @@
       analysisModePopover.hidden = expanded;
       if (expanded) resumeSkillHelp.hidden = true;
     });
+    resumeTargetSummary.addEventListener("click", () => {
+      if (activeResumeAnalysisController) return;
+      const expanded = resumeTargetSummary.getAttribute("aria-expanded") === "true";
+      resumeTargetSummary.setAttribute("aria-expanded", String(!expanded));
+      resumeTargetPopover.hidden = expanded;
+    });
     document.addEventListener("click", event => {
+      if (!event.target.closest(".resume-target-control")) {
+        resumeTargetSummary.setAttribute("aria-expanded", "false");
+        resumeTargetPopover.hidden = true;
+      }
       if (!event.target.closest(".analysis-mode-control")) {
         analysisModeSummary.setAttribute("aria-expanded", "false");
         analysisModePopover.hidden = true;
@@ -160,14 +181,18 @@
     });
     document.addEventListener("keydown", event => {
       if (event.key === "Escape") {
+        const wasTargetOpen = resumeTargetSummary.getAttribute("aria-expanded") === "true";
         const wasAnalysisModeOpen = analysisModeSummary.getAttribute("aria-expanded") === "true";
         const wasExportOpen = exportResumeButton.getAttribute("aria-expanded") === "true";
         analysisModeSummary.setAttribute("aria-expanded", "false");
         analysisModePopover.hidden = true;
+        resumeTargetSummary.setAttribute("aria-expanded", "false");
+        resumeTargetPopover.hidden = true;
         resumeSkillHelp.hidden = true;
         exportResumeButton.setAttribute("aria-expanded", "false");
         resumeExportMenu.hidden = true;
-        if (wasAnalysisModeOpen) analysisModeSummary.focus();
+        if (wasTargetOpen) resumeTargetSummary.focus();
+        else if (wasAnalysisModeOpen) analysisModeSummary.focus();
         else if (wasExportOpen && !exportResumeButton.disabled) exportResumeButton.focus();
       }
     });
@@ -186,6 +211,56 @@
     uploadResumeButton.addEventListener("click", () => {
       resumeFile.click();
     });
+    savedResumeSelect.addEventListener("change", () => {
+      const selectedId = savedResumeSelect.value;
+      savedResumeSelect.blur();
+      if (!selectedId) return;
+      let doc = null;
+      try {
+        const stored = JSON.parse(localStorage.getItem("jat.resumeStudio.docs.v2") || "null");
+        doc = stored?.items?.find(item => String(item.id) === selectedId) || null;
+      } catch (_) {}
+      if (!doc || typeof doc.markdown !== "string" || !doc.markdown.trim()) {
+        refreshSavedResumeOptions();
+        setStatus("这份简历暂不可用，请重新选择。", "读取失败", "is-error");
+        return;
+      }
+      activeResumeAnalysisController?.abort();
+      activeResumeAnalysisController = null;
+      resumeImportSequence += 1;
+      resumeFile.value = "";
+      uploadedResumeText = doc.markdown;
+      currentResumeMarkdown = doc.markdown;
+      originalResumeDocxBase64 = "";
+      originalResumeFormat = "md";
+      wordRewriteOperations = [];
+      currentResumeAnnotationMap = null;
+      currentResumeByAnchor = {};
+      resumeUndo = [];
+      adviceCache = {};
+      resumeSourceEditor.hidden = true;
+      resumeSourceTextarea.value = "";
+      resumeSourceTextarea.disabled = false;
+      adviceOutput.replaceChildren();
+      adviceOutput.hidden = true;
+      cancelAdviceButton.hidden = true;
+      uploadResumeButton.disabled = false;
+      resumeFileName.textContent = doc.name || "我的简历";
+      resumeFileName.title = resumeFileName.textContent;
+      renderResumeReadyView();
+      const hasResume = Boolean(currentResumeMarkdown.trim());
+      generateAdviceButton.disabled = !hasResume;
+      exportResumeButton.disabled = !hasResume;
+      resumeCategorySelect.disabled = jdCategories.length === 0;
+      resumeTargetSummary.disabled = false;
+      resumeTargetSummary.setAttribute("aria-expanded", "false");
+      resumeTargetPopover.hidden = true;
+      resumeThinkingMode.disabled = false;
+      resumeSkillSelect.disabled = false;
+      analysisModeSummary.disabled = false;
+      refreshCategoriesButton.disabled = false;
+      setStatus(`已载入「${resumeFileName.textContent}」`, "已载入", "is-success");
+    });
     generateAdviceButton.addEventListener("click", generateAdvice);
     cancelAdviceButton.addEventListener("click", () => activeResumeAnalysisController?.abort());
     deleteResumeButton.addEventListener("click", () => {
@@ -202,20 +277,26 @@
       resumeUndo = [];
       adviceCache = {};
       resumeFile.value = "";
+      savedResumeSelect.value = "";
       resumeFileName.textContent = "未选择文件";
       resumeFileName.title = "未选择简历";
       resumeSourceEditor.hidden = true;
+      resumeSourceTextarea.disabled = false;
       resumeReadyView.replaceChildren();
       resumeReadyView.hidden = true;
       resumeEmptyState.hidden = false;
       adviceOutput.replaceChildren();
       adviceOutput.hidden = true;
       generateAdviceButton.disabled = true;
-      editResumeMarkdownButton.disabled = true;
+      saveResumeMarkdownButton.disabled = true;
+      cancelResumeMarkdownButton.disabled = true;
       exportResumeButton.disabled = true;
       uploadResumeButton.disabled = false;
       cancelAdviceButton.hidden = true;
       resumeCategorySelect.disabled = jdCategories.length === 0;
+      resumeTargetSummary.disabled = false;
+      resumeTargetSummary.setAttribute("aria-expanded", "false");
+      resumeTargetPopover.hidden = true;
       resumeThinkingMode.disabled = false;
       resumeSkillSelect.disabled = false;
       analysisModeSummary.disabled = false;
@@ -228,7 +309,6 @@
       const importSequence = ++resumeImportSequence;
       uploadResumeButton.disabled = true;
       generateAdviceButton.disabled = true;
-      editResumeMarkdownButton.disabled = true;
       exportResumeButton.disabled = true;
       setStatus("正在读取简历……", "读取中", "");
       try {
@@ -253,12 +333,11 @@
         adviceCache = {};
         adviceOutput.replaceChildren();
         adviceOutput.hidden = true;
-        resumeSourceEditor.hidden = true;
+        savedResumeSelect.value = "";
         resumeFileName.textContent = file.name;
         resumeFileName.title = file.name;
         renderResumeReadyView();
         generateAdviceButton.disabled = !currentResumeMarkdown.trim();
-        editResumeMarkdownButton.disabled = !currentResumeMarkdown.trim();
         exportResumeButton.disabled = !currentResumeMarkdown.trim();
         setStatus(`上传完成，已读取 ${file.name}`, "已读取", "is-success");
       } catch (error) {
@@ -271,29 +350,34 @@
           uploadResumeButton.disabled = false;
           const hasResume = Boolean(currentResumeMarkdown.trim());
           generateAdviceButton.disabled = !hasResume || Boolean(activeResumeAnalysisController);
-          editResumeMarkdownButton.disabled = !hasResume || Boolean(activeResumeAnalysisController);
           exportResumeButton.disabled = !hasResume;
         }
       }
     });
-    editResumeMarkdownButton.addEventListener("click", () => {
-      if (!currentResumeMarkdown && uploadedResumeText) currentResumeMarkdown = uploadedResumeText;
-      resumeSourceTextarea.value = currentResumeMarkdown;
-      resumeReadyView.hidden = true;
-      adviceOutput.hidden = true;
-      resumeSourceEditor.hidden = false;
-      generateAdviceButton.disabled = true;
-      resumeSourceTextarea.focus();
-    });
     cancelResumeMarkdownButton.addEventListener("click", () => {
-      resumeSourceEditor.hidden = true;
-      generateAdviceButton.disabled = !currentResumeMarkdown.trim();
+      resumeSourceTextarea.value = currentResumeMarkdown;
+      saveResumeMarkdownButton.disabled = true;
+      cancelResumeMarkdownButton.disabled = true;
+      generateAdviceButton.disabled = !currentResumeMarkdown.trim() || Boolean(activeResumeAnalysisController);
+      exportResumeButton.disabled = !currentResumeMarkdown.trim();
       renderCachedAdvice();
+    });
+    resumeSourceTextarea.addEventListener("input", () => {
+      const changed = resumeSourceTextarea.value !== currentResumeMarkdown;
+      saveResumeMarkdownButton.disabled = !changed;
+      cancelResumeMarkdownButton.disabled = !changed;
+      generateAdviceButton.disabled = changed || !currentResumeMarkdown.trim() || Boolean(activeResumeAnalysisController);
+      exportResumeButton.disabled = changed || !currentResumeMarkdown.trim();
+      if (changed) {
+        adviceOutput.replaceChildren();
+        adviceOutput.hidden = true;
+      }
     });
     saveResumeMarkdownButton.addEventListener("click", () => {
       const updated = resumeSourceTextarea.value;
       if (updated === currentResumeMarkdown) {
-        resumeSourceEditor.hidden = true;
+        saveResumeMarkdownButton.disabled = true;
+        cancelResumeMarkdownButton.disabled = true;
         generateAdviceButton.disabled = !currentResumeMarkdown.trim();
         renderCachedAdvice();
         return;
@@ -305,11 +389,12 @@
         cached.advice.source_markdown = updated;
         for (const comment of cached.advice.comments || []) if (comment.status === "pending") comment.status = "stale";
       }
-      resumeSourceEditor.hidden = true;
+      saveResumeMarkdownButton.disabled = true;
+      cancelResumeMarkdownButton.disabled = true;
       generateAdviceButton.disabled = !currentResumeMarkdown.trim();
       const cached = adviceCache[activeCategoryId];
       if (cached) renderAdvice(cached.advice);
-      else renderResumeReadyView();
+      else { adviceOutput.replaceChildren(); adviceOutput.hidden = true; }
       setStatus("简历文本已更新，请重新分析后再应用建议。", "需重新分析", "is-warning");
     });
     exportResumeButton.addEventListener("click", () => {

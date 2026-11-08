@@ -12,6 +12,8 @@
     const progressTab = document.querySelector("#progressTab");
     const resumeTab = document.querySelector("#resumeTab");
     const resumeWorkshopTab = document.querySelector("#resumeWorkshopTab");
+    const resumeStudioTab = document.querySelector("#resumeStudioTab");
+    const resumeWorkshopSidebar = document.querySelector("#resumeWorkshopSidebar");
     const capturePreviewTab = document.querySelector("#capturePreviewTab");
     const progressPanel = document.querySelector("#progressPanel");
     const opportunitiesPanel = document.querySelector("#opportunitiesPanel");
@@ -69,10 +71,13 @@
     const refreshCategoriesButton = document.querySelector("#refreshCategoriesButton");
     const resumeCategoryCount = document.querySelector("#resumeCategoryCount");
     const resumeCategorySelect = document.querySelector("#resumeCategorySelect");
+    const resumeTargetSummary = document.querySelector("#resumeTargetSummary");
+    const resumeTargetPopover = document.querySelector("#resumeTargetPopover");
     const analysisModeSummary = document.querySelector("#analysisModeSummary");
     const analysisModePopover = document.querySelector("#analysisModePopover");
     const resumeFile = document.querySelector("#resumeFile");
     const resumeFileName = document.querySelector("#resumeFileName");
+    const savedResumeSelect = document.querySelector("#savedResumeSelect");
     const uploadResumeButton = document.querySelector("#uploadResumeButton");
     const generateAdviceButton = document.querySelector("#generateAdviceButton");
     const cancelAdviceButton = document.querySelector("#cancelAdviceButton");
@@ -80,7 +85,6 @@
     let resumeImportSequence = 0;
     let categoryRefreshPending = false;
     const deleteResumeButton = document.querySelector("#deleteResumeButton");
-    const editResumeMarkdownButton = document.querySelector("#editResumeMarkdownButton");
     const exportResumeButton = document.querySelector("#exportResumeButton");
     const resumeExportMenu = document.querySelector("#resumeExportMenu");
     const resumeSourceEditor = document.querySelector("#resumeSourceEditor");
@@ -92,7 +96,12 @@
     const resumeThinkingMode = document.querySelector("#resumeThinkingMode");
     try {
       const savedThinkingMode = localStorage.getItem("resumeThinkingMode");
-      if (["thinking", "non_thinking"].includes(savedThinkingMode)) resumeThinkingMode.value = savedThinkingMode;
+      if (["thinking", "non_thinking"].includes(savedThinkingMode)) {
+        // Earlier builds displayed each label against the opposite request value.
+        const correctedMode = savedThinkingMode === "thinking" ? "non_thinking" : "thinking";
+        resumeThinkingMode.value = correctedMode;
+        if (correctedMode !== savedThinkingMode) localStorage.setItem("resumeThinkingMode", correctedMode);
+      }
     } catch (_) {}
     const resumeSkillDefault = document.querySelector("#resumeSkillDefault");
     const importSkillButton = document.querySelector("#importSkillButton");
@@ -130,6 +139,8 @@
     let focusedApplicationCompany = "";
     let applicationFilterSnapshot = null;
     let activeDashboardTab = "progress";
+    const RESUME_WORKSHOP_LAST_PAGE_KEY = "jat.resumeWorkshop.lastPage.v1";
+    const RESUME_STUDIO_DOCS_KEY = "jat.resumeStudio.docs.v2";
     let lastSyncAt = "";
     let applicationEventCursor = 0;
     let applicationEvents = null;
@@ -149,23 +160,37 @@
     let statusFocused = false;
 
     function showTab(name) {
+      if (name === "resume-workshop-home") {
+        try {
+          name = localStorage.getItem(RESUME_WORKSHOP_LAST_PAGE_KEY) === "resume" ? "resume" : "resume-workshop";
+        } catch (_) { name = "resume-workshop"; }
+      } else if (name === "resume-studio") name = "resume-workshop";
       activeDashboardTab = name;
       document.body.dataset.activeTab = name;
       const showingProgress = name === "progress";
       const showingResume = name === "resume";
       const showingCapturePreview = name === "capture-preview";
-      const progressSidebar = document.querySelector(".progress-sidebar");
-      const resumeSidebar = document.querySelector("#resumeSidebar");
-      if (progressSidebar) progressSidebar.hidden = !showingProgress;
-      if (resumeSidebar) resumeSidebar.hidden = !showingResume;
-      progressTab.setAttribute("aria-selected", String(showingProgress));
-      resumeTab.setAttribute("aria-selected", String(showingResume));
-      resumeWorkshopTab.setAttribute("aria-selected", String(name === "resume-workshop"));
-      capturePreviewTab.setAttribute("aria-selected", String(showingCapturePreview));
+      if (showingResume) refreshSavedResumeOptions();
       progressPanel.hidden = !showingProgress;
       resumePanel.hidden = !showingResume;
       resumeWorkshopPanel.hidden = name !== "resume-workshop";
       capturePreviewPanel.hidden = !showingCapturePreview;
+      const progressSidebar = document.querySelector(".progress-sidebar:not(.resume-workshop-sidebar)");
+      if (progressSidebar) progressSidebar.hidden = !showingProgress;
+      if (resumeWorkshopSidebar) resumeWorkshopSidebar.hidden = !(showingResume || name === "resume-workshop");
+      if (!showingResume) {
+        resumeTargetSummary.setAttribute("aria-expanded", "false");
+        resumeTargetPopover.hidden = true;
+      }
+      progressTab.setAttribute("aria-selected", String(showingProgress));
+      resumeTab.removeAttribute("aria-selected");
+      resumeStudioTab.setAttribute("aria-current", name === "resume-workshop" ? "page" : "false");
+      resumeTab.setAttribute("aria-current", showingResume ? "page" : "false");
+      resumeWorkshopTab.setAttribute("aria-selected", String(showingResume || name === "resume-workshop"));
+      capturePreviewTab.setAttribute("aria-selected", String(showingCapturePreview));
+      if (showingResume || name === "resume-workshop") {
+        try { localStorage.setItem(RESUME_WORKSHOP_LAST_PAGE_KEY, name); } catch (_) {}
+      }
       button.hidden = !showingProgress;
       if (showingProgress) {
         showWorkspace(opportunitiesPanel.hidden ? "applications" : "opportunities");
@@ -177,6 +202,29 @@
         });
         stopApplicationEvents();
       }
+    }
+
+    function refreshSavedResumeOptions() {
+      if (!savedResumeSelect) return;
+      const selectedId = savedResumeSelect.value;
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "选择已有简历";
+      savedResumeSelect.replaceChildren(placeholder);
+      let items = [];
+      try {
+        const stored = JSON.parse(localStorage.getItem(RESUME_STUDIO_DOCS_KEY) || "null");
+        if (Array.isArray(stored?.items)) items = stored.items;
+      } catch (_) {}
+      const resumes = items.filter(item => item && item.id && typeof item.markdown === "string" && item.markdown.trim());
+      for (const item of resumes) {
+        const option = document.createElement("option");
+        option.value = String(item.id);
+        option.textContent = String(item.name || "未命名简历");
+        savedResumeSelect.add(option);
+      }
+      savedResumeSelect.disabled = resumes.length === 0;
+      savedResumeSelect.value = resumes.some(item => String(item.id) === selectedId) ? selectedId : "";
     }
 
     function showWorkspace(name) {

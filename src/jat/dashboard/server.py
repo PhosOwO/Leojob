@@ -662,7 +662,7 @@ def _build_handler(
                         llm_config_path=llm_config_path,
                         custom_skill=skill_content,
                         on_comment=(lambda item: send_event("comment", {"comment": item})) if streaming else None,
-                        thinking_mode=str(payload.get("thinking_mode") or "thinking"),
+                        thinking_mode=str(payload.get("thinking_mode") or "non_thinking"),
                     )
                     if streaming:
                         send_event("complete", {"ok": True, **result})

@@ -23,8 +23,6 @@
         <nav class="view-tabs" role="tablist" aria-label="Dashboard 视图">
           <button id="progressTab" class="view-tab" type="button" role="tab" aria-selected="true"
             aria-controls="progressPanel">投递进度</button>
-          <button id="resumeTab" class="view-tab" type="button" role="tab" aria-selected="false"
-            aria-controls="resumePanel">简历分析</button>
           <button id="resumeWorkshopTab" class="view-tab" type="button" role="tab" aria-selected="false"
             aria-controls="resumeWorkshopPanel">简历工坊</button>
           <button id="capturePreviewTab" class="view-tab" type="button" role="tab" aria-selected="false"
@@ -61,34 +59,27 @@
           </section>
         </div>
       </aside>
-      <section id="resumeSidebar" class="resume-sidebar" aria-label="简历分析导航" hidden>
-        <div class="resume-sidebar-heading">
-          <h2>分析目标</h2>
-          <span class="resume-target-chip"><i aria-hidden="true"></i>岗位匹配</span>
+      <aside id="resumeWorkshopSidebar" class="progress-sidebar resume-workshop-sidebar" aria-label="简历工坊导航" hidden>
+        <div class="feed-side-card feed-sidebar-groups">
+          <section class="sidebar-group">
+            <button id="resumeStudioTab" class="sidebar-group-toggle" type="button" aria-current="false"
+              aria-controls="resumeWorkshopPanel">我的简历</button>
+          </section>
+          <section class="sidebar-group">
+            <button id="resumeTab" class="sidebar-group-toggle" type="button" aria-current="false"
+              aria-controls="resumePanel">简历分析</button>
+          </section>
         </div>
-        <div class="resume-target-field">
-          <label for="resumeCategorySelect" class="resume-control-label">选择投递岗位</label>
-          <div class="resume-target-controls">
-            <select id="resumeCategorySelect" class="resume-category-select" aria-label="选择投递岗位"></select>
-            <button id="refreshCategoriesButton" type="button" title="刷新岗位分类" aria-label="刷新岗位分类">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
-                  stroke-linejoin="round" />
-                <path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span class="visually-hidden">刷新岗位</span>
-            </button>
-          </div>
-          <small class="resume-target-note">选择已有岗位描述的分类，分析会围绕该目标展开。</small>
-        </div>
-      </section>
+      </aside>
       <div class="sidebar-settings">
         <button id="settingsButton" class="settings-button" type="button" aria-label="设置" title="设置">
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="6.5"></circle>
             <circle cx="12" cy="12" r="3"></circle>
-            <path d="M12 1.6v4M12 18.4v4M1.6 12h4M18.4 12h4M4.55 4.55 7.4 7.4M16.6 16.6l2.85 2.85M19.45 4.55 16.6 7.4M7.4 16.6l-2.85 2.85"></path>
+            <path
+              d="M12 1.6v4M12 18.4v4M1.6 12h4M18.4 12h4M4.55 4.55 7.4 7.4M16.6 16.6l2.85 2.85M19.45 4.55 16.6 7.4M7.4 16.6l-2.85 2.85">
+            </path>
           </svg>
         </button>
       </div>
@@ -260,16 +251,22 @@
               <h4 id="llmSettingsTitle">模型服务</h4>
               <span id="llmSettingsStatus" class="api-settings-status">读取中</span>
             </div>
-            <label>服务地址<input id="llmBaseUrl" type="url" autocomplete="url" placeholder="https://api.openai.com/v1"></label>
+            <label>服务地址<input id="llmBaseUrl" type="url" autocomplete="url"
+                placeholder="https://api.openai.com/v1"></label>
             <label>模型名称<input id="llmModel" type="text" autocomplete="off" placeholder="模型名称"></label>
             <label>API Key
-              <span class="api-secret-field"><input id="llmApiKey" type="password" autocomplete="new-password" placeholder="未配置"><button type="button" data-toggle-secret="llmApiKey" aria-pressed="false">显示</button></span>
+              <span class="api-secret-field"><input id="llmApiKey" type="password" autocomplete="new-password"
+                  placeholder="未配置"><button type="button" data-toggle-secret="llmApiKey"
+                  aria-pressed="false">显示</button></span>
             </label>
             <details class="api-settings-advanced">
               <summary>高级设置</summary>
               <label>超时（秒）<input id="llmTimeout" type="number" min="1" max="600" value="60"></label>
             </details>
-            <div class="api-settings-actions"><span id="llmSettingsMessage" role="status"></span><div class="api-settings-buttons"><button id="testLlmSettings" type="button">测试连接</button><button id="saveLlmSettings" type="button">保存</button></div></div>
+            <div class="api-settings-actions"><span id="llmSettingsMessage" role="status"></span>
+              <div class="api-settings-buttons"><button id="testLlmSettings" type="button">测试连接</button><button
+                  id="saveLlmSettings" type="button">保存</button></div>
+            </div>
           </section>
           <section class="api-settings-section" aria-labelledby="tencentSettingsTitle">
             <div class="api-settings-section-heading">
@@ -277,12 +274,19 @@
               <span id="tencentSettingsStatus" class="api-settings-status">读取中</span>
             </div>
             <label>访问令牌
-              <span class="api-secret-field"><input id="tencentDocsToken" type="password" autocomplete="new-password" placeholder="未配置"><button type="button" data-toggle-secret="tencentDocsToken" aria-pressed="false">显示</button></span>
+              <span class="api-secret-field"><input id="tencentDocsToken" type="password" autocomplete="new-password"
+                  placeholder="未配置"><button type="button" data-toggle-secret="tencentDocsToken"
+                  aria-pressed="false">显示</button></span>
             </label>
-            <div class="api-settings-actions"><span id="tencentSettingsMessage" role="status"></span><div class="api-settings-buttons"><button id="testTencentSettings" type="button">测试连接</button><button id="saveTencentSettings" type="button">保存</button></div></div>
+            <div class="api-settings-actions"><span id="tencentSettingsMessage" role="status"></span>
+              <div class="api-settings-buttons"><button id="testTencentSettings" type="button">测试连接</button><button
+                  id="saveTencentSettings" type="button">保存</button></div>
+            </div>
           </section>
           <section class="api-settings-section" aria-labelledby="connectionSettingsTitle">
-            <div class="api-settings-section-heading"><h4 id="connectionSettingsTitle">连接状态</h4></div>
+            <div class="api-settings-section-heading">
+              <h4 id="connectionSettingsTitle">连接状态</h4>
+            </div>
             <div class="api-connection-row"><span>进度同步</span><span id="progressConnectionStatus">读取中</span></div>
             <div class="api-connection-row"><span>浏览器插件</span><span id="captureExtensionStatus">检查中</span></div>
           </section>
@@ -292,9 +296,8 @@
         <div class="panel-header">
           <div class="resume-page-heading">
             <h2>简历分析</h2>
-            <p class="resume-page-description">围绕目标岗位梳理经历，让每一条改动都有依据。</p>
+            <p class="resume-page-description">围绕目标岗位梳理经历，每一条改动都有依据</p>
           </div>
-          <span class="resume-privacy-note"><span aria-hidden="true">✓</span>简历内容仅暂存在当前页面</span>
         </div>
         <div class="resume-body">
           <section class="resume-main">
@@ -312,10 +315,10 @@
                     </svg></span>
                   <span class="resume-control-label">简历</span>
                   <span id="resumeFileName" class="resume-file-name" title="未选择简历">未选择简历</span>
+                  <select id="savedResumeSelect" class="resume-saved-select" aria-label="选择已保存的简历">
+                    <option value="">选择已有简历</option>
+                  </select>
                   <button id="uploadResumeButton" type="button">上传简历</button>
-                </div>
-                <div class="resume-toolbar">
-                  <button id="editResumeMarkdownButton" type="button" disabled>编辑文本</button>
                   <div class="resume-export-control">
                     <button id="exportResumeButton" class="resume-export-toggle" type="button" aria-haspopup="menu"
                       aria-expanded="false" aria-controls="resumeExportMenu" disabled>导出</button>
@@ -328,31 +331,54 @@
                     </div>
                   </div>
                 </div>
-                <div class="analysis-mode-control">
-                  <button id="analysisModeSummary" class="analysis-mode-toggle" type="button" aria-expanded="false"
-                    aria-controls="analysisModePopover">分析模式 · 默认策略</button>
-                  <div id="analysisModePopover" class="analysis-mode-popover" hidden>
-                    <div class="skill-controls">
-                      <label>自定义 Skill（可多选）<select id="resumeSkillSelect" multiple size="3" hidden></select></label>
-                      <span id="resumeSkillDefault" class="skill-default-label">使用内置默认策略</span>
+                <div class="resume-toolbar">
+                  <div class="resume-target-control">
+                    <button id="resumeTargetSummary" class="resume-target-toggle" type="button" aria-expanded="false"
+                      aria-controls="resumeTargetPopover">分析目标</button>
+                    <div id="resumeTargetPopover" class="resume-target-popover" hidden>
+                      <div class="resume-target-field">
+                        <label for="resumeCategorySelect" class="resume-control-label">选择投递岗位</label>
+                        <div class="resume-target-controls">
+                          <select id="resumeCategorySelect" class="resume-category-select" aria-label="选择投递岗位"></select>
+                          <button id="refreshCategoriesButton" type="button" title="刷新岗位分类" aria-label="刷新岗位分类">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.8"
+                                stroke-linecap="round" stroke-linejoin="round" />
+                              <path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2" stroke="currentColor"
+                                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <span class="visually-hidden">刷新岗位</span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <details class="skill-manager">
-                      <summary>管理自定义评审 Skill</summary>
-                      <button id="importSkillButton" type="button" title="支持单个 Markdown 文件，不包含 references 目录。">导入
-                        Markdown Skill</button>
-                      <input id="skillFile" type="file" accept=".md,text/markdown,text/plain" hidden>
-                      <p id="resumeSkillHelp" class="resume-file-name" hidden></p>
-                      <div id="resumeSkillList" class="skill-list"></div>
-                    </details>
                   </div>
+                  <div class="analysis-mode-control">
+                    <button id="analysisModeSummary" class="analysis-mode-toggle" type="button" aria-expanded="false"
+                      aria-controls="analysisModePopover">分析模式</button>
+                    <div id="analysisModePopover" class="analysis-mode-popover" hidden>
+                      <div class="skill-controls">
+                        <label>自定义 Skill<select id="resumeSkillSelect" multiple size="3" hidden></select></label>
+                        <span id="resumeSkillDefault" class="skill-default-label"> 默认使用内置策略</span>
+                      </div>
+                      <details class="skill-manager">
+                        <summary>上传自定义 Skill</summary>
+                        <button id="importSkillButton" type="button" title="支持单个 Markdown 文件，不包含 references 目录。">导入
+                          Markdown Skill</button>
+                        <input id="skillFile" type="file" accept=".md,text/markdown,text/plain" hidden>
+                        <p id="resumeSkillHelp" class="resume-file-name" hidden></p>
+                        <div id="resumeSkillList" class="skill-list"></div>
+                      </details>
+                    </div>
+                  </div>
+                  <select id="resumeThinkingMode" class="resume-thinking-mode" aria-label="模型思考模式" title="选择模型是否进行思考">
+                    <option value="non_thinking">普通模式</option>
+                    <option value="thinking">思考模式</option>
+                  </select>
+                  <button id="generateAdviceButton" type="button" disabled>开始分析</button>
+                  <button id="cancelAdviceButton" type="button" hidden>取消分析</button>
+                  <button id="deleteResumeButton" type="button">重置</button>
                 </div>
-                <select id="resumeThinkingMode" class="resume-thinking-mode" aria-label="模型思考模式" title="选择模型是否进行思考">
-                  <option value="thinking">思考模式</option>
-                  <option value="non_thinking">普通模式</option>
-                </select>
-                <button id="generateAdviceButton" type="button" disabled>开始分析</button>
-                <button id="cancelAdviceButton" type="button" hidden>取消分析</button>
-                <button id="deleteResumeButton" type="button">重置</button>
               </div>
             </div>
             <section id="resumeEmptyState" class="resume-empty-state" aria-label="简历导入">
@@ -363,19 +389,18 @@
                   <path d="M13 4v5h5M8 13h7M8 16h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
                 </svg>
               </span>
-              <h3>先上传一份简历</h3>
-              <p>读取完成后，简历正文会自动展开。确认内容和岗位目标后，再开始 AI 分析。</p>
-              <small>支持 DOC、DOCX、Markdown 和 TXT</small>
+              <h3>选择或上传一份简历</h3>
+              <p>载入后可直接编辑正文，保存修改后即可开始分析。</p>
+              <small>支持 DOC、DOCX、PDF、Markdown、TXT 和 JSON</small>
             </section>
             <section id="resumeReadyView" class="resume-ready-view" aria-label="简历正文预览" hidden></section>
             <div id="resumeSourceEditor" class="resume-source-editor" hidden>
-              <label for="resumeSourceTextarea">简历可编辑内容</label>
+              <label for="resumeSourceTextarea">简历正文</label>
               <textarea id="resumeSourceTextarea" spellcheck="false"></textarea>
               <div class="resume-source-editor-actions">
-                <button id="saveResumeMarkdownButton" type="button">保存当前文本</button>
-                <button id="cancelResumeMarkdownButton" type="button">取消</button>
+                <button id="saveResumeMarkdownButton" type="button" disabled>保存修改</button>
+                <button id="cancelResumeMarkdownButton" type="button" disabled>还原</button>
               </div>
-              <small>Word 内容会转换为可编辑文本；保存后可重新分析，并可导出为 DOC、DOCX、Markdown 或 PDF。</small>
             </div>
             <div id="adviceOutput" class="advice-sections"></div>
           </section>
@@ -385,37 +410,36 @@
       <section id="resumeWorkshopPanel" class="dashboard-panel tab-panel" aria-labelledby="resumeWorkshopTab"
         role="tabpanel" hidden>
         <div class="rs-header">
-          <div class="rs-brand">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M7 3.8h6l4.5 4.5v11.9H7a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" />
-              <path d="M13 4v5h5M8.5 13h7M8.5 16.5h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-            </svg>
-            <span>简历工坊<small>选模板 · 填内容 · 调排版</small></span>
-          </div>
           <div class="rs-doc-switch">
-            <input id="studioDocName" class="rs-document-name" aria-label="简历名称" maxlength="40">
-            <button id="studioDocToggle" class="rs-doc-toggle" aria-label="我的简历" aria-expanded="false">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <small id="studioDocCount">1</small>
+            <button id="studioDocToggle" class="rs-doc-toggle" aria-label="管理简历" aria-expanded="false">
+              <span>管理简历</span>
+              <small id="studioDocCount" class="rs-doc-count">1</small>
             </button>
+            <input id="studioDocName" class="rs-document-name" aria-label="简历名称" maxlength="40">
             <div id="studioDocMenu" class="rs-doc-menu" role="menu" aria-label="我的简历" hidden>
-              <div class="rs-doc-menu-head">我的简历（<span id="studioDocMenuCount">1</span>）</div>
-              <div id="studioDocList" class="rs-doc-list"></div>
-              <div class="rs-doc-actions">
-                <button id="studioNewButton" type="button">新建</button>
-                <button id="studioCopyButton" type="button">复制</button>
-                <button id="studioDeleteButton" type="button" class="danger">删除</button>
+              <div class="rs-doc-menu-head">
+                <span>我的简历（<span id="studioDocMenuCount">1</span>）</span>
+                <button id="studioNewButton" type="button" class="rs-doc-new-button">＋ 新建</button>
               </div>
+              <div id="studioDocList" class="rs-doc-list"></div>
             </div>
           </div>
-          <span id="studioSavedState" class="rs-save-state" role="status">已保存到本机</span>
           <div class="rs-header-actions">
             <button id="studioUndoButton" class="rs-icon-button" title="撤销 Ctrl+Z" aria-label="撤销" disabled>
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 14 4 9l5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10a6 6 0 0 1 0 12h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M9 14 4 9l5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                  stroke-linejoin="round" />
+                <path d="M4 9h10a6 6 0 0 1 0 12h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
             </button>
             <button id="studioRedoButton" class="rs-icon-button" title="重做 Ctrl+Shift+Z" aria-label="重做" disabled>
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m15 14 5-5-5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 9H10a6 6 0 0 0 0 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m15 14 5-5-5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                  stroke-linejoin="round" />
+                <path d="M20 9H10a6 6 0 0 0 0 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
             </button>
+            <span id="studioSavedState" class="rs-save-state" role="status">已保存</span>
             <button id="studioEditorToggle" type="button" class="rs-icon-button rs-toggle-button" title="收起 / 展开编辑区"
               aria-label="编辑区" aria-pressed="true">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -424,8 +448,8 @@
               </svg>
               <span class="rs-button-label">编辑区</span>
             </button>
-            <button id="studioLibraryToggle" type="button" class="rs-icon-button rs-toggle-button"
-              title="收起 / 展开简历样式" aria-label="简历样式" aria-expanded="true" aria-controls="studioLibrary">
+            <button id="studioLibraryToggle" type="button" class="rs-icon-button rs-toggle-button" title="收起 / 展开简历样式"
+              aria-label="简历样式" aria-expanded="true" aria-controls="studioLibrary">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="m12 3 9 5-9 5-9-5 9-5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
                 <path d="m3 12 9 5 9-5M3 16l9 5 9-5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
@@ -434,17 +458,25 @@
             </button>
             <div class="rs-file-wrap">
               <button id="studioFileMenuButton" type="button" aria-expanded="false">文件
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round" />
+                </svg>
               </button>
               <div id="studioFileMenu" class="rs-file-menu" hidden>
                 <button id="studioBackupButton" type="button">下载可编辑备份</button>
                 <button id="studioExportMdButton" type="button">导出 Markdown</button>
                 <button id="studioImportFileButton" type="button">导入备份 / Markdown</button>
-                <input id="studioFile" type="file" accept=".md,.json,.txt,text/plain,text/markdown,application/json" hidden>
+                <input id="studioFile" type="file" accept=".md,.json,.txt,text/plain,text/markdown,application/json"
+                  hidden>
               </div>
             </div>
             <button id="studioPrintButton" type="button" class="rs-primary" disabled>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 16v3h14v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 4v10m0 0 4-4m-4 4-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                  stroke-linejoin="round" />
+                <path d="M5 16v3h14v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
               打印 / PDF
             </button>
           </div>
@@ -454,18 +486,21 @@
             <div class="rs-editor-heading">
               <div class="rs-mode-tabs" role="tablist" aria-label="编辑方式">
                 <button id="studioModeSimple" type="button" role="tab" aria-selected="true">简单编辑</button>
-                <button id="studioModeMarkdown" type="button" role="tab" aria-selected="false">Markdown <span>.md</span></button>
+                <button id="studioModeMarkdown" type="button" role="tab" aria-selected="false">Markdown
+                  <span>.md</span></button>
               </div>
             </div>
             <div class="rs-editor-hint" id="studioEditorHint">直接输入 · 选中文字设置格式 · 拖动行首图标排序</div>
             <div id="studioSimpleEditor" class="rs-simple-editor" aria-label="简历内容编辑"></div>
-            <textarea id="studioMarkdownArea" class="rs-markdown-editor" spellcheck="false" aria-label="Markdown 简历内容" hidden></textarea>
+            <textarea id="studioMarkdownArea" class="rs-markdown-editor" spellcheck="false" aria-label="Markdown 简历内容"
+              hidden></textarea>
             <footer class="rs-editor-footer">
               <span>内容自动保存到本机 · 无需登录</span>
               <span id="studioDocStats" class="rs-doc-stats">0 字</span>
             </footer>
           </aside>
-          <div class="rs-resizer" id="studioEditorResizer" role="separator" aria-label="调整编辑区宽度" aria-orientation="vertical" tabindex="0"></div>
+          <div class="rs-resizer" id="studioEditorResizer" role="separator" aria-label="调整编辑区宽度"
+            aria-orientation="vertical" tabindex="0"></div>
           <main class="rs-preview">
             <div class="rs-preview-toolbar">
               <div class="rs-zoom-control">
@@ -490,17 +525,21 @@
                     <circle cx="17" cy="12" r="2" stroke="currentColor" stroke-width="1.6" />
                   </svg>
                 </button>
-                <label class="rs-color-control" title="正文颜色"><span>正文</span><input id="studioColor" type="color" value="#171717"></label>
-                <label class="rs-color-control" title="主题颜色"><span>主题</span><input id="studioAccent" type="color" value="#0756a5"></label>
+                <label class="rs-color-control" title="正文颜色"><span>正文</span><input id="studioColor" type="color"
+                    value="#171717"></label>
+                <label class="rs-color-control" title="主题颜色"><span>主题</span><input id="studioAccent" type="color"
+                    value="#0756a5"></label>
                 <i></i>
                 <button id="studioPhotoButton" type="button" class="rs-tool-button" title="上传证件照" aria-label="上传证件照">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <rect x="3.5" y="5" width="17" height="14" rx="2" stroke="currentColor" stroke-width="1.7" />
                     <circle cx="9" cy="10" r="1.6" stroke="currentColor" stroke-width="1.5" />
-                    <path d="m6 17 4-4 3 3 2-2 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="m6 17 4-4 3 3 2-2 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                      stroke-linejoin="round" />
                   </svg>
                 </button>
-                <button id="studioLogoButton" type="button" class="rs-tool-button" title="上传校徽 / Logo" aria-label="上传校徽">
+                <button id="studioLogoButton" type="button" class="rs-tool-button" title="上传校徽 / Logo"
+                  aria-label="上传校徽">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <path d="m3 9 9-4 9 4-9 4-9-4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
                     <path d="M6 11v5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-5" stroke="currentColor" stroke-width="1.6" />
@@ -508,18 +547,21 @@
                 </button>
                 <button id="studioCssButton" type="button" class="rs-tool-button" title="自定义 CSS" aria-label="自定义 CSS">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="m9 8-4 4 4 4M15 8l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="m9 8-4 4 4 4M15 8l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                      stroke-linejoin="round" />
                   </svg>
                 </button>
                 <i></i>
                 <span class="rs-toolbar-break" aria-hidden="true"></span>
                 <div class="rs-page-controls">
                   <span class="rs-control-label">页面</span>
-                  <label class="rs-number-field" title="上下页边距">上下<input id="studioMarginTop" type="number" min="12" max="150" value="31"></label>
-                  <label class="rs-number-field" title="左右页边距">左右<input id="studioMarginLeft" type="number" min="12" max="150" value="42"></label>
+                  <label class="rs-number-field" title="上下页边距">上下<input id="studioMarginTop" type="number" min="12"
+                      max="150" value="31"></label>
+                  <label class="rs-number-field" title="左右页边距">左右<input id="studioMarginLeft" type="number" min="12"
+                      max="150" value="42"></label>
                   <select id="studioFont" aria-label="简历字体">
-                    <option value="sans">Noto 黑体</option>
-                    <option value="serif">Noto 宋体</option>
+                    <option value="sans">黑体</option>
+                    <option value="serif">宋体</option>
                   </select>
                 </div>
               </div>
@@ -529,7 +571,8 @@
               <p class="rs-paper-end">内容写到哪里，纸张就延伸到哪里。</p>
             </div>
           </main>
-          <div class="rs-resizer rs-resizer-right" id="studioLibraryResizer" role="separator" aria-label="调整样式库宽度" aria-orientation="vertical" tabindex="0"></div>
+          <div class="rs-resizer rs-resizer-right" id="studioLibraryResizer" role="separator" aria-label="调整样式库宽度"
+            aria-orientation="vertical" tabindex="0"></div>
           <aside class="rs-library" id="studioLibrary">
             <div class="rs-library-heading">
               <h2>简历样式</h2>

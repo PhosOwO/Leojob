@@ -681,6 +681,7 @@ body .app-sidebar .title-block h1 { font-size: 18px; }
 body .app-sidebar .brand-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
 body .app-sidebar .sidebar-nav-label { margin: 0 8px 7px; color: var(--muted-text); font-size: 11px; font-weight: 650; letter-spacing: .04em; }
 body .app-sidebar .view-tabs { display: grid; flex: none; gap: 3px; height: auto; overflow: visible; }
+body .resume-workshop-sidebar .sidebar-group-toggle[aria-current="page"] { border-radius: 7px; background: var(--forest-soft); color: var(--ink); }
 body .app-sidebar .view-tab,
 body .app-sidebar .view-tab + .view-tab { width: 100%; min-height: 40px; justify-content: flex-start; padding: 0 10px; border-radius: 8px; text-align: left; }
 body .app-sidebar .view-tab[aria-selected="true"] { background: var(--forest-soft); }
@@ -691,15 +692,16 @@ body .app-sidebar .progress-sidebar .feed-side-card { margin: 0; padding: 10px 4
 body .app-sidebar .feed-sidebar-groups { padding-top: 3px !important; }
 body .app-sidebar .sidebar-group { padding: 4px 0 9px; }
 body .app-sidebar .sidebar-group + .sidebar-group { border-top: 1px solid var(--line); padding-top: 11px; }
+body .resume-workshop-sidebar .feed-sidebar-groups { margin: 0; padding: 2px 0 !important; border-left: 0; }
+body .resume-workshop-sidebar .sidebar-group { padding: 2px 0; }
+body .resume-workshop-sidebar .sidebar-group + .sidebar-group { margin-top: 2px; border-top: 0; padding-top: 2px; }
+body .resume-workshop-sidebar .sidebar-group-toggle { min-height: 40px; padding: 0 12px; border-radius: 9px; color: var(--ink); font-size: 13px; font-weight: 600; transition: background-color .15s ease, color .15s ease; }
+body .resume-workshop-sidebar .sidebar-group-toggle:hover { background: var(--row-hover); color: var(--ink); }
 body .app-sidebar .feed-filter { min-height: 37px; padding-inline: 9px; }
-body:not([data-active-tab="progress"]) .app-sidebar .progress-sidebar { display: none; }
-body .resume-sidebar { display: grid; gap: 10px; align-content: start; padding: 7px 3px; }
-body .resume-sidebar h2 { margin: 0 0 6px; color: var(--ink); font-size: 16px; }
-body .resume-sidebar .resume-control-label { margin: 0; color: var(--muted-text); font-size: 12px; }
-body .resume-sidebar select { min-height: 40px; margin: 0; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); }
-body .resume-sidebar button { width: 100%; min-height: 38px; margin: 0; }
+body:not([data-active-tab="progress"]) .app-sidebar .progress-sidebar:not(.resume-workshop-sidebar) { display: none; }
 body .resume-sidebar[hidden], body .progress-sidebar[hidden] { display: none !important; }
 body .app-content > .tab-panel { margin: 0; }
+body .app-content > .tab-panel[hidden] { display: none !important; }
 
 body .progress-dashboard { grid-template-columns: minmax(0, 1fr) var(--workspace-aside-width); gap: 18px; }
 body .progress-dashboard { grid-template-columns: minmax(0, 1fr) var(--workspace-aside-width); }
@@ -1159,6 +1161,21 @@ body #resumePanel .resume-privacy-note { display: inline-flex; flex: 0 0 auto; a
 body #resumePanel .resume-privacy-note > span { display: grid; width: 16px; height: 16px; place-items: center; border-radius: 50%; background: var(--forest-soft); color: var(--forest); font-size: 10px; font-weight: 700; }
 body #resumePanel .resume-body { display: block; padding: 17px 22px 22px; }
 body #resumePanel .resume-main { min-width: 0; }
+body #resumePanel .resume-target-control { position: relative; flex: 0 0 auto; min-width: 0; }
+body #resumePanel .resume-target-toggle { justify-content: space-between; border-color: var(--border-accent); background: var(--surface-input); color: var(--forest); white-space: nowrap; }
+body #resumePanel .resume-target-toggle:hover,
+body #resumePanel .resume-target-toggle[aria-expanded="true"] { border-color: var(--border-hover); background: var(--forest-soft); color: var(--forest-hover); }
+body #resumePanel .resume-target-toggle::after { width: 7px; height: 7px; margin: -4px 0 0 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; content: ""; transform: translateY(-2px) rotate(45deg); }
+body #resumePanel .resume-target-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+body #resumePanel .resume-target-popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: auto; display: grid; grid-auto-rows: min-content; align-content: start; width: min(320px, calc(100vw - 24px)); gap: 6px; padding: 7px 10px 10px; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--surface-card); box-shadow: var(--card-shadow); white-space: normal; }
+body #resumePanel .resume-target-popover[hidden] { display: none !important; }
+body #resumePanel .resume-target-field { display: grid; min-width: 0; gap: 5px; }
+body #resumePanel .resume-target-field .resume-control-label { margin: 0; color: var(--muted-text); font-size: 11px; font-weight: 600; }
+body #resumePanel .resume-target-controls { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) 34px; gap: 6px; align-items: center; }
+body #resumePanel .resume-target-popover select { width: 100%; min-width: 0; min-height: 36px; margin: 0; padding: 0 28px 0 9px; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--ink); color-scheme: light; font-size: 12px; }
+body #resumePanel #refreshCategoriesButton { display: grid; width: 34px; min-width: 34px; min-height: 34px; place-items: center; margin: 0; padding: 0; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--forest); box-shadow: none; }
+body #resumePanel #refreshCategoriesButton:hover:not(:disabled) { border-color: var(--border-hover); background: var(--forest-soft); color: var(--forest-hover); }
+body #resumePanel #refreshCategoriesButton:disabled { border-color: var(--line); background: var(--soft-bg); color: var(--muted-text); opacity: .65; cursor: wait; }
 body #resumePanel :is(.resume-empty-state, .resume-ready-view, #adviceOutput)[hidden] { display: none !important; }
 body #resumePanel :is(.resume-empty-state, .resume-ready-view, #adviceOutput):not([hidden]) { animation: resume-view-enter .2s ease-out both; }
 @keyframes resume-view-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
@@ -1206,11 +1223,13 @@ body #resumePanel .resume-file-panel {
   backdrop-filter: none;
 }
 body #resumePanel .resume-toolbar-row { display: flex; min-width: 0; min-height: 38px; flex-wrap: wrap; align-items: center; gap: 8px; }
-body #resumePanel .resume-control-group { display: inline-flex; flex: 1 1 220px; min-width: 0; align-items: center; gap: 8px; white-space: nowrap; }
+body #resumePanel .resume-control-group { display: inline-flex; flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; align-items: center; gap: 8px; white-space: nowrap; }
 body #resumePanel .resume-file-mark { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 9px; background: var(--forest-soft); color: var(--forest); }
 body #resumePanel .resume-control-label { margin: 0; color: var(--ink); font-size: 12px; font-weight: 650; }
 body #resumePanel .resume-file-name { display: block; max-width: 190px; min-width: 0; overflow: hidden; color: var(--muted-text); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-body #resumePanel .resume-toolbar-row .resume-toolbar { display: contents; }
+body #resumePanel .resume-saved-select { flex: 0 1 170px; width: 170px; min-width: 140px; min-height: 38px; margin: 0; padding: 0 30px 0 10px; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background-color: var(--surface-input); color: var(--forest); font-size: 12px; font-weight: 600; }
+body #resumePanel .resume-saved-select:disabled { color: var(--muted-text); opacity: .72; }
+body #resumePanel .resume-toolbar-row .resume-toolbar { display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
 body #resumePanel :is(.resume-toolbar-row button, .resume-source-editor-actions button, .analysis-mode-popover button, .resume-export-menu button) {
   display: inline-flex;
   width: auto;
@@ -1271,11 +1290,11 @@ body #resumePanel .resume-thinking-mode,
 body #resumePanel .skill-controls select { min-height: 38px; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background-color: var(--surface-input); color: var(--ink); color-scheme: light; }
 body #resumePanel .resume-thinking-mode { width: auto; min-width: 120px; padding: 0 30px 0 11px; }
 body #resumePanel select:focus-visible { border-color: var(--border-hover); box-shadow: var(--focus-shadow); }
-body .resume-sidebar select option:checked,
+body #resumePanel .resume-target-popover select option:checked,
 body #resumePanel select option:checked { background: var(--forest); color: #fff; }
-body .resume-sidebar select option:hover,
+body #resumePanel .resume-target-popover select option:hover,
 body #resumePanel select option:hover,
-body .resume-sidebar select option:focus,
+body #resumePanel .resume-target-popover select option:focus,
 body #resumePanel select option:focus { background: var(--forest-soft); color: var(--forest); }
 body #resumePanel #resumeSourceEditor {
   display: grid;
@@ -1291,6 +1310,7 @@ body #resumePanel #resumeSourceEditor[hidden] { display: none !important; }
 body #resumePanel #resumeSourceEditor > label { margin: 0; color: var(--ink); font-size: 14px; font-weight: 650; }
 body #resumePanel #resumeSourceTextarea { min-height: 320px; margin: 0; padding: 13px 14px; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--ink); font-size: 13px; line-height: 1.75; }
 body #resumePanel #resumeSourceEditor > small { color: var(--muted-text); font-size: 11px; line-height: 1.6; }
+body #resumePanel #resumeThinkingMode.is-pointer-focused:focus { outline: none; box-shadow: none; }
 body #resumePanel .resume-export-menu,
 body #resumePanel .analysis-mode-popover { border-color: var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card); box-shadow: var(--card-shadow); }
 body #resumePanel .resume-export-menu button { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; color: var(--ink); }
@@ -1321,44 +1341,8 @@ body #resumePanel .quote-highlight:focus-visible { outline: 2px solid var(--focu
 body #resumePanel .annotation-toolbar button[aria-current="page"] { border-color: var(--forest); background: var(--forest); color: #fff; }
 body #resumePanel :is(button, a, [tabindex]):focus-visible { outline: 3px solid var(--focus-outline); outline-offset: 2px; }
 
-body .app-sidebar .resume-sidebar {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto;
-  gap: 13px;
-  align-content: start;
-  align-items: start;
-  padding: 15px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-card);
-  background: var(--surface-card);
-}
-body .app-sidebar .resume-sidebar[hidden] { display: none !important; }
-body .app-sidebar .resume-sidebar-heading { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
-body .app-sidebar .resume-sidebar-heading h2 { margin: 0; color: #35463a; font-size: 14px; font-weight: 650; letter-spacing: -.025em; }
-body .app-sidebar .resume-target-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 999px; background: var(--forest-soft); color: var(--forest); font-size: 10px; font-weight: 650; white-space: nowrap; }
-body .app-sidebar .resume-target-chip i { width: 6px; height: 6px; border-radius: 50%; background: #5e9a70; }
-body .app-sidebar .resume-target-field { display: grid; min-width: 0; gap: 7px; }
-body .app-sidebar .resume-target-field .resume-control-label { margin: 0; color: var(--muted-text); font-size: 11px; font-weight: 600; }
-body .app-sidebar .resume-target-controls { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) 38px; gap: 7px; align-items: center; }
-body .app-sidebar .resume-sidebar select {
-  width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 0 30px 0 10px;
-  appearance: none; -webkit-appearance: none;
-  border: 1px solid var(--border-accent); border-radius: var(--radius-control);
-  background-color: var(--surface-input);
-  background-image: linear-gradient(45deg, transparent 50%, var(--forest) 50%), linear-gradient(135deg, var(--forest) 50%, transparent 50%);
-  background-position: calc(100% - 15px) center, calc(100% - 11px) center;
-  background-repeat: no-repeat; background-size: 4px 4px;
-  color: var(--ink); color-scheme: light; font-size: 12px;
-}
-body .app-sidebar #refreshCategoriesButton { display: grid; width: 38px; min-width: 38px; min-height: 38px; place-items: center; margin: 0; padding: 0; border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--forest); box-shadow: none; }
-body .app-sidebar #refreshCategoriesButton:hover:not(:disabled) { border-color: var(--border-hover); background: var(--forest-soft); color: var(--forest-hover); }
-body .app-sidebar #refreshCategoriesButton:disabled { border-color: var(--line); background: var(--soft-bg); color: var(--muted-text); opacity: .65; cursor: wait; }
-body .app-sidebar .resume-target-note { margin: 0; color: var(--muted-text); font-size: 10px; line-height: 1.55; }
 body .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; clip-path: inset(50%) !important; }
 @media (max-width: 900px) {
-  body .app-sidebar .resume-sidebar { width: 100%; }
   body #resumePanel > .panel-header { padding: 18px 16px 14px; }
   body #resumePanel .resume-body { padding: 14px 16px 18px; }
   body #resumePanel .resume-file-panel { padding: 10px; }
@@ -1370,7 +1354,8 @@ body .visually-hidden { position: absolute !important; width: 1px !important; he
   body #resumePanel .resume-body { padding: 12px; }
   body #resumePanel .resume-empty-state { min-height: 220px; padding: 20px 14px; }
   body #resumePanel .resume-ready-document { padding: 14px; }
-  body #resumePanel .resume-control-group { flex: 1 1 100%; }
+  body #resumePanel .resume-control-group { flex: 1 1 100%; flex-wrap: wrap; white-space: normal; }
+  body #resumePanel .resume-toolbar-row .resume-toolbar { flex: 1 1 100%; justify-content: flex-start; margin-left: 0; }
   body #resumePanel .resume-control-group .resume-file-name { max-width: min(220px, 45vw); }
   body #resumePanel .analysis-mode-control { flex: 1 1 100%; }
   body #resumePanel .analysis-mode-toggle { width: 100%; }
@@ -1385,8 +1370,6 @@ body .visually-hidden { position: absolute !important; width: 1px !important; he
 }
 
 /* Keep resume interaction states on semantic forest theme tokens. */
-body .app-sidebar .resume-sidebar-heading h2 { color: var(--ink); }
-body .app-sidebar .resume-target-chip i { background: var(--success-text); }
 body #resumePanel :is(textarea, select, input):focus-visible { border-color: var(--border-hover); outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; box-shadow: var(--focus-shadow); }
 body #resumePanel .resume-review-section textarea { border-color: var(--border-accent); border-radius: var(--radius-control); background: var(--surface-input); color: var(--ink); }
 body #resumePanel .resume-review-document,
@@ -1549,41 +1532,47 @@ body #resumeWorkshopPanel {
 }
 body #resumeWorkshopPanel[hidden] { display: none; }
 body #resumeWorkshopPanel .rs-header {
-  display: flex; align-items: center; gap: 18px; flex: 0 0 auto;
+  display: flex; align-items: center; gap: 15px; flex: 0 0 auto;
   min-height: 54px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface-card);
 }
-body #resumeWorkshopPanel .rs-brand { display: flex; align-items: center; gap: 9px; color: var(--forest); min-width: 150px; }
-body #resumeWorkshopPanel .rs-brand > span { color: var(--ink); font-size: 15px; font-weight: 700; letter-spacing: 1px; line-height: 1.2; }
+body #resumeWorkshopPanel .rs-brand { display: flex; align-items: center; gap: 9px; color: var(--forest); min-width: 130px; }
+body #resumeWorkshopPanel .rs-brand > span { color: var(--ink); font-size: 15px; font-weight: 700; letter-spacing: .02em; line-height: 1.2; }
 body #resumeWorkshopPanel .rs-brand small { display: block; color: var(--muted-text); font-size: 9px; font-weight: 400; letter-spacing: 1.5px; }
-body #resumeWorkshopPanel .rs-doc-switch { position: relative; display: flex; align-items: center; gap: 4px; }
+body #resumeWorkshopPanel .rs-doc-switch { position: relative; display: flex; align-items: center; gap: 7px; }
 body #resumeWorkshopPanel .rs-document-name {
-  width: 210px; padding: 7px 10px; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+  width: 140px; max-width: 100%; padding: 7px 10px; border: 0; border-left: 1px solid var(--line); border-radius: 0;
   background: transparent; color: var(--ink); font-size: 13px; font-weight: 600;
 }
 body #resumeWorkshopPanel .rs-doc-toggle {
-  display: inline-flex; align-items: center; gap: 3px; min-height: 30px; padding: 0 8px;
-  border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); color: var(--muted-text);
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 10px;
+  border: 1px solid var(--border-accent); border-radius: var(--radius-control); background: var(--surface-card); color: var(--forest); font-size: 12px; font-weight: 650; white-space: nowrap;
 }
-body #resumeWorkshopPanel .rs-doc-toggle:hover { border-color: var(--border-hover); background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-doc-toggle:hover,
+body #resumeWorkshopPanel .rs-doc-toggle[aria-expanded="true"] { border-color: var(--border-hover); background: var(--forest-soft); }
+body #resumeWorkshopPanel .rs-doc-count { display: inline-grid; min-width: 19px; height: 19px; place-items: center; padding: 0 5px; border-radius: 999px; background: var(--forest-soft); color: var(--forest); font-size: 10px; font-weight: 700; line-height: 1; }
 body #resumeWorkshopPanel .rs-doc-menu {
-  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: 260px;
+  position: absolute; z-index: 40; top: calc(100% + 7px); left: 0; width: min(340px, calc(100vw - 32px));
   border: 1px solid var(--panel-border); border-radius: var(--radius-card); background: var(--surface-card);
   box-shadow: 0 10px 26px rgba(27, 39, 51, .16); overflow: hidden;
 }
 body #resumeWorkshopPanel .rs-doc-menu[hidden] { display: none; }
-body #resumeWorkshopPanel .rs-doc-menu-head { padding: 10px 13px 7px; color: var(--muted-text); font-size: 11px; }
-body #resumeWorkshopPanel .rs-doc-list { max-height: 200px; overflow-y: auto; }
-body #resumeWorkshopPanel .rs-doc-list button {
-  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 13px; border: 0; background: transparent; color: var(--ink); font-size: 12.5px; text-align: left;
-}
-body #resumeWorkshopPanel .rs-doc-list button:hover { background: var(--forest-soft); }
-body #resumeWorkshopPanel .rs-doc-list button.active { color: var(--forest); font-weight: 650; }
-body #resumeWorkshopPanel .rs-doc-actions { display: flex; gap: 7px; padding: 9px 13px 12px; }
-body #resumeWorkshopPanel .rs-doc-actions button { flex: 1 1 0; padding: 0 6px; }
-body #resumeWorkshopPanel .rs-doc-actions button.danger { color: #b03a2e; border-color: #f3cfc9; }
-body #resumeWorkshopPanel .rs-doc-actions button.danger:hover { border-color: #e8b0a6; background: #fdf0ee; color: #b03a2e; }
-body #resumeWorkshopPanel .rs-save-state { color: var(--muted-text); font-size: 11px; white-space: nowrap; }
+body #resumeWorkshopPanel .rs-doc-menu-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border-bottom:1px solid var(--line); color:var(--muted-text); font-size:11px; }
+body #resumeWorkshopPanel .rs-doc-new-button { display:inline-flex; min-height:29px; align-items:center; gap:5px; padding:0 9px; border:1px solid var(--forest); border-radius:8px; background:var(--forest); color:#fff; font-size:11px; font-weight:650; }
+body #resumeWorkshopPanel .rs-doc-new-button:hover { border-color:var(--forest-hover); background:var(--forest-hover); color:#fff; }
+body #resumeWorkshopPanel .rs-doc-list { max-height:240px; overflow-y:auto; padding:4px; }
+body #resumeWorkshopPanel .rs-doc-item { display:flex; align-items:center; gap:4px; min-width:0; padding:2px; border-radius:9px; }
+body #resumeWorkshopPanel .rs-doc-item:hover { background:var(--soft-bg); }
+body #resumeWorkshopPanel .rs-doc-select { display:flex; flex:1 1 auto; min-width:0; min-height:38px; align-items:center; justify-content:space-between; gap:8px; padding:0 9px; border:0; border-radius:7px; background:transparent; color:var(--ink); font-size:12.5px; text-align:left; }
+body #resumeWorkshopPanel .rs-doc-select:hover { background:transparent; }
+body #resumeWorkshopPanel .rs-doc-select.active { color:var(--forest); font-weight:650; }
+body #resumeWorkshopPanel .rs-doc-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body #resumeWorkshopPanel .rs-doc-row-actions { display:flex; flex:0 0 auto; gap:3px; }
+body #resumeWorkshopPanel .rs-doc-row-action { display:grid; width:30px; height:30px; place-items:center; padding:0; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--muted-text); }
+body #resumeWorkshopPanel .rs-doc-row-action svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+body #resumeWorkshopPanel .rs-doc-row-action:hover { border-color:var(--border-accent); background:var(--surface-card); color:var(--forest); }
+body #resumeWorkshopPanel .rs-doc-row-action.danger:hover,
+body #resumeWorkshopPanel .rs-doc-row-action:focus-visible { outline:2px solid var(--border-hover); outline-offset:1px; }
+body #resumeWorkshopPanel .rs-save-state { margin-left: 3px; padding-left: 11px; border-left: 1px solid var(--line); color: var(--muted-text); font-size: 11px; white-space: nowrap; }
 body #resumeWorkshopPanel .rs-header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 body #resumeWorkshopPanel .rs-icon-button {
   display: inline-flex; min-height: 32px; align-items: center; justify-content: center; padding: 0 7px;
@@ -1793,13 +1782,13 @@ body #resumeWorkshopPanel .rs-module-card:hover { border-color: var(--forest); b
   body #resumeWorkshopPanel .rs-brand { min-width: 0; }
   body #resumeWorkshopPanel .rs-brand small,
   body #resumeWorkshopPanel .rs-save-state { display: none; }
-  body #resumeWorkshopPanel .rs-document-name { width: 168px; }
+  body #resumeWorkshopPanel .rs-document-name { width: 132px; }
   body #resumeWorkshopPanel .rs-preview-toolbar { padding: 8px 10px; }
   body #resumeWorkshopPanel .rs-paper-workspace { padding: 14px 18px 40px; }
 }
 @container rs (max-width: 720px) {
   body #resumeWorkshopPanel .rs-brand > span { display: none; }
-  body #resumeWorkshopPanel .rs-document-name { width: 126px; }
+  body #resumeWorkshopPanel .rs-document-name { width: 108px; }
   body #resumeWorkshopPanel .rs-editor { flex-basis: 268px; min-width: 232px; }
   body #resumeWorkshopPanel .rs-header-actions { gap: 5px; }
   body #resumeWorkshopPanel .rs-file-wrap > button { padding: 0 9px; }
@@ -2094,7 +2083,7 @@ body #resumeWorkshopPanel .rs-css-error { margin: 7px 0 0; color: #b03a2e; font-
   body #resumeWorkshopPanel .rs-brand { min-width: 0; }
   body #resumeWorkshopPanel .rs-brand small,
   body #resumeWorkshopPanel .rs-save-state { display: none; }
-  body #resumeWorkshopPanel .rs-document-name { width: 168px; }
+  body #resumeWorkshopPanel .rs-document-name { width: 132px; }
   body #resumeWorkshopPanel .rs-editor { flex-basis: 300px; }
   body #resumeWorkshopPanel #studioEditorResizer { display: none; }
   body #resumeWorkshopPanel .rs-preview-toolbar { padding: 8px 10px; }
@@ -2103,7 +2092,7 @@ body #resumeWorkshopPanel .rs-css-error { margin: 7px 0 0; color: #b03a2e; font-
 }
 @container rs (max-width: 720px) {
   body #resumeWorkshopPanel .rs-brand > span { display: none; }
-  body #resumeWorkshopPanel .rs-document-name { width: 126px; }
+  body #resumeWorkshopPanel .rs-document-name { width: 108px; }
   body #resumeWorkshopPanel .rs-editor { flex-basis: 268px; min-width: 232px; }
   body #resumeWorkshopPanel .rs-header-actions { gap: 5px; }
   body #resumeWorkshopPanel .rs-file-wrap > button { padding: 0 9px; }
@@ -2332,7 +2321,7 @@ body #resumeWorkshopPanel .rs-editor { container-type: inline-size; container-na
 @container rs (max-width: 720px) {
   body #resumeWorkshopPanel .rs-brand { display: flex; min-width: 0; }
   body #resumeWorkshopPanel .rs-brand > span { display: block; }
-  body #resumeWorkshopPanel .rs-document-name { width: 112px; }
+  body #resumeWorkshopPanel .rs-document-name { width: 104px; }
 }
 @media (max-width: 900px) {
   body #resumeWorkshopPanel { height: calc(100vh - 116px); min-height: 520px; }
@@ -2353,7 +2342,7 @@ body #resumeWorkshopPanel .rs-page-settings select {
 }
 @container rs (max-width: 640px) {
   body #resumeWorkshopPanel .rs-brand { display: none !important; }
-  body #resumeWorkshopPanel .rs-document-name { width: 100px; }
+  body #resumeWorkshopPanel .rs-document-name { width: 96px; }
 }
 @media (max-width: 1100px) {
   body[data-active-tab="resume-workshop"] .status-bar { left: 21%; max-width: 36%; }

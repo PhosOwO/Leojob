@@ -27,7 +27,7 @@ def generate_category_advice(
     llm: AdviceLlm | None = None,
     custom_skill: str = "",
     on_comment: Callable[[dict[str, object]], None] | None = None,
-    thinking_mode: str = "thinking",
+    thinking_mode: str = "non_thinking",
 ) -> dict[str, object]:
     categories = read_jd_categories(categories_path)
     category = next((item for item in categories if item.id == category_id), None)
@@ -260,7 +260,7 @@ def _generate_with_llm(
     resume_markdown: str = "",
     custom_skill: str = "",
     on_comment: Callable[[dict[str, object]], None] | None = None,
-    thinking_mode: str = "thinking",
+    thinking_mode: str = "non_thinking",
     jd_keyword_evidence: dict[str, object] | None = None,
 ) -> dict[str, object]:
     user_prompt = CATEGORY_ADVICE_USER_PROMPT.format(

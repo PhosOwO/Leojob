@@ -7,8 +7,6 @@
     const studioDocMenuCount = document.querySelector("#studioDocMenuCount");
     const studioDocList = document.querySelector("#studioDocList");
     const studioNewButton = document.querySelector("#studioNewButton");
-    const studioCopyButton = document.querySelector("#studioCopyButton");
-    const studioDeleteButton = document.querySelector("#studioDeleteButton");
     const studioSavedState = document.querySelector("#studioSavedState");
     const studioUndoButton = document.querySelector("#studioUndoButton");
     const studioRedoButton = document.querySelector("#studioRedoButton");
@@ -147,8 +145,6 @@ GPA 3.8 / 4.0，专业前 10%
     let studioLines = [];
     let studioMode = "simple";
     let studioLineSeq = 0;
-    let studioDeleteArmed = false;
-    let studioDeleteTimer = 0;
     let studioHistoryPast = [];
     let studioHistoryFuture = [];
     let studioHistoryCurrent = "";
@@ -495,8 +491,13 @@ GPA 3.8 / 4.0，专业前 10%
       studioDocs = {activeId: "", items: []};
     }
     function saveStudioDocs() {
-      try { localStorage.setItem(STUDIO_DOCS_KEY, JSON.stringify(studioDocs)); }
-      catch (error) { studioNotify(error.message || "简历保存失败：浏览器存储不可用。", "保存失败", "is-error"); }
+      try {
+        localStorage.setItem(STUDIO_DOCS_KEY, JSON.stringify(studioDocs));
+        return true;
+      } catch (error) {
+        studioNotify(error.message || "简历保存失败：浏览器存储不可用。", "保存失败", "is-error");
+        return false;
+      }
     }
     function createStudioDoc(name, markdown, options = {}) {
       const template = options.template || "classic";
@@ -645,7 +646,7 @@ GPA 3.8 / 4.0，专业前 10%
     /* ── 状态同步 ── */
     function syncStudioSaved() {
       const doc = activeStudioDoc();
-      studioSavedState.textContent = doc ? "已保存到本机" : "未保存";
+      studioSavedState.textContent = doc ? "已保存" : "未保存";
       studioSavedState.title = doc ? `最近保存：${doc.updatedAt || "—"}` : "";
       if (document.activeElement !== studioDocName) studioDocName.value = doc ? doc.name : "";
       studioDocMenuCount.textContent = String(studioDocs.items.length);
@@ -1430,7 +1431,7 @@ GPA 3.8 / 4.0，专业前 10%
       const fontLabel = document.createElement("span");
       fontLabel.textContent = "字体";
       const fontSelect = document.createElement("select");
-      for (const [value, label] of [["sans", "Noto 黑体"], ["serif", "Noto 宋体"]]) {
+      for (const [value, label] of [["sans", "黑体"], ["serif", "宋体"]]) {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = label;
@@ -2526,22 +2527,78 @@ GPA 3.8 / 4.0，专业前 10%
       studioDocMenuCount.textContent = String(studioDocs.items.length);
       studioDocList.replaceChildren();
       for (const item of studioDocs.items) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.setAttribute("role", "menuitemradio");
-        button.setAttribute("aria-checked", String(item.id === studioActiveId));
-        button.classList.toggle("active", item.id === studioActiveId);
+        const row = document.createElement("div");
+        row.className = "rs-doc-item";
+        const selectButton = document.createElement("button");
+        selectButton.type = "button";
+        selectButton.className = "rs-doc-select";
+        selectButton.setAttribute("role", "menuitemradio");
+        selectButton.setAttribute("aria-checked", String(item.id === studioActiveId));
+        selectButton.classList.toggle("active", item.id === studioActiveId);
         const label = document.createElement("span");
+        label.className = "rs-doc-label";
         label.textContent = item.name;
-        button.appendChild(label);
-        if (item.id === studioActiveId) {
-          const check = document.createElement("span");
-          check.textContent = "✓";
-          button.appendChild(check);
-        }
-        button.addEventListener("click", () => openStudioDoc(item.id));
-        studioDocList.appendChild(button);
+        selectButton.appendChild(label);
+        selectButton.addEventListener("click", () => openStudioDoc(item.id));
+        const actions = document.createElement("div");
+        actions.className = "rs-doc-row-actions";
+        const copyButton = document.createElement("button");
+        copyButton.type = "button";
+        copyButton.className = "rs-doc-row-action";
+        copyButton.dataset.docId = item.id;
+        copyButton.title = `复制「${item.name}」`;
+        copyButton.setAttribute("aria-label", copyButton.title);
+        copyButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"></path></svg>';
+        copyButton.addEventListener("click", () => copyStudioDoc(item.id));
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "rs-doc-row-action danger";
+        deleteButton.dataset.docId = item.id;
+        deleteButton.title = `删除「${item.name}」`;
+        deleteButton.setAttribute("aria-label", deleteButton.title);
+        deleteButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>';
+        deleteButton.addEventListener("click", () => deleteStudioDoc(item.id));
+        actions.append(copyButton, deleteButton);
+        row.append(selectButton, actions);
+        studioDocList.appendChild(row);
       }
+    }
+
+    function copyStudioDoc(docId) {
+      const doc = studioDocs.items.find(item => item.id === docId);
+      if (!doc) return;
+      studioDocMenu.hidden = true;
+      const copy = createStudioDoc(uniqueStudioName(`${doc.name} 副本`), doc.markdown, {
+        pictures: JSON.parse(JSON.stringify(doc.pictures)),
+      });
+      copy.settings = normalizeStudioSettings(doc.settings, doc.settings.template);
+      saveStudioDocs();
+      openStudioDoc(copy.id);
+    }
+
+    function deleteStudioDoc(docId) {
+      const doc = studioDocs.items.find(item => item.id === docId);
+      if (!doc) return;
+      if (studioDocs.items.length <= 1) {
+        studioNotify("至少保留一份简历。", "无法删除", "is-warning");
+        return;
+      }
+      if (!window.confirm(`确定删除「${doc.name}」吗？删除后无法恢复。`)) return;
+      const previousDocs = studioDocs;
+      studioDocs = {
+        activeId: studioActiveId === doc.id ? studioDocs.items.find(item => item.id !== doc.id)?.id || "" : studioDocs.activeId,
+        items: studioDocs.items.filter(item => item.id !== doc.id),
+      };
+      if (!saveStudioDocs()) {
+        studioDocs = previousDocs;
+        return;
+      }
+      if (studioActiveId === doc.id) openStudioDoc(studioDocs.items[0]?.id || "");
+      else {
+        syncStudioSaved();
+        renderStudioDocMenu();
+      }
+      studioNotify(`已删除「${doc.name}」。`, "已删除", "is-success");
     }
 
     /* ── 模式与事件 ── */
@@ -2596,7 +2653,7 @@ GPA 3.8 / 4.0，专业前 10%
       doc.name = studioDocName.value.trim() || "未命名简历";
       doc.updatedAt = studioTimestamp();
       saveStudioDocs();
-      studioSavedState.textContent = "已保存到本机";
+      studioSavedState.textContent = "已保存";
       studioSavedState.title = `最近保存：${doc.updatedAt}`;
       pushStudioHistory();
     });
@@ -2611,33 +2668,6 @@ GPA 3.8 / 4.0，专业前 10%
       createStudioDoc(uniqueStudioName("我的简历"), RS_BLANK_MARKDOWN);
       studioDocName.focus();
       studioDocName.select();
-    });
-    studioCopyButton.addEventListener("click", () => {
-      const doc = activeStudioDoc();
-      if (!doc) return;
-      studioDocMenu.hidden = true;
-      const copy = createStudioDoc(uniqueStudioName(`${doc.name} 副本`), doc.markdown, {pictures: JSON.parse(JSON.stringify(doc.pictures))});
-      copy.settings = normalizeStudioSettings(doc.settings, doc.settings.template);
-      saveStudioDocs();
-      openStudioDoc(copy.id);
-    });
-    studioDeleteButton.addEventListener("click", () => {
-      const doc = activeStudioDoc();
-      if (!doc) return;
-      if (studioDocs.items.length <= 1) { studioNotify("至少保留一份简历。", "无法删除", "is-warning"); return; }
-      if (!studioDeleteArmed) {
-        studioDeleteArmed = true;
-        studioDeleteButton.textContent = "确定删除？";
-        clearTimeout(studioDeleteTimer);
-        studioDeleteTimer = setTimeout(() => { studioDeleteArmed = false; studioDeleteButton.textContent = "删除"; }, 3000);
-        return;
-      }
-      studioDeleteArmed = false;
-      studioDeleteButton.textContent = "删除";
-      studioDocs.items = studioDocs.items.filter(item => item.id !== doc.id);
-      saveStudioDocs();
-      openStudioDoc(studioDocs.items[0]?.id || "");
-      studioNotify(`已删除「${doc.name}」。`, "已删除", "is-success");
     });
     studioUndoButton.addEventListener("click", undoStudio);
     studioRedoButton.addEventListener("click", redoStudio);
