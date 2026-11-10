@@ -11,6 +11,10 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 ```
 
+## Agent 一键安装
+
+> 请帮我完成首次安装：配置项目运行环境、在 Chrome/Edge 安装本项目的捕获扩展，并启动工作台。遇到需要我操作浏览器的步骤时，告诉我怎么做。
+
 ## 启动
 
 ```powershell
@@ -18,6 +22,10 @@ python -m venv .venv
 ```
 
 打开 <http://127.0.0.1:8770>。首次启动会创建本地数据库 `assets/applications.sqlite3`。
+
+## 第一次使用
+
+先从「行业机会」选择岗位并前往官网投递。要查看官网进度，请安装[Chrome 捕获扩展](docs/capture-extension.md)，登录招聘网站并进入个人投递记录页；捕获成功后，进度会显示在工作台中。
 
 ## API 配置
 
