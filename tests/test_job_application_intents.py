@@ -58,7 +58,10 @@ def test_success_links_only_a_matching_database_record(tmp_path: Path) -> None:
 def test_dashboard_intent_routes_track_opportunity_and_refresh_link_state(tmp_path: Path) -> None:
     database = tmp_path / "applications.sqlite3"
     catalog_path = tmp_path / "catalog.json"
-    catalog_path.write_text(json.dumps({"rows": [{"id": "job-1", "company": "Acme", "job": "Software Engineer", "active": True}]}), encoding="utf-8")
+    catalog_path.write_text(json.dumps({"rows": [{
+        "id": "job-1", "company": "Acme", "job": "Software Engineer", "active": True,
+        "apply_url": "https://careers.example/jobs/1",
+    }]}), encoding="utf-8")
     handler = _build_handler(
         database_path=database, sessions_path=tmp_path / "sessions.toml", captures_dir=tmp_path / "captures",
         jd_categories_path=tmp_path / "categories.json", llm_config_path=tmp_path / "llm.toml",
@@ -83,7 +86,13 @@ def test_dashboard_intent_routes_track_opportunity_and_refresh_link_state(tmp_pa
         intent = post("/api/job-catalog/intents", {"job_id": "job-1", "company": "Acme", "job": "Software Engineer"})
         assert intent["ok"] is True
         assert intent["company_key"] == "acme"
+        assert intent["apply_url"] == "https://careers.example/jobs/1"
         assert post("/api/job-catalog/intents", {"job_id": "job-1", "company": "Wrong", "job": "Software Engineer"})["ok"] is False
+        catalog_path.write_text(json.dumps({"rows": [{
+            "id": "job-1", "company": "Acme", "job": "Software Engineer", "active": True,
+            "apply_url": "javascript:alert(1)",
+        }]}), encoding="utf-8")
+        assert post("/api/job-catalog/intents", {"job_id": "job-1", "company": "Acme", "job": "Software Engineer"})["ok"] is False
         link_job_application(database, "existing", "Acme", "Software Engineer")
         updated = post("/api/job-catalog/intents/update", {"intent_id": intent["intent_id"], "status": "已记录", "detail": "written"})
         assert updated["status"] == "已记录"

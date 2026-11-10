@@ -148,23 +148,21 @@ def test_v2_endpoint_streams_readonly_query_events_without_model_request(
         for line in payload.splitlines()
         if line.startswith("data: ")
     ]
-    assert [event["type"] for event in events[:4]] == [
+    assert [event["type"] for event in events[:3]] == [
         "run.started",
-        "assistant.delta",
         "tool.started",
         "tool.completed",
     ]
-    assert events[1]["text"] == "正在查询本机投递记录…"
     assert [event["seq"] for event in events] == list(range(1, len(events) + 1))
     assert all(event["conversation_id"] == events[0]["conversation_id"] for event in events)
     assert all(event["run_id"] == events[0]["run_id"] for event in events)
     assert all(event["task_id"] == events[0]["task_id"] for event in events)
     assert events[-2]["type"] == "assistant.message"
-    assert events[-2]["text"].startswith("查询到 1 家公司的最新投递记录：")
-    assert "示例公司｜数据分析师" in events[-2]["text"]
+    assert "示例公司" in events[-2]["text"]
+    assert "数据分析师" in events[-2]["text"]
     assert events[-1]["type"] == "run.completed"
     streamed_answer = "".join(event.get("text", "") for event in events if event["type"] == "assistant.delta")
-    assert streamed_answer.endswith(events[-2]["text"])
+    assert streamed_answer == events[-2]["text"]
     assert conversation_id == events[0]["conversation_id"]
     assert [message["role"] for message in saved_conversation["messages"]] == ["user", "assistant"]
     assert saved_conversation["messages"][0]["content"] == "查一下示例公司的投递"

@@ -138,7 +138,9 @@ def test_fixed_agent_scenarios_have_evidence_backed_terminals(
 
     tool_sequence = [event.tool_name for event in events if event.type == "tool.started"]
     assert tool_sequence == scenario["expected_tool_sequence"]
-    assert events[-1].type == scenario["expected_terminal"]
+    assert events[-1].type == scenario["expected_terminal"], [
+        (event.type, event.error_code, event.text) for event in events
+    ]
     if scenario.get("expected_error_code"):
         assert events[-1].error_code == scenario["expected_error_code"]
 

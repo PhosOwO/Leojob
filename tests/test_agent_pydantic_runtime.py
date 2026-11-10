@@ -107,21 +107,23 @@ def test_stream_separates_tool_events_and_final_answer_without_private_payloads(
         _collect(agent, "查一下示例公司的投递", deps, "run_123")
     )
 
-    assert [event.type for event in events[:4]] == ["run.started", "assistant.delta", "tool.started", "tool.completed"]
-    assert events[1].text == "正在查询本机投递记录…"
+    assert [event.type for event in events[:3]] == ["run.started", "tool.started", "tool.completed"]
     assert all(event.conversation_id == "run_123" and event.run_id == "run_123" for event in events)
     assert [event.seq for event in events] == list(range(1, len(events) + 1))
     assert [event.as_dict()["event_id"] for event in events] == [f"run_123:{i}" for i in range(1, len(events) + 1)]
     assert len(events[2].tool_call_id or "") == 16
     assert events[2].tool_call_id != "lookup-1"
     assert events[-2].type == "assistant.message"
-    assert events[-2].text.startswith("查询到 1 家公司的最新投递记录：")
-    assert "示例公司｜数据分析师" in events[-2].text
+    assert events[-2].text.startswith("小狸查到了 **1 条投递记录**～🦊")
+    assert "**示例公司**的数据分析师" in events[-2].text
     assert "".join(event.text or "" for event in events if event.type == "assistant.delta").endswith(events[-2].text)
     assert len(calls) == 1
     assert calls[0][0] == "applications_search"
     assert calls[0][2]["database"] == "applications.sqlite3"
-    serialized_tool_events = json.dumps([event.as_dict() for event in events[2:4]], ensure_ascii=False)
+    serialized_tool_events = json.dumps(
+        [event.as_dict() for event in events if event.type in {"tool.started", "tool.completed"}],
+        ensure_ascii=False,
+    )
     assert "示例公司" not in serialized_tool_events
     assert "数据分析师" not in serialized_tool_events
     assert "query" not in serialized_tool_events
@@ -259,7 +261,7 @@ def test_empty_search_result_is_not_reported_alongside_later_matches(monkeypatch
     events = asyncio.run(_collect(agent, "查看腾讯的 JD", deps, "run_refined_search"))
 
     answer = next(event.text for event in events if event.type == "assistant.message")
-    assert "找到 1 个岗位" in answer
+    assert "小狸找到 **1 个岗位**啦～🦊" in answer
     assert "没有找到符合条件的岗位" not in answer
     assert calls == 2
 
@@ -513,7 +515,7 @@ def test_model_question_without_tool_call_enters_clarification_wait(monkeypatch)
     deps = ApplicationSearchDeps(Path("applications.sqlite3"), tool_executor=lambda *_args: _safe_result())
     events = asyncio.run(_collect(build_applications_agent(FunctionModel(stream_function=ask)), "查询公司投递", deps, "run_question"))
 
-    assert [event.type for event in events] == ["run.started", "assistant.delta", "question.required", "run.awaiting_input"]
+    assert [event.type for event in events] == ["run.started", "question.required", "run.awaiting_input"]
     question = events[-2]
     assert question.text == "你想查询哪家公司的投递记录？"
     assert question.question_id
@@ -709,7 +711,7 @@ def test_empty_recommendation_skips_details_but_delivers_verified_empty_result(m
         ("summarize_verified_results", "running"),
         ("summarize_verified_results", "completed"),
     ]
-    assert "没有找到符合条件的岗位" in events[-2].text
+    assert "没找到符合条件的岗位" in events[-2].text
 
 
 @pytest.mark.parametrize(

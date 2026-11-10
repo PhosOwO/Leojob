@@ -72,7 +72,8 @@ def test_applications_search_defaults_to_latest_per_company_and_can_return_expli
 def test_jobs_search_and_recommend_use_only_catalog_facts(monkeypatch, tmp_path: Path):
     rows = [
         {"id": "job-1", "company": "Example", "job": "Backend", "industry": "Tech",
-         "location": "Shanghai", "active": True, "applied": False, "mark": ""},
+         "location": "Shanghai", "apply_url": "https://careers.example/jobs/1",
+         "active": True, "applied": False, "mark": ""},
         {"id": "job-2", "company": "Example", "job": "Frontend", "industry": "Tech",
          "location": "Shanghai", "active": True, "applied": True, "mark": ""},
         {"id": "job-3", "company": "Other", "job": "Backend", "industry": "Tech",
@@ -92,13 +93,15 @@ def test_jobs_search_and_recommend_use_only_catalog_facts(monkeypatch, tmp_path:
 
     assert searched["total"] == 1
     assert searched["jobs"][0]["id"] == "job-1"
+    assert searched["jobs"][0]["apply_url"] == "https://careers.example/jobs/1"
     assert recommended["total"] == 1
     assert recommended["jobs"][0]["id"] == "job-1"
 
 
 def test_job_detail_requires_active_snapshot_and_returns_bounded_fields(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(read_tools, "_catalog_rows", lambda *_args: [{
-        "id": "job-1", "company": "Example", "job": "Backend", "description": "D" * 3500,
+        "id": "job-1", "company": "Example", "job": "Backend",
+        "apply_url": "https://careers.example/jobs/1", "description": "D" * 3500,
         "active": True,
     }])
     payloads, checker = _checker_calls()
@@ -109,9 +112,17 @@ def test_job_detail_requires_active_snapshot_and_returns_bounded_fields(monkeypa
 
     detail = read_tools.job_detail(read_tools.JobDetailArgs(job_id="job-1"), **kwargs)
     assert len(detail["job"]["description"]) <= 3000
+    assert detail["job"]["apply_url"] == "https://careers.example/jobs/1"
     assert len(payloads) == 1
     with pytest.raises(ValueError, match="找不到该岗位"):
         read_tools.job_detail(read_tools.JobDetailArgs(job_id="missing"), **kwargs)
+
+
+def test_job_apply_links_require_http_hosts_without_credentials() -> None:
+    assert read_tools._is_public_http_url("https://careers.example/jobs/1")
+    assert not read_tools._is_public_http_url("javascript:alert(1)")
+    assert not read_tools._is_public_http_url("http://localhost/jobs/1")
+    assert not read_tools._is_public_http_url("https://user:pass@careers.example/jobs/1")
 
 
 def test_diagnostics_summary_allowlists_aggregate_fields_only(monkeypatch, tmp_path: Path):

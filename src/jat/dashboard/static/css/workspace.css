@@ -1683,10 +1683,13 @@ body #resumeWorkshopPanel .rs-add-paragraph {
 }
 body #resumeWorkshopPanel .rs-add-paragraph:hover { border-color: var(--forest); background: var(--forest-soft); color: var(--forest); }
 body #resumeWorkshopPanel .rs-editor-footer {
-  display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 13px; border-top: 1px solid var(--line); color: var(--muted-text); font-size: 10.5px;
+  display: flex; flex: 0 0 25px; height: 25px; box-sizing: border-box; align-items: center; justify-content: flex-end; gap: 10px;
+  padding: 0 13px; border-top: 1px solid var(--line); color: var(--muted-text); font-size: 10.5px;
 }
 body #resumeWorkshopPanel .rs-doc-stats { color: var(--muted-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+body #resumeWorkshopPanel .rs-doc-menu-head { justify-content: flex-start; gap: 8px; }
+body #resumeWorkshopPanel .rs-doc-menu-head > span { margin-right: auto; }
+body #resumeWorkshopPanel .rs-doc-menu-head .rs-doc-new-button { flex: 0 0 auto; }
 body #resumeWorkshopPanel .rs-preview { display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--soft-bg); }
 body #resumeWorkshopPanel .rs-preview-toolbar { flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface-card); }
 body #resumeWorkshopPanel .rs-zoom-control { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; color: var(--muted-text); font-size: 11px; }
@@ -1717,6 +1720,11 @@ body #resumeWorkshopPanel .rs-page-caption { position: absolute; top: -18px; lef
 body #resumeWorkshopPanel .rs-paper-end { margin: 0; color: var(--muted-text); font-size: 11px; }
 body #resumeWorkshopPanel .rs-library { display: flex; flex-direction: column; flex: 0 0 250px; border-left: 1px solid var(--line); background: var(--surface-card); }
 body #resumeWorkshopPanel .rs-library-heading { padding: 16px 16px 10px; }
+body #resumeWorkshopPanel .rs-library-heading { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+body #resumeWorkshopPanel .rs-library-heading p { grid-column: 1 / -1; }
+body #resumeWorkshopPanel .rs-library-heading-toggle { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-card); color: var(--muted-text); cursor: pointer; }
+body #resumeWorkshopPanel .rs-library-heading-toggle:hover { color: var(--forest); border-color: var(--forest); }
+body #resumeWorkshopPanel .rs-library-heading-toggle svg { transition: transform .18s ease; }
 body #resumeWorkshopPanel .rs-library-heading h2 { margin: 0 0 6px; color: var(--ink); font-size: 15px; font-weight: 650; }
 body #resumeWorkshopPanel .rs-library-heading p { margin: 0; color: var(--muted-text); font-size: 11px; }
 body #resumeWorkshopPanel .rs-library-tabs { display: flex; margin: 0 14px; border-bottom: 1px solid var(--line); }
@@ -2197,6 +2205,8 @@ body #resumeWorkshopPanel .rs-library {
   transform: none !important;
   box-shadow: none !important;
 }
+body #resumeWorkshopPanel.is-library-closed .rs-library { display: none !important; }
+body #resumeWorkshopPanel #studioLibraryExpand { display: none; }
 
 /* 左侧编辑区：更干净的文档式层级 */
 body #resumeWorkshopPanel .rs-editor { background: #fbfaf8; }
@@ -2236,7 +2246,7 @@ body #resumeWorkshopPanel .rs-edit-cell:last-child:not(:first-child) { font-size
 /* ≤1300：编辑区在左，预览在上、样式库固定在下，不再隐藏；优先保证纸张缩放 */
 @container rs (max-width: 1300px) {
   body #resumeWorkshopPanel .rs-workbench {
-    display: grid;
+    position: relative; display: grid;
     grid-template-columns: minmax(240px, 40%) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) 230px;
   }
@@ -2244,16 +2254,30 @@ body #resumeWorkshopPanel .rs-edit-cell:last-child:not(:first-child) { font-size
     grid-column: 1; grid-row: 1 / span 2; display: flex; min-width: 0; min-height: 0;
     border-right: 1px solid var(--line); border-bottom: 0;
   }
-  body #resumeWorkshopPanel .rs-preview { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; border-bottom: 1px solid var(--line); }
+  body #resumeWorkshopPanel .rs-preview { position: static; grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; border-bottom: 1px solid var(--line); }
   body #resumeWorkshopPanel .rs-library {
     display: flex; grid-column: 2; grid-row: 2; min-width: 0; min-height: 0;
     border-left: 0; border-top: 1px solid var(--line); background: var(--surface-card);
   }
   body #resumeWorkshopPanel .rs-resizer { display: none !important; }
   body #resumeWorkshopPanel #studioLibraryToggle { display: none !important; }
-  body #resumeWorkshopPanel.is-library-closed .rs-workbench { grid-template-rows: minmax(0, 1fr) 230px; }
+  body #resumeWorkshopPanel.is-library-closed .rs-workbench { grid-template-rows: minmax(0, 1fr) 0; }
   body #resumeWorkshopPanel.is-library-closed .rs-preview { grid-row: 1; border-bottom: 1px solid var(--line); }
-  body #resumeWorkshopPanel.is-library-closed .rs-library { display: flex !important; }
+  body #resumeWorkshopPanel.is-library-closed .rs-library { display: none !important; }
+  body #resumeWorkshopPanel.is-library-closed #studioLibraryExpand {
+    display: flex; position: absolute; z-index: 5; right: 0; bottom: 0; left: 40%;
+    width: 60%; height: 24px; align-items: center; justify-content: center; padding: 0;
+    border: 0; border-top: 1px solid rgba(31, 122, 77, .18); border-radius: 0;
+    background: rgba(250, 252, 250, .78); color: #527565;
+    box-shadow: 0 -2px 8px rgba(23, 42, 32, .05); cursor: pointer;
+    transition: color .16s ease, background .16s ease, box-shadow .16s ease;
+  }
+  body #resumeWorkshopPanel.is-library-closed #studioLibraryExpand:hover,
+  body #resumeWorkshopPanel.is-library-closed #studioLibraryExpand:focus-visible {
+    background: rgba(255,255,255,.96); color: var(--forest); box-shadow: 0 -3px 10px rgba(23, 42, 32, .1);
+  }
+  body #resumeWorkshopPanel.is-library-closed #studioLibraryExpand:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
+  body #resumeWorkshopPanel.is-library-closed.is-editor-collapsed #studioLibraryExpand { left: 0; width: 100%; }
   body #resumeWorkshopPanel.is-editor-collapsed .rs-workbench { grid-template-columns: minmax(0, 1fr); }
   body #resumeWorkshopPanel.is-editor-collapsed .rs-preview { grid-column: 1; grid-row: 1; }
   body #resumeWorkshopPanel.is-editor-collapsed .rs-library { grid-column: 1; grid-row: 2; }

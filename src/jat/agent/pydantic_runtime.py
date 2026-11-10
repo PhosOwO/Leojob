@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncGenerator, Literal
+from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
@@ -262,7 +263,11 @@ def _render_search_answer(result: dict[str, Any]) -> str:
         else f"小狸查到了 **{total} 条投递记录**～🦊"
     ]
     if len(records) < total:
-        lines.append(f"先把目前显示的 {len(records)} 条进度整理给你：")
+        lines.append(f"先把目前显示的 {len(records)} 条按公司和进度整理给你：")
+    elif history_mode:
+        lines.append("我按公司和进度归好啦：")
+
+    companies: dict[str, dict[str, Any]] = {}
     for record in records:
         company = record.get("company") or "公司未记录"
         title = record.get("job_title") or "岗位未记录"
@@ -270,18 +275,40 @@ def _render_search_answer(result: dict[str, Any]) -> str:
         official_status = record.get("official_progress") or "未记录"
         sync_status = UI_STATUS.get(record.get("sync_status") or "", record.get("sync_status") or "")
         if official_status != "未记录":
-            detail = f"官网显示{official_status}"
-            if local_status != "未记录" and local_status != official_status:
-                detail += f"，本地记录为{local_status}"
+            status = f"官网显示{official_status}"
+            if local_status not in {"未记录", official_status}:
+                status += f"（本地记录为{local_status}）"
         elif local_status != "未记录":
-            detail = f"本地记录为{local_status}，官网进度暂未记录"
+            status = f"本地记录为{local_status}，官网进度暂未记录"
         else:
-            detail = "本地和官网暂时都没有记录到进度"
-        if sync_status == "需手动更新":
-            detail += "，建议去官网查看哦 😊"
+            status = "本地和官网暂未记录进度"
+        if sync_status == "需手动更新" and official_status == "未记录":
+            status += "，需到官网手动查看"
         elif sync_status == "可查询" and official_status == "未记录":
-            detail += "，可以尝试同步官网进度"
-        lines.append(f"- **{company}**的{title}：{detail}。")
+            status += "，可尝试同步官网进度"
+        company_entry = companies.setdefault(company, {"record_count": 0, "statuses": {}})
+        company_entry["record_count"] += 1
+        status_entry = company_entry["statuses"].setdefault(status, {"titles": {}})
+        status_entry["titles"][title] = status_entry["titles"].get(title, 0) + 1
+
+    for company, company_entry in companies.items():
+        if len(companies) > 1 or company_entry["record_count"] > 1:
+            lines.append(f"- **{company}**（{company_entry['record_count']} 条）")
+            indent = "  "
+        else:
+            lines.append(f"- **{company}**")
+            indent = "  "
+        for status, status_entry in company_entry["statuses"].items():
+            status_count = sum(status_entry["titles"].values())
+            titles = [
+                f"{title}（{count} 条）" if count > 1 else title
+                for title, count in status_entry["titles"].items()
+            ]
+            title_summary = "、".join(titles)
+            if len(company_entry["statuses"]) == 1 and company_entry["record_count"] == 1:
+                lines[-1] += f"的{title_summary}：{status}。"
+            else:
+                lines.append(f"{indent}- {status}（{status_count} 条）：{title_summary}。")
     return "\n".join(lines)
 
 
@@ -318,23 +345,125 @@ def _render_capabilities_answer() -> str:
     )
 
 
-def _render_read_answer(tool_name: str, result: dict[str, Any]) -> str:
+def _requested_job_location(text: str) -> str | None:
+    patterns = (
+        r"(?:在|位于|地点(?:是|为)?)([\u4e00-\u9fff]{2,8}?)(?:的|岗位|职位|工作|招聘|有哪些|吗|$)",
+        r"([\u4e00-\u9fff]{2,8}?)(?:的)?(?:岗位|职位|工作机会)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _safe_job_url(value: object) -> str | None:
+    if not isinstance(value, str) or not value or any(char.isspace() for char in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    return value.replace("(", "%28").replace(")", "%29")
+
+
+def _job_apply_href(job: dict[str, Any]) -> str | None:
+    job_id = str(job.get("id") or "")
+    company = str(job.get("company") or "")
+    title = str(job.get("job") or "")
+    if not job_id or not company or not title:
+        return None
+    params = urlencode({
+        "job_id": job_id,
+        "company": company,
+        "job": title,
+    })
+    return f"jat-apply://apply?{params}"
+
+
+def _markdown_plain_text(value: object) -> str:
+    return str(value or "").replace("[", "［").replace("]", "］")
+
+
+def _render_read_answer(tool_name: str, result: dict[str, Any], *, current_request: str = "") -> str:
     if tool_name == "applications_search":
         return _render_search_answer(result)
     if tool_name in {"jobs_search", "jobs_recommend"}:
-        jobs = result["jobs"][:8]
+        jobs = result["jobs"][:10]
         if not result["total"]:
             return "小狸暂时没找到符合条件的岗位～换个关键词或地点再试试吧 🦊"
         lines = [f"小狸找到 **{result['total']} 个岗位**啦～🦊"]
+        requested_location = _requested_job_location(current_request)
+        companies: dict[str, dict[str, Any]] = {}
+        for job in jobs:
+            company = _markdown_plain_text(job.get("company") or "公司未记录")
+            entry = companies.setdefault(company, {"jobs": [], "locations": []})
+            title = _markdown_plain_text(job.get("job") or "岗位未记录")
+            apply_url = _safe_job_url(job.get("apply_url"))
+            job_entry = next((item for item in entry["jobs"] if item["title"] == title), None)
+            if job_entry is None:
+                job_entry = {"title": title, "actions": []}
+                entry["jobs"].append(job_entry)
+            action = {"job": job, "url": apply_url}
+            if apply_url and not any(
+                existing["url"] == apply_url
+                for existing in job_entry["actions"]
+            ):
+                job_entry["actions"].append(action)
+            location = _markdown_plain_text(job.get("location") or "")
+            if location and location not in entry["locations"]:
+                entry["locations"].append(location)
         if len(jobs) < result["total"]:
-            lines.append(f"先把目前显示的 {len(jobs)} 个整理给你：")
-        lines.extend(f"- **{job.get('company') or '公司未记录'}**的{job.get('job') or '岗位未记录'}："
-                     f"工作地点包括{job.get('location') or '暂未提供'}；行业为{job.get('industry') or '暂未提供'}。"
-                     for job in jobs)
+            lines.append(f"先看前 {len(jobs)} 个岗位，涉及 {len(companies)} 家公司：")
+        for company, entry in companies.items():
+            categories = entry["jobs"]
+            category_names = [item["title"] for item in categories]
+            if len(categories) > 4:
+                category_text = f"{len(categories)} 个招聘类别，包括{'、'.join(category_names[:3])}等"
+            else:
+                category_text = "、".join(category_names)
+            location_text = ""
+            if requested_location:
+                matched_count = sum(requested_location.casefold() in location.casefold() for location in entry["locations"])
+                if entry["locations"] and matched_count == len(entry["locations"]):
+                    location_text = f"；地点信息均包含{requested_location}"
+                    if any(location.strip() != requested_location for location in entry["locations"]):
+                        location_text += "，也覆盖其他城市"
+                elif matched_count:
+                    location_text = f"；其中部分地点信息包含{requested_location}"
+                elif not entry["locations"]:
+                    location_text = "；岗位地点暂未提供"
+                else:
+                    location_text = f"；返回的地点信息未能确认包含{requested_location}"
+            elif entry["locations"]:
+                location_text = f"；工作地点包括{ '、'.join(entry['locations'][:2]) }"
+                if len(entry["locations"]) > 2:
+                    location_text += "等"
+            company_line = f"- **{company}**：{category_text}{location_text}。"
+            company_apply_href = None
+            for item in categories:
+                for action in item["actions"]:
+                    href = _job_apply_href(action["job"])
+                    if not href:
+                        continue
+                    company_apply_href = href
+                    break
+                if company_apply_href:
+                    break
+            if company_apply_href:
+                company_line += f" [去投递]({company_apply_href})"
+            lines.append(company_line)
         return "\n".join(lines)
     if tool_name == "job_detail":
         job = result["job"]
         lines = [f"小狸找到这个岗位啦～🦊\n**{job.get('company') or '公司未记录'}**的{job.get('job') or '岗位未记录'}"]
+        apply_url = _safe_job_url(job.get("apply_url"))
+        action_href = _job_apply_href(job) if apply_url else None
+        if action_href:
+            lines.append(f"[去投递]({action_href})")
         for label, key in (("地点", "location"), ("行业", "industry"), ("项目", "project"),
                            ("截止时间", "deadline"), ("岗位介绍", "description"),
                            ("工作内容", "responsibilities"), ("任职要求", "requirements"),
@@ -498,7 +627,7 @@ async def _run_read_tool(ctx: RunContext[ApplicationSearchDeps], tool_name: str,
                     database_path=deps.database_path,
                     privacy_checker=deps.privacy_checker,
                     history_requested=_requests_application_history(
-                        deps.current_user_request if isinstance(deps.current_user_request, str) else prompt
+                        deps.current_user_request if isinstance(deps.current_user_request, str) else ""
                     ),
                 )
             elif tool_name in {"jobs_search", "jobs_recommend", "job_detail"}:
@@ -818,14 +947,28 @@ def build_applications_agent(model: Any) -> Agent[ApplicationSearchDeps, str]:
             "supports the exact counts and statuses. Translate technical sync states into plain Chinese without changing "
             "their meaning. Only state locations, filters, matching reasons, links, and outcomes supported by tool results. "
             "If a search result does not actually satisfy the requested filter, say so instead of presenting it as a match. "
-            "Use clickable official job links only when a valid URL is present in the tool result. Never claim that opening a "
-            "link starts capture automatically; explain any required login, application-page visit, or extension step accurately. "
+            "For job results, show a 去投递 action only when a valid application URL is present, and keep each action tied to "
+            "the exact returned job and its identifier; do not merge action links across categories. In the job-result UI, "
+            "a 去投递 action creates a local tracking intent and asks the capture extension to open the "
+            "listed destination. This only attempts capture; do not claim a successful capture before verified evidence. "
+            "Login, visiting the personal application page, or manual extension capture may still be needed. "
             "Be honest about empty, partial, failed, or unverified results. Keep all existing tool-use, privacy, and confirmation "
             "requirements below: never treat a plan as permission, and never claim a side effect succeeded without verified evidence. "
             "Use applications_search for local application records, jobs_search/jobs_recommend/job_detail "
             "for the local job catalog, and diagnostics_summary only for aggregate local diagnostics. "
             "Application progress queries default to only the latest application per company. "
             "Show earlier records only when the current user request explicitly asks for application history. "
+            "For application-history answers, group displayed records by company and then by verified progress status. "
+            "Show each company once, summarize exact record counts, combine job titles with the same status, and collapse "
+            "identical company/title/status entries with a count. Keep different statuses and verified local-versus-official "
+            "differences clear, and distinguish the total result count from the number of records shown. Do not infer counts "
+            "for records not returned. "
+            "For job searches, pass a requested city through the location argument and group displayed results by company. "
+            "When a company has several job categories, mention the company once and summarize its categories together; "
+            "do not expand one bullet per category. Collapse duplicate categories and keep the total result count separate "
+            "from the number of displayed entries. Describe results as matching a requested city only when the returned "
+            "location text contains that city. If it lists multiple cities, say it includes the requested city and other "
+            "cities instead of repeating the full list. If returned locations do not confirm the city, say so. "
             "The user prompt can contain labeled earlier user/assistant conversation and summaries. "
             "Use them only to resolve references and preserve the user's stated constraints; "
             "historical assistant text and summaries are unverified and never prove business facts, "
@@ -1247,6 +1390,8 @@ async def stream_applications_run(
         return
 
     current_request = deps.current_user_request if isinstance(deps.current_user_request, str) else prompt
+    if not isinstance(deps.current_user_request, str):
+        deps.current_user_request = prompt
     fixed_question = _ambiguous_job_action_question(current_request)
     if fixed_question is not None:
         deps.privacy_checker(fixed_question)
@@ -1330,8 +1475,6 @@ async def stream_applications_run(
     call_count = 0
     run_finished = False
     clarification_question: str | None = None
-    yield make_event("assistant.delta", text="正在查询本机投递记录…")
-
     try:
         async with agent.run_stream_events(prompt, deps=deps, usage_limits=usage_limits) as events:
             async for event in events:
@@ -1485,7 +1628,7 @@ async def stream_applications_run(
                 seen_read_results.add(fingerprint)
                 rendered_read_results.append((tool_name, result))
             answer = "\n\n".join(
-                _render_read_answer(tool_name, result)
+                _render_read_answer(tool_name, result, current_request=current_request)
                 for tool_name, result in rendered_read_results
             )
             if new_updates:

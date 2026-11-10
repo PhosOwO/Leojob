@@ -461,13 +461,33 @@
   }
 
   function appendInline(parent, text) {
-    const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+    text = text.replace(/\]\\+\(/g, "](");
+    const pattern = /\[([^\]]+)\]\(((?:https?:\/\/|jat-apply:\/\/)[^\s)]+)\)|(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       parent.append(document.createTextNode(text.slice(cursor, match.index)));
       if (match[1]) {
+        const isTrackedApply = match[2].startsWith("jat-apply://");
         const link = document.createElement("a");
-        link.href = match[2]; link.textContent = match[1]; link.target = "_blank"; link.rel = "noopener noreferrer";
+        link.href = isTrackedApply ? "#" : match[2];
+        link.textContent = match[1];
+        if (isTrackedApply) {
+          link.addEventListener("click", event => {
+            event.preventDefault();
+            try {
+              const action = new URL(match[2]);
+              const params = action.searchParams;
+              if (typeof window.beginTrackedJobApplication === "function") {
+                window.beginTrackedJobApplication({
+                  jobId: params.get("job_id"), company: params.get("company"),
+                  job: params.get("job"), button: link,
+                });
+              }
+            } catch (_) { /* Ignore malformed assistant action links. */ }
+          });
+        } else {
+          link.target = "_blank"; link.rel = "noopener noreferrer";
+        }
         parent.append(link);
       } else {
         const token = match[3];
@@ -891,12 +911,6 @@
     } else if (data.type === "assistant.delta") {
       if (typeof data.text !== "string" || data.text.length > 8_000 || assistant._receivedMessage !== null) {
         assistant._invalidProtocol = true;
-        return;
-      }
-      if (!assistant._progressSeen && assistant._toolCalls.size === 0 && assistant._rawText === "" && data.text === "正在查询本机投递记录…") {
-        assistant._progressSeen = true;
-        const label = assistant.querySelector("span:last-child");
-        if (label) label.textContent = data.text;
         return;
       }
       promoteToReply(assistant);

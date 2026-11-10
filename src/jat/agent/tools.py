@@ -327,12 +327,13 @@ def _safe_record(row: dict[str, Any], aliases: object = ()) -> dict[str, str]:
 
 
 def _safe_job(row: dict[str, Any], aliases: object = (), *, include_jd: bool = False) -> dict[str, str]:
-    keys = ("id", "company", "job", "industry", "location", "project", "deadline", "application_status")
+    keys = ("id", "company", "job", "industry", "location", "apply_url", "project", "deadline", "application_status")
     if include_jd:
         keys += ("description", "responsibilities", "requirements", "bonus")
     result: dict[str, str] = {}
     for key in keys:
-        value = str(row.get(key) or "")[:3000 if key in {"description", "responsibilities", "requirements", "bonus"} else 300]
+        limit = 3000 if key in {"description", "responsibilities", "requirements", "bonus"} else 2000 if key == "apply_url" else 300
+        value = str(row.get(key) or "")[:limit]
         if value:
             result[key] = anonymize_text(_transform_value(value, aliases), purpose="job_content").text
     intent = row.get("intent")

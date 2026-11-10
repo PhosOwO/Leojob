@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Callable, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -70,6 +72,7 @@ class JobSummary(_StrictModel):
     job: ShortText = ""
     industry: ShortText = ""
     location: ShortText = ""
+    apply_url: Annotated[str, Field(max_length=2000)] = ""
     project: ShortText = ""
     deadline: ShortText = ""
     application_status: ShortText = ""
@@ -88,6 +91,7 @@ class JobDetail(_StrictModel):
     job: ShortText = ""
     industry: ShortText = ""
     location: ShortText = ""
+    apply_url: Annotated[str, Field(max_length=2000)] = ""
     project: ShortText = ""
     deadline: ShortText = ""
     application_status: ShortText = ""
@@ -251,6 +255,9 @@ def _safe_job_data(row: dict[str, Any], *, include_jd: bool = False) -> dict[str
     result: dict[str, Any] = {key: safe.get(key, "") for key in (
         "id", "company", "job", "industry", "location", "project", "deadline", "application_status"
     )}
+    apply_url = safe.get("apply_url", "")
+    if _is_public_http_url(apply_url):
+        result["apply_url"] = apply_url[:2000]
     if include_jd:
         for key in ("description", "responsibilities", "requirements", "bonus"):
             result[key] = safe.get(key, "")
@@ -261,6 +268,27 @@ def _safe_job_data(row: dict[str, Any], *, include_jd: bool = False) -> dict[str
     if intent_detail:
         result["intent_detail"] = intent_detail
     return result
+
+
+def _is_public_http_url(value: str) -> bool:
+    if not value or any(char.isspace() for char in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        hostname = (parsed.hostname or "").casefold().rstrip(".")
+        _ = parsed.port
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            address = None
+        return (
+            parsed.scheme in {"http", "https"} and "." in hostname
+            and not hostname.endswith((".localhost", ".local", ".internal"))
+            and (address is None or address.is_global)
+            and parsed.username is None and parsed.password is None
+        )
+    except ValueError:
+        return False
 
 
 def _matches_job(row: dict[str, Any], *, query: str, industry: str, location: str) -> bool:

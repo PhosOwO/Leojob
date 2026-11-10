@@ -143,21 +143,25 @@ def _build_handler(
     demo_backends_lock = threading.Lock()
     audit_notice_lock = threading.Lock()
     audit_notice_reported = False
-    conversation_store = ConversationFileStore(database_path.with_name("agent-conversations"))
-    # A dashboard process owns one fresh default conversation. Reloads reuse it;
-    # restarting the project starts a new conversation while old file sessions
-    # remain available through the history picker.
+    conversation_store = None
     default_v2_conversation: dict[str, str | None] = {"id": None}
-    try:
-        agent_state_store = AgentStateStore(conversation_store)
-        agent_state_store.recover_after_restart()
-        sync_job_store = SyncJobStore(conversation_store.root / "sync-jobs")
-        sync_job_store.recover_after_restart()
-        if not demo_mode:
+    if not demo_mode:
+        conversation_store = ConversationFileStore(database_path.with_name("agent-conversations"))
+        # A dashboard process owns one fresh default conversation. Reloads reuse it;
+        # restarting the project starts a new conversation while old file sessions
+        # remain available through the history picker.
+        try:
+            agent_state_store = AgentStateStore(conversation_store)
+            agent_state_store.recover_after_restart()
+            sync_job_store = SyncJobStore(conversation_store.root / "sync-jobs")
+            sync_job_store.recover_after_restart()
             discard_legacy_agent_session_store(database_path.with_name("agent-sessions.sqlite3"))
-    except Exception:
-        conversation_store.close()
-        raise
+        except Exception:
+            conversation_store.close()
+            raise
+    else:
+        agent_state_store = None
+        sync_job_store = None
     active_v2_conversations: set[str] = set()
     active_v2_tasks: dict[str, threading.Event] = {}
     active_v2_approvals: dict[str, dict[str, object]] = {}
@@ -336,6 +340,16 @@ def _build_handler(
                 return
             if route == "/":
                 self._send_html(200, index_page())
+                return
+            if demo_mode and route.startswith("/api/agent/"):
+                backend = self._get_demo_backend()
+                if route == "/api/agent/conversations":
+                    query = parse_qs(urlparse(self.path).query)
+                    requested_id = (query.get("conversation_id") or query.get("id") or [None])[0]
+                    self._send_json(200, backend.get_agent_conversation(requested_id))
+                else:
+                    status, payload = backend.get(route)
+                    self._send_json(status, payload)
                 return
             if route == "/api/agent/conversations":
                 if not self._is_local_agent_request():
@@ -569,6 +583,8 @@ def _build_handler(
                 status, result = backend.post(route, payload)
                 if route == "/api/resume/category-advice" and status == 200 and self.headers.get("Accept", "").startswith("text/event-stream"):
                     self._send_demo_advice_stream(result)
+                elif route == "/api/agent/v2/chat" and status == 200 and self.headers.get("Accept", "").startswith("text/event-stream"):
+                    self._send_demo_agent_stream(result.get("events", []))
                 else:
                     self._send_json(status, result)
                 return
@@ -1895,9 +1911,25 @@ def _build_handler(
                     catalog_row = next((row for row in read_catalog(job_catalog_path, job_marks_path).get("rows", []) if str(row.get("id")) == job_id), None)
                     if not catalog_row or catalog_row.get("company") != company or catalog_row.get("job") != job:
                         raise ValueError("岗位机会已变化，请刷新后重试。")
+                    apply_url = str(catalog_row.get("apply_url") or "")
+                    try:
+                        parsed_apply_url = urlsplit(apply_url)
+                        _ = parsed_apply_url.port
+                    except ValueError:
+                        raise ValueError("该岗位没有可用的招聘链接。") from None
+                    if (
+                        parsed_apply_url.scheme not in {"http", "https"}
+                        or not parsed_apply_url.hostname
+                        or parsed_apply_url.username is not None
+                        or parsed_apply_url.password is not None
+                    ):
+                        raise ValueError("该岗位没有可用的招聘链接。")
                     result = create_job_application_intent(database_path, job_id, company, job)
                     company_key = default_catalog().resolve_company_key(company) or normalize_company_key(company)
-                    self._send_json(200, {"ok": True, **result, "company_key": company_key})
+                    self._send_json(200, {
+                        "ok": True, **result, "company_key": company_key,
+                        "apply_url": apply_url,
+                    })
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception:
@@ -2317,6 +2349,22 @@ def _build_handler(
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_demo_agent_stream(self, events: object) -> None:
+            safe_events = events if isinstance(events, list) else []
+            frames = [
+                f"event: agent\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+                for event in safe_events if isinstance(event, dict)
+            ]
+            body = "".join(frames).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self._send_demo_cookie()
+            self.end_headers()
+            self.wfile.write(body)
+
         def _send_static_asset(self, asset_name: str) -> None:
             static_root = STATIC_DIR.resolve()
             asset_path = (static_root / asset_name).resolve()
@@ -2385,7 +2433,8 @@ def _build_handler(
             return data if isinstance(data, dict) else {}
 
     def close_agent_resources() -> None:
-        conversation_store.close()
+        if conversation_store is not None:
+            conversation_store.close()
 
     DashboardHandler.close_agent_resources = staticmethod(close_agent_resources)  # type: ignore[attr-defined]
 

@@ -12,12 +12,15 @@
     const studioRedoButton = document.querySelector("#studioRedoButton");
     const studioEditorToggle = document.querySelector("#studioEditorToggle");
     const studioLibraryToggle = document.querySelector("#studioLibraryToggle");
+    const studioLibraryHeadingToggle = document.querySelector("#studioLibraryHeadingToggle");
+    const studioLibraryExpand = document.querySelector("#studioLibraryExpand");
     const studioFileMenuButton = document.querySelector("#studioFileMenuButton");
     const studioFileMenu = document.querySelector("#studioFileMenu");
     const studioBackupButton = document.querySelector("#studioBackupButton");
     const studioExportMdButton = document.querySelector("#studioExportMdButton");
     const studioImportFileButton = document.querySelector("#studioImportFileButton");
     const studioFile = document.querySelector("#studioFile");
+    const studioUploadResumeButton = document.querySelector("#studioUploadResumeButton");
     const studioPrintButton = document.querySelector("#studioPrintButton");
     const studioModeSimple = document.querySelector("#studioModeSimple");
     const studioModeMarkdown = document.querySelector("#studioModeMarkdown");
@@ -1678,8 +1681,16 @@ GPA 3.8 / 4.0，专业前 10%
     }
     function syncStudioLibraryMode() {
       studioPanel.classList.toggle("is-library-closed", !studioLibraryOpen);
+      studioLibraryExpand.hidden = false;
+      studioLibraryExpand.classList.toggle("is-library-open", studioLibraryOpen);
+      studioLibraryExpand.setAttribute("aria-label", studioLibraryOpen ? "收起简历样式" : "展开简历样式");
+      studioLibraryExpand.title = studioLibraryOpen ? "收起简历样式" : "展开简历样式";
       studioPanel.classList.remove("is-library-open");
       studioLibraryToggle.setAttribute("aria-expanded", String(studioLibraryOpen));
+      studioLibraryHeadingToggle.setAttribute("aria-expanded", String(studioLibraryOpen));
+      studioLibraryHeadingToggle.setAttribute("aria-label", studioLibraryOpen ? "收起简历样式" : "展开简历样式");
+      studioLibraryHeadingToggle.title = studioLibraryOpen ? "收起简历样式" : "展开简历样式";
+      studioLibraryHeadingToggle.firstElementChild.style.transform = studioLibraryOpen ? "rotate(180deg)" : "rotate(0deg)";
     }
 
     /* ── 分页渲染 ── */
@@ -2341,6 +2352,7 @@ GPA 3.8 / 4.0，专业前 10%
     function toggleStudioLibrary() {
       studioLibraryOpen = !studioLibraryOpen;
       syncStudioLibraryMode();
+      saveStudioLayout();
       closeStudioLineMenu();
       requestAnimationFrame(scheduleStudioZoomSync);
     }
@@ -2350,6 +2362,7 @@ GPA 3.8 / 4.0，专业前 10%
           editor: Number(getComputedStyle(studioPanel).getPropertyValue("--rs-editor-width").replace("px", "")) || 400,
           library: Number(getComputedStyle(studioPanel).getPropertyValue("--rs-library-width").replace("px", "")) || 270,
           editorOpen: studioEditorOpen,
+          libraryOpen: studioLibraryOpen,
         }));
       } catch (_error) { /* layout is optional */ }
     }
@@ -2359,6 +2372,7 @@ GPA 3.8 / 4.0，专业前 10%
         if (raw && Number.isFinite(Number(raw.editor))) studioPanel.style.setProperty("--rs-editor-width", `${Math.max(260, Math.min(620, Number(raw.editor)))}px`);
         if (raw && Number.isFinite(Number(raw.library))) studioPanel.style.setProperty("--rs-library-width", `${Math.max(220, Math.min(420, Number(raw.library)))}px`);
         if (raw && raw.editorOpen === false) { studioEditorOpen = false; studioPanel.classList.add("is-editor-collapsed"); studioEditorToggle.setAttribute("aria-pressed", "false"); }
+        if (raw && raw.libraryOpen === false) studioLibraryOpen = false;
       } catch (_error) { /* ignore */ }
     }
     function startStudioResize(event, side) {
@@ -2475,8 +2489,18 @@ GPA 3.8 / 4.0，专业前 10%
             if (!response.ok || !result.ok) throw new Error(result.error || "文件读取失败");
             markdown = result.markdown;
           }
-        } else {
+        } else if (/\.(md|txt)$/i.test(file.name)) {
           markdown = await file.text();
+        } else {
+          const contentBase64 = await fileToBase64(file);
+          const response = await fetch(DashboardApiRoutes.resumeImport, {
+            method: "POST",
+            headers: {"content-type": "application/json"},
+            body: JSON.stringify({filename: file.name, content_base64: contentBase64}),
+          });
+          const result = await readJsonResponse(response, "文件读取失败");
+          if (!response.ok || !result.ok) throw new Error(result.error || "文件读取失败");
+          markdown = result.markdown;
         }
         if (isBackup) {
           const doc = {
@@ -2673,6 +2697,8 @@ GPA 3.8 / 4.0，专业前 10%
     studioRedoButton.addEventListener("click", redoStudio);
     studioEditorToggle.addEventListener("click", toggleStudioEditor);
     studioLibraryToggle.addEventListener("click", toggleStudioLibrary);
+    studioLibraryHeadingToggle.addEventListener("click", toggleStudioLibrary);
+    studioLibraryExpand.addEventListener("click", toggleStudioLibrary);
     studioFileMenuButton.addEventListener("click", event => {
       event.stopPropagation();
       const open = studioFileMenu.hidden;
@@ -2694,6 +2720,7 @@ GPA 3.8 / 4.0，专业前 10%
       studioNotify("Markdown 已导出到本地。", "已导出", "is-success");
     });
     studioImportFileButton.addEventListener("click", () => { studioFile.click(); studioFileMenu.hidden = true; });
+    studioUploadResumeButton.addEventListener("click", () => studioFile.click());
     studioFile.addEventListener("change", () => importStudioFile(studioFile.files && studioFile.files[0]));
     studioPrintButton.addEventListener("click", printStudioResume);
     studioModeSimple.addEventListener("click", () => setStudioMode("simple"));

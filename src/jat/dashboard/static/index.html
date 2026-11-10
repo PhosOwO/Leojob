@@ -419,7 +419,9 @@
             <div id="studioDocMenu" class="rs-doc-menu" role="menu" aria-label="我的简历" hidden>
               <div class="rs-doc-menu-head">
                 <span>我的简历（<span id="studioDocMenuCount">1</span>）</span>
-                <button id="studioNewButton" type="button" class="rs-doc-new-button">＋ 新建</button>
+                <button id="studioUploadResumeButton" type="button" class="rs-doc-new-button"
+                  title="上传并解析简历文件">上传</button>
+                <button id="studioNewButton" type="button" class="rs-doc-new-button">新建</button>
               </div>
               <div id="studioDocList" class="rs-doc-list"></div>
             </div>
@@ -466,8 +468,9 @@
               <div id="studioFileMenu" class="rs-file-menu" hidden>
                 <button id="studioBackupButton" type="button">下载可编辑备份</button>
                 <button id="studioExportMdButton" type="button">导出 Markdown</button>
-                <button id="studioImportFileButton" type="button">导入备份 / Markdown</button>
-                <input id="studioFile" type="file" accept=".md,.json,.txt,text/plain,text/markdown,application/json"
+                <button id="studioImportFileButton" type="button">导入简历 / 备份</button>
+                <input id="studioFile" type="file"
+                  accept=".md,.txt,.json,.doc,.docx,.pdf,text/plain,text/markdown,application/json,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
                   hidden>
               </div>
             </div>
@@ -495,7 +498,6 @@
             <textarea id="studioMarkdownArea" class="rs-markdown-editor" spellcheck="false" aria-label="Markdown 简历内容"
               hidden></textarea>
             <footer class="rs-editor-footer">
-              <span>内容自动保存到本机 · 无需登录</span>
               <span id="studioDocStats" class="rs-doc-stats">0 字</span>
             </footer>
           </aside>
@@ -570,12 +572,25 @@
               <div id="studioPages" class="rs-pages" aria-label="简历纸张预览"></div>
               <p class="rs-paper-end">内容写到哪里，纸张就延伸到哪里。</p>
             </div>
+            <button id="studioLibraryExpand" type="button" aria-label="展开简历样式" title="展开简历样式" hidden>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m7 14 5-5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round" />
+              </svg>
+            </button>
           </main>
           <div class="rs-resizer rs-resizer-right" id="studioLibraryResizer" role="separator" aria-label="调整样式库宽度"
             aria-orientation="vertical" tabindex="0"></div>
           <aside class="rs-library" id="studioLibrary">
             <div class="rs-library-heading">
               <h2>简历样式</h2>
+              <button id="studioLibraryHeadingToggle" type="button" class="rs-library-heading-toggle"
+                aria-label="收起简历样式" title="收起简历样式" aria-controls="studioLibrary" aria-expanded="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="m7 14 5-5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round" />
+                </svg>
+              </button>
               <p>先选一份风格，再补充你的经历。</p>
             </div>
             <div class="rs-library-tabs" role="tablist" aria-label="模板与内容">
@@ -597,22 +612,31 @@
     </div>
   </main>
   <details id="agentChat" class="agent-chat">
-    <summary aria-label="打开小狸求职助手"><img class="agent-chat-launcher-image" src="/static/images/little-fox.png" alt=""><span id="agentChatPendingBadge" class="agent-chat-pending-badge" hidden>待处理</span></summary>
+    <summary aria-label="打开小狸求职助手"><img class="agent-chat-launcher-image" src="/static/images/little-fox.png"
+        alt=""><span id="agentChatPendingBadge" class="agent-chat-pending-badge" hidden>待处理</span></summary>
     <section class="agent-chat-panel" aria-label="Agent 对话">
       <aside id="agentChatSidebar" class="agent-chat-sidebar" aria-label="聊天导航" hidden>
-        <button id="agentChatNew" class="agent-chat-new" type="button" disabled><span aria-hidden="true">＋</span>新聊天</button>
+        <button id="agentChatNew" class="agent-chat-new" type="button" disabled><span
+            aria-hidden="true">＋</span>新聊天</button>
         <h2>历史会话</h2>
         <nav id="agentChatHistoryList" class="agent-chat-history-list" aria-label="历史会话列表"></nav>
       </aside>
       <div class="agent-chat-main">
         <header class="agent-chat-header">
           <div class="agent-chat-header-leading">
-            <button id="agentChatHistoryToggle" class="agent-chat-history-toggle" type="button" aria-label="打开历史会话" aria-expanded="false" aria-controls="agentChatSidebar">☰</button>
-            <div class="agent-chat-brand"><span class="agent-chat-brand-mark" aria-hidden="true"><img src="/static/images/little-fox.png" alt=""></span><div><h2>小狸</h2><span id="agentChatConversationTitle" class="agent-chat-conversation-title">新聊天</span></div></div>
+            <button id="agentChatHistoryToggle" class="agent-chat-history-toggle" type="button" aria-label="打开历史会话"
+              aria-expanded="false" aria-controls="agentChatSidebar">☰</button>
+            <div class="agent-chat-brand"><span class="agent-chat-brand-mark" aria-hidden="true"><img
+                  src="/static/images/little-fox.png" alt=""></span>
+              <div>
+                <h2>小狸</h2><span id="agentChatConversationTitle" class="agent-chat-conversation-title">新聊天</span>
+              </div>
+            </div>
           </div>
           <button id="agentChatClose" class="agent-chat-close" type="button" aria-label="关闭 Agent 助手">×</button>
         </header>
-        <div id="agentChatLog" class="agent-chat-log" role="log" aria-live="polite" aria-relevant="additions text"></div>
+        <div id="agentChatLog" class="agent-chat-log" role="log" aria-live="polite" aria-relevant="additions text">
+        </div>
         <button id="agentChatJumpLatest" class="agent-chat-jump-latest" type="button" hidden>有新消息 ↓</button>
         <div id="agentChatStarters" class="agent-chat-starters" aria-label="快捷提问">
           <button type="button" data-agent-prompt="查一下我的投递进度">查投递进度</button>
@@ -632,15 +656,21 @@
             <span id="agentChatCharCount" class="agent-chat-char-count">0 / 7900</span>
             <span id="agentChatSaveStatus" class="sr-only" role="status"></span>
             <div class="agent-chat-actions">
-              <button id="agentChatStop" type="button" aria-label="取消当前任务" title="取消当前任务；已提交的更改可能无法撤回" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
-              <button id="agentChatSend" type="submit" aria-label="发送消息"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h15M12 5l7 7-7 7" /></svg></button>
+              <button id="agentChatStop" type="button" aria-label="取消当前任务" title="取消当前任务；已提交的更改可能无法撤回" disabled><svg
+                  aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M8 5v14M16 5v14" />
+                </svg></button>
+              <button id="agentChatSend" type="submit" aria-label="发送消息"><svg aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M4 12h15M12 5l7 7-7 7" />
+                </svg></button>
             </div>
           </div>
         </form>
       </div>
     </section>
   </details>
-  <dialog id="agentChatActionDialog" class="agent-confirm-dialog" aria-labelledby="agentChatActionTitle" aria-describedby="agentChatActionDescription">
+  <dialog id="agentChatActionDialog" class="agent-confirm-dialog" aria-labelledby="agentChatActionTitle"
+    aria-describedby="agentChatActionDescription">
     <form method="dialog" class="agent-confirm-form">
       <h2 id="agentChatActionTitle"></h2>
       <p id="agentChatActionDescription"></p>
