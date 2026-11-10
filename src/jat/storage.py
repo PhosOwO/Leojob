@@ -447,6 +447,99 @@ def archive_application(path: Path, record_uuid: str, *, reason: str = "user_del
         )
 
 
+def agent_company_archive_candidates(path: Path, company: str) -> list[dict[str, Any]]:
+    """Find exact active company identities and their active records for an Agent preview."""
+    if not isinstance(company, str) or not company.strip() or len(company) > 200:
+        raise ValueError("请提供公司名称。")
+    wanted = " ".join(company.casefold().split())
+    with database_session(path) as connection:
+        rows = connection.execute(
+            "SELECT a.record_uuid,a.company_uuid,a.company,a.company_key,c.display_name,c.canonical_key "
+            "FROM applications a JOIN companies c ON c.company_uuid=a.company_uuid "
+            "WHERE a.is_archived=0 AND c.is_archived=0 ORDER BY a.record_uuid"
+        ).fetchall()
+        alias_rows = connection.execute(
+            "SELECT normalized_alias,company_uuid FROM company_aliases WHERE status='confirmed' "
+            "AND alias_type IN ('company_key','display_label')"
+        ).fetchall()
+    aliases: dict[str, set[str]] = {}
+    for row in alias_rows:
+        alias = " ".join(str(row["normalized_alias"] or "").casefold().split())
+        if alias:
+            aliases.setdefault(alias, set()).add(str(row["company_uuid"]))
+    candidates: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        uuid = str(row["company_uuid"] or "")
+        names = {
+            " ".join(str(row[field] or "").casefold().split())
+            for field in ("company", "company_key", "display_name", "canonical_key")
+        }
+        alias_matches = aliases.get(wanted, set())
+        if wanted in names or uuid in alias_matches:
+            item = candidates.setdefault(uuid, {
+                "company_uuid": uuid,
+                "display_name": str(row["display_name"] or row["company"] or ""),
+                "record_uuids": [],
+            })
+            item["record_uuids"].append(str(row["record_uuid"]))
+    return [candidates[key] for key in sorted(candidates)]
+
+
+def agent_archive_company_if_unchanged(
+    path: Path, company_uuid: str, expected_record_uuids: list[str], *, reason: str = "user_deleted",
+) -> int:
+    """Atomically recheck an approved company scope, snapshot, and archive all records."""
+    if (not isinstance(company_uuid, str) or not company_uuid.strip() or len(company_uuid) > 80
+            or not isinstance(expected_record_uuids, list) or not expected_record_uuids
+            or any(not isinstance(item, str) or not item or len(item) > 80 for item in expected_record_uuids)):
+        raise ValueError("公司归档范围无效，请重新确认。")
+    expected = sorted(set(expected_record_uuids))
+    if len(expected) != len(expected_record_uuids):
+        raise ValueError("公司归档范围无效，请重新确认。")
+    connection = connect_database(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        company = connection.execute(
+            "SELECT company_uuid FROM companies WHERE company_uuid=? AND is_archived=0", (company_uuid,),
+        ).fetchone()
+        current_rows = connection.execute(
+            "SELECT * FROM applications WHERE company_uuid=? AND is_archived=0 ORDER BY record_uuid",
+            (company_uuid,),
+        ).fetchall()
+        current = [str(row["record_uuid"]) for row in current_rows]
+        if company is None or current != expected:
+            raise ValueError("公司投递范围在确认期间已变化，请重新预览并确认。")
+        now = datetime.now().isoformat(timespec="seconds")
+        for row in current_rows:
+            _archive_row(connection, dict(row), reason=reason)
+        cursor = connection.execute(
+            "UPDATE applications SET is_archived=1,archive_scope='company',archived_at=?,archive_reason=? "
+            "WHERE company_uuid=? AND is_archived=0",
+            (now, reason, company_uuid),
+        )
+        if cursor.rowcount != len(expected):
+            raise ValueError("公司投递范围在归档期间已变化，请重新预览并确认。")
+        company_cursor = connection.execute(
+            "UPDATE companies SET is_archived=1,updated_at=? WHERE company_uuid=? AND is_archived=0",
+            (now, company_uuid),
+        )
+        if company_cursor.rowcount != 1:
+            raise ValueError("公司状态在归档期间已变化，请重新预览并确认。")
+        connection.execute(
+            "UPDATE application_identity_registry SET state='archived',record_location='active',updated_at=? "
+            "WHERE company_uuid=? AND record_uuid IN (SELECT record_uuid FROM applications "
+            "WHERE company_uuid=? AND archived_at=? AND archive_reason=? AND archive_scope='company')",
+            (now, company_uuid, company_uuid, now, reason),
+        )
+        connection.commit()
+        return len(expected)
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def restore_company_applications(path: Path, company_uuid: str) -> int:
     now = datetime.now().isoformat(timespec="seconds")
     with database_session(path) as connection:
@@ -530,10 +623,10 @@ def application_change_events_after(path: Path, cursor: int) -> list[int]:
 
 def job_intent_states(path: Path) -> dict[str, dict[str, str]]:
     with database_session(path) as connection:
-        rows = connection.execute("SELECT job_id,status,detail FROM job_application_intents ORDER BY updated_at DESC").fetchall()
+        rows = connection.execute("SELECT job_id,intent_id,status,detail FROM job_application_intents ORDER BY updated_at DESC").fetchall()
     states: dict[str, dict[str, str]] = {}
     for row in rows:
-        states.setdefault(str(row["job_id"]), {"status": str(row["status"]), "detail": str(row["detail"])})
+        states.setdefault(str(row["job_id"]), {"intent_id": str(row["intent_id"]), "status": str(row["status"]), "detail": str(row["detail"])})
     return states
 
 
@@ -608,6 +701,56 @@ def update_job_application_intent(path: Path, intent_id: str, status: str, detai
         if cursor.rowcount != 1:
             raise ValueError("投递意图不存在，请重新从岗位机会启动。")
     return {"status": status, "detail": detail[:300]}
+
+
+def agent_application_intent_snapshot(path: Path, intent_id: str) -> dict[str, str]:
+    """Return only the fields needed to present a local Agent status change."""
+    if not isinstance(intent_id, str) or not intent_id.strip() or len(intent_id) > 80:
+        raise ValueError("投递跟踪记录无效。")
+    with database_session(path) as connection:
+        row = connection.execute(
+            "SELECT intent_id,company,job_title,status FROM job_application_intents WHERE intent_id=?",
+            (intent_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError("投递跟踪记录已不存在，请刷新后重试。")
+    return {key: str(row[key] or "") for key in ("intent_id", "company", "job_title", "status")}
+
+
+def agent_update_application_intent_status(
+    path: Path, intent_id: str, *, expected_company: str, expected_job_title: str,
+    expected_status: str, new_status: str,
+) -> dict[str, str]:
+    """CAS-update one intent without changing its detail or linking application rows.
+
+    This narrow Agent adapter intentionally excludes ``已记录`` because the legacy
+    domain updater may also create an application link for that status.
+    """
+    allowed = {"待确认", "需要处理"}
+    if (not isinstance(intent_id, str) or not intent_id.strip() or len(intent_id) > 80
+            or not isinstance(expected_company, str) or not isinstance(expected_job_title, str)
+            or expected_status not in {"待确认", "已记录", "需要处理"}
+            or new_status not in allowed):
+        raise ValueError("投递跟踪状态更新参数无效。")
+    with database_session(path) as connection:
+        row = connection.execute(
+            "SELECT company,job_title,status FROM job_application_intents WHERE intent_id=?",
+            (intent_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("投递跟踪记录已不存在，请刷新后重试。")
+        current_status = str(row["status"] or "")
+        if current_status != expected_status:
+            raise ValueError("投递跟踪记录在确认期间已变化，请重新发起操作。")
+        cursor = connection.execute(
+            "UPDATE job_application_intents SET status=?,updated_at=? "
+            "WHERE intent_id=? AND company=? AND job_title=? AND status=?",
+            (new_status, datetime.now().isoformat(timespec="seconds"), intent_id,
+             expected_company, expected_job_title, expected_status),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("投递跟踪记录在确认期间已变化，请重新发起操作。")
+    return {"status": new_status, "previous_status": expected_status}
 
 
 def _normalize_job_title(value: str) -> str:

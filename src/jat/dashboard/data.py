@@ -14,6 +14,7 @@ from jat.company import default_catalog, normalize_company_key
 from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
 from jat.sync import SyncSummary, sync_workbook
+from jat.sync.cancellation import SyncCancellationToken
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
@@ -105,10 +106,11 @@ def _display_official_progress(value: object) -> str:
     return text
 
 
-def sync_database(
+def _sync_database_unlocked(
     *, database_path: Path, sessions_path: Path, captures_dir: Path,
     record_uuid: str | None = None, dry_run: bool = False,
     progress_callback: Callable[[int, int, str], None] | None = None,
+    cancellation_token: SyncCancellationToken | None = None,
 ) -> SyncSummary:
     from tempfile import TemporaryDirectory
     from dataclasses import replace
@@ -125,16 +127,24 @@ def sync_database(
                 sessions=sessions, columns=ExcelColumns(), captures_dir=captures_dir,
                 active_query=True, record_uuid=record_uuid, dry_run=dry_run,
                 progress_callback=progress_callback,
+                cancellation_token=cancellation_token,
             )
             workbook = load_workbook(temporary_workbook, data_only=True, read_only=True)
             sheet = workbook.active
             header = [str(cell or "").strip() for cell in next(sheet.iter_rows(values_only=True))]
             index = {name: header.index(name) for name in header if name}
+            if summary.cancelled:
+                workbook.close()
+                return replace(
+                    summary, workbook_path=database_path, diagnostics_id=run.id,
+                    diagnostics_status=run.status, diagnostics_saved=run.saved,
+                )
             if dry_run:
                 workbook.close()
                 return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
             database_rows_written = 0
             database_row_failures = 0
+            database_write_failures = 0
             site_company_uuids = {
                 key: company_uuid_for_key(database_path, key)
                 for key in (summary.site_statuses or {})
@@ -176,6 +186,7 @@ def sync_database(
                                 connection.execute("RELEASE SAVEPOINT jat_record_write")
                             except Exception as exc:
                                 database_row_failures += 1
+                                database_write_failures += 1
                                 try:
                                     connection.execute("ROLLBACK TO SAVEPOINT jat_record_write")
                                 except Exception:
@@ -201,6 +212,7 @@ def sync_database(
                                 database_rows_written += cursor.rowcount
                                 connection.execute("RELEASE SAVEPOINT jat_site_status_write")
                             except Exception as exc:
+                                database_write_failures += 1
                                 connection.execute("ROLLBACK TO SAVEPOINT jat_site_status_write")
                                 connection.execute("RELEASE SAVEPOINT jat_site_status_write")
                                 record_exception(exc, issue=SYNC_ISSUES["SITE_STATUS_WRITE_FAILED"], company=key)
@@ -214,8 +226,32 @@ def sync_database(
     return replace(
         summary, workbook_path=database_path,
         rows_updated=max(summary.rows_updated - database_row_failures, 0),
+        database_write_failures=summary.database_write_failures + database_write_failures,
         diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved,
     )
+
+
+def sync_database(
+    *, database_path: Path, sessions_path: Path, captures_dir: Path,
+    record_uuid: str | None = None, dry_run: bool = False,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+    cancellation_token: SyncCancellationToken | None = None,
+) -> SyncSummary:
+    """Run every dashboard/CLI sync through one cross-process business lock."""
+    from jat.sync.locking import sync_execution_lock
+
+    resolved_database = database_path.resolve()
+    lock_path = resolved_database.with_name(resolved_database.name + ".sync.lock")
+    with sync_execution_lock(lock_path, wait=False):
+        return _sync_database_unlocked(
+            database_path=database_path,
+            sessions_path=sessions_path,
+            captures_dir=captures_dir,
+            record_uuid=record_uuid,
+            dry_run=dry_run,
+            progress_callback=progress_callback,
+            cancellation_token=cancellation_token,
+        )
 
 
 def update_database_company_label(
@@ -393,6 +429,7 @@ def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
         "sheet_name": summary.sheet_name,
         "rows_seen": summary.rows_seen,
         "rows_updated": summary.rows_updated,
+        "database_write_failures": summary.database_write_failures,
         "dry_run": summary.dry_run,
         "diagnostics_id": summary.diagnostics_id,
         "diagnostics_saved": summary.diagnostics_saved,

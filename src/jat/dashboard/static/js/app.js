@@ -430,7 +430,7 @@
       });
       renderApplicationFeed(visibleTable(applyDraftCompanyLabels(currentTable)));
     }));
-    document.querySelectorAll(".sidebar-group-toggle").forEach(toggle => toggle.addEventListener("click", () => {
+    document.querySelectorAll(".sidebar-group-toggle[aria-expanded]").forEach(toggle => toggle.addEventListener("click", () => {
       const expanded = toggle.getAttribute("aria-expanded") === "true";
       const content = document.getElementById(toggle.getAttribute("aria-controls"));
       toggle.setAttribute("aria-expanded", String(!expanded));

@@ -8,6 +8,9 @@ import re
 import unicodedata
 import urllib.error
 import urllib.request
+import os
+import threading
+from contextlib import contextmanager
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +25,64 @@ MCP_ENDPOINT = "https://docs.qq.com/openapi/mcp"
 MCP_FILE_ID = "DUXJLSnZoTVFhVUVs"
 MCP_SHEET_ID = "tkaHEa"
 MCP_VIEW_ID = "vKWCWH"
+
+_CATALOG_MUTATION_THREAD_LOCK = threading.RLock()
+_CATALOG_MUTATION_LOCK_STATE = threading.local()
+
+
+@contextmanager
+def catalog_mutation_lock(*paths: Path):
+    """Serialize catalog/mark file read-modify-write operations across threads and processes.
+
+    Lock files contain no user data and are intentionally retained to avoid lock-file
+    replacement races. Nested calls in the same thread reuse already-held locks.
+    """
+    with _CATALOG_MUTATION_THREAD_LOCK:
+        held: set[str] = getattr(_CATALOG_MUTATION_LOCK_STATE, "paths", set())
+        acquired: list[tuple[str, Any, str]] = []
+        try:
+            for target in sorted({str(Path(path).resolve()) for path in paths}):
+                if target in held:
+                    continue
+                target_path = Path(target)
+                lock_path = target_path.with_name(target_path.name + ".lock")
+                lock_path.parent.mkdir(parents=True, exist_ok=True)
+                handle = lock_path.open("a+b")
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        handle.seek(0, os.SEEK_END)
+                        if handle.tell() == 0:
+                            handle.write(b"\0")
+                            handle.flush()
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                        lock_kind = "windows"
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                        lock_kind = "posix"
+                except BaseException:
+                    handle.close()
+                    raise
+                held.add(target)
+                _CATALOG_MUTATION_LOCK_STATE.paths = held
+                acquired.append((target, handle, lock_kind))
+            yield
+        finally:
+            for target, handle, lock_kind in reversed(acquired):
+                try:
+                    if lock_kind == "windows":
+                        import msvcrt
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                finally:
+                    handle.close()
+                    held.discard(target)
+            _CATALOG_MUTATION_LOCK_STATE.paths = held
 
 _COMPANY_CAMPAIGN_MARKERS = ("秋季校招", "秋招", "春季校招", "春招", "校园招聘", "校招", "提前批", "北斗计划", "暑期实习", "实习招聘")
 _COMPANY_SUFFIXES = ("股份有限公司", "有限责任公司", "集团有限公司", "有限公司", "集团", "控股", "招聘", "公司", "incorporated", "corporation", "limited", "ltd", "inc", "group", "holdings")
@@ -331,6 +392,11 @@ def read_catalog(
 
 
 def update_mark(marks_path: Path, keys: str | list[str], mark: str) -> None:
+    with catalog_mutation_lock(marks_path):
+        _update_mark_unlocked(marks_path, keys, mark)
+
+
+def _update_mark_unlocked(marks_path: Path, keys: str | list[str], mark: str) -> None:
     if mark == "收藏":
         update_favorite(marks_path, keys, True)
         return
@@ -349,6 +415,11 @@ def update_mark(marks_path: Path, keys: str | list[str], mark: str) -> None:
 
 
 def update_favorite(marks_path: Path, keys: str | list[str], favorite: bool) -> None:
+    with catalog_mutation_lock(marks_path):
+        _update_favorite_unlocked(marks_path, keys, favorite)
+
+
+def _update_favorite_unlocked(marks_path: Path, keys: str | list[str], favorite: bool) -> None:
     if not isinstance(favorite, bool):
         raise ValueError("收藏状态格式无效")
     item_keys = [keys] if isinstance(keys, str) else keys
@@ -366,6 +437,11 @@ def update_favorite(marks_path: Path, keys: str | list[str], favorite: bool) -> 
 
 
 def update_industry_mappings(marks_path: Path, mappings: list[dict[str, Any]]) -> None:
+    with catalog_mutation_lock(marks_path):
+        _update_industry_mappings_unlocked(marks_path, mappings)
+
+
+def _update_industry_mappings_unlocked(marks_path: Path, mappings: list[dict[str, Any]]) -> None:
     if len(mappings) > 500:
         raise ValueError("一次最多整理 500 个行业分类")
     marks = _read_json(marks_path, {})
@@ -773,7 +849,8 @@ def _read_json(path: Path, default: Any) -> Any:
 
 
 def _atomic_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    with catalog_mutation_lock(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(path)

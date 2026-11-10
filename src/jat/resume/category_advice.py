@@ -12,6 +12,7 @@ from jat.resume.job_digest import JobDigest, digest_for_llm, find_job_digest, re
 from jat.resume.llm import complete_json, complete_json_stream, ResumeLlmStreamUnsupported
 from jat.resume.parse import parse_resume_text
 from jat.resume.prompts import CATEGORY_ADVICE_SYSTEM_PROMPT, CATEGORY_ADVICE_USER_PROMPT
+from jat.privacy import Anonymization, anonymize_text, anonymize_user_input
 
 
 AdviceLlm = Callable[[dict[str, object], list[dict[str, object]], dict[str, object]], dict[str, object]]
@@ -28,6 +29,7 @@ def generate_category_advice(
     custom_skill: str = "",
     on_comment: Callable[[dict[str, object]], None] | None = None,
     thinking_mode: str = "non_thinking",
+    privacy_purpose: str = "resume",
 ) -> dict[str, object]:
     categories = read_jd_categories(categories_path)
     category = next((item for item in categories if item.id == category_id), None)
@@ -44,10 +46,41 @@ def generate_category_advice(
     job_data = [digest_for_llm(job, max_chars=1400) for job in category_jobs]
     resume_data = parsed_resume.to_dict()
     resume_sections = build_resume_sections(resume_data)
+    # Parsed identity and quasi-identifiers are gathered locally, then all resume
+    # content is anonymized before prompt construction. The map lives only here.
+    known_values: list[str] = []
+    def collect(value: object, key: str = "") -> None:
+        if isinstance(value, dict):
+            for child_key, child in value.items(): collect(child, str(child_key))
+        elif isinstance(value, list):
+            for child in value: collect(child, key)
+        elif isinstance(value, str) and key in (
+            {"name", "wechat", "phone", "birth_date", "emails"}
+            if privacy_purpose == "resume_agent"
+            else {"name", "company", "school", "project", "project_name", "location", "wechat", "phone", "birth_date", "emails"}
+        ):
+            known_values.extend(part.strip() for part in re.split(r"[,，;；]", value) if len(part.strip()) >= 2)
+    collect(resume_data)
+    detected_identifiers = anonymize_user_input(resume_text, purpose=privacy_purpose)
+    known_values.extend(original for _token, original in detected_identifiers.replacements)
+    if privacy_purpose != "resume_agent":
+        for job in category_jobs:
+            known_values.extend(value for value in (job.company, job.job_title, job.location, job.department, job.project) if value and len(value.strip()) >= 2)
+    context_data = json.dumps({"category": category_data, "jobs": job_data}, ensure_ascii=False)
+    boundary = "\n<<<JAT_LOCAL_PRIVACY_BOUNDARY_7F42>>>\n"
+    combined = anonymize_text(resume_text + boundary + context_data, known_values=known_values, purpose=privacy_purpose)
+    safe_resume, safe_context = combined.text.split(boundary, 1)
+    anonymized_resume = Anonymization(safe_resume, combined.replacements)
+    safe_context_data = json.loads(safe_context)
+    category_data = safe_context_data["category"]
+    job_data = safe_context_data["jobs"]
+    anonymized_data = _anonymize_value(resume_data, anonymized_resume)
+    anonymized_sections = build_resume_sections(anonymized_data)
     streamed_count = 0
     def validated_comment(item: dict[str, object]) -> None:
         nonlocal streamed_count
-        normalized = _normalize_comments([item], {s["anchor_id"] for s in resume_sections},
+        restored = _restore_value(item, anonymized_resume)
+        normalized = _normalize_comments([restored], {s["anchor_id"] for s in resume_sections},
             {s["anchor_id"]: s for s in resume_sections}, resume_text)
         if on_comment and normalized:
             streamed_count += 1
@@ -57,14 +90,16 @@ def generate_category_advice(
     raw_advice = llm(category_data, job_data, resume_data) if llm else _generate_with_llm(
         category_data,
         job_data,
-        resume_sections,
-        resume_markdown=resume_text,
+        anonymized_sections,
+        resume_markdown=anonymized_resume.text,
         llm_config_path=llm_config_path,
-        custom_skill=custom_skill,
+        custom_skill=str(_anonymize_value(custom_skill, anonymized_resume)),
         on_comment=validated_comment if on_comment else None,
         thinking_mode=thinking_mode,
         jd_keyword_evidence=keyword_evidence_for_llm(category_jobs, resume_text),
+        privacy_purpose=privacy_purpose,
     )
+    raw_advice = _restore_value(raw_advice, anonymized_resume)
     return {
         "parsed_resume": resume_data,
         "advice": {
@@ -89,6 +124,29 @@ def keyword_evidence_for_llm(jobs: list[JobDigest], resume_text: str, *, max_ter
         "matched_terms": report.matched_terms,
         "missing_terms": report.missing_terms,
     }
+
+
+def _anonymize_value(value: object, anonymization: object) -> object:
+    if isinstance(value, dict):
+        return {key: _anonymize_value(child, anonymization) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_anonymize_value(child, anonymization) for child in value]
+    if isinstance(value, str):
+        result = value
+        for token, original in anonymization.replacements:
+            result = result.replace(original, token)
+        return result
+    return value
+
+
+def _restore_value(value: object, anonymization: object) -> object:
+    if isinstance(value, dict):
+        return {key: _restore_value(child, anonymization) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_restore_value(child, anonymization) for child in value]
+    if isinstance(value, str):
+        return anonymization.restore(value)
+    return value
 
 
 def normalize_category_advice(
@@ -262,6 +320,7 @@ def _generate_with_llm(
     on_comment: Callable[[dict[str, object]], None] | None = None,
     thinking_mode: str = "non_thinking",
     jd_keyword_evidence: dict[str, object] | None = None,
+    privacy_purpose: str = "resume",
 ) -> dict[str, object]:
     user_prompt = CATEGORY_ADVICE_USER_PROMPT.format(
             category_json=json.dumps(category_data, ensure_ascii=False, indent=2),
@@ -286,17 +345,20 @@ def _generate_with_llm(
         try:
             result, _first_ms, _elapsed_ms = complete_json_stream(
                 system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT, user_prompt=user_prompt,
-                on_comment=on_comment, config_path=llm_config_path, thinking_mode=thinking_mode)
+                on_comment=on_comment, config_path=llm_config_path, thinking_mode=thinking_mode,
+                privacy_purpose=privacy_purpose)
             return result
         except ResumeLlmStreamUnsupported:
             return complete_json(system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT, user_prompt=user_prompt,
-                config_path=llm_config_path, diagnostic_operation="category_advice", thinking_mode=thinking_mode)
+                config_path=llm_config_path, diagnostic_operation="category_advice", thinking_mode=thinking_mode,
+                privacy_purpose=privacy_purpose)
     return complete_json(
         system_prompt=CATEGORY_ADVICE_SYSTEM_PROMPT,
         user_prompt=user_prompt,
         config_path=llm_config_path,
         diagnostic_operation="category_advice",
         thinking_mode=thinking_mode,
+        privacy_purpose=privacy_purpose,
     )
 
 

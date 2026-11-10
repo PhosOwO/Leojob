@@ -365,25 +365,38 @@ ${issueDetails}` : "";
     }
 
     async function beginOpportunityApplication(item, siteUrl, button) {
-      if (button.dataset.jatPending === "true") return;
-      setApplicationButtonPending(button, true);
-      try {
-        const response = await fetch(DashboardApiRoutes.jobCatalogIntents, {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({job_id:item.id, company:item.company, job:item.job})});
-        const result = await response.json();
-        if (!result.ok) throw new Error(result.error || "无法保存投递跟踪状态");
-        startLoginCapture(siteUrl, result.company_key, button, result.intent_id, item.company);
-      } catch (error) {
-        setApplicationButtonPending(button, false);
-        window.open(siteUrl, "_blank", "noopener,noreferrer");
-        setStatus(`官网已打开，但 Tracker 无法保存本次跟踪：${error.message || "请稍后重试"}。投递后可从官网个人记录页手动捕获。`, "仅打开官网", "is-warning");
-      }
+      return window.beginTrackedJobApplication({
+        jobId: item.id, company: item.company, job: item.job, applyUrl: siteUrl, button,
+      });
     }
 
+    window.beginTrackedJobApplication = async function ({jobId, company, job, button}) {
+      if (!jobId || !company || !job || !button || button.dataset.jatPending === "true") return;
+      setApplicationButtonPending(button, true);
+      try {
+        const response = await fetch(DashboardApiRoutes.jobCatalogIntents, {
+          method: "POST", headers: {"content-type": "application/json"},
+          body: JSON.stringify({job_id: jobId, company, job}),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "无法保存本次投递跟踪状态");
+        const applyUrl = new URL(result.apply_url || "");
+        if (!new Set(["https:", "http:"]).has(applyUrl.protocol) || applyUrl.username || applyUrl.password) {
+          throw new Error("该岗位没有可用的招聘链接");
+        }
+        startLoginCapture(applyUrl.href, result.company_key, button, result.intent_id, company);
+      } catch (error) {
+        setApplicationButtonPending(button, false);
+        setStatus(`小狸没能确认这个岗位的投递入口，因此没有打开链接：${error.message || "请刷新岗位信息后重试"}`, "无法投递", "is-warning");
+      }
+    };
+
     function setApplicationButtonPending(button, pending) {
-      if (button.classList.contains("job-apply-button")) {
+      if (button instanceof HTMLAnchorElement || button.classList.contains("job-apply-button")) {
         button.dataset.jatPending = String(pending);
         button.style.pointerEvents = pending ? "none" : "";
         button.style.cursor = pending ? "wait" : "";
+        button.setAttribute("aria-disabled", String(pending));
         return;
       }
       button.disabled = pending;

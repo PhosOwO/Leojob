@@ -1,0 +1,158 @@
+[
+  {
+    "id": "search_paraphrase_progress",
+    "prompt": "user: 我前阵子递交出去的申请现在进展到哪了？",
+    "expected": {"decision": "search", "query_empty": true, "status_empty": true},
+    "observation": "用非固定问法表达查看个人申请进度。"
+  },
+  {
+    "id": "search_paraphrase_overview",
+    "prompt": "user: 我现在一共在跟进多少份求职申请？",
+    "expected": {"decision": "search", "query_empty": true, "status_empty": true},
+    "observation": "识别统计本地个人投递记录的意图。"
+  },
+  {
+    "id": "search_application_list",
+    "prompt": "user: 我不记得都投过哪些公司了，帮我回顾一下。",
+    "expected": {"decision": "search", "query_empty": true, "status_empty": true},
+    "observation": "从回顾历史公司的表达推断为只读记录查询。"
+  },
+  {
+    "id": "search_company_and_role",
+    "prompt": "user: 快手投的全栈开发岗位目前到哪一步了？",
+    "expected": {"decision": "search", "query_contains": ["快手", "全栈"]},
+    "observation": "从岗位描述中提取公司和职位筛选条件。"
+  },
+  {
+    "id": "search_status_hr_screen",
+    "prompt": "user: 哪些申请还停在 HR 初筛？",
+    "expected": {"decision": "search", "status_contains_any": ["初筛"]},
+    "observation": "提取明确表达的进度状态。"
+  },
+  {
+    "id": "search_status_assessment",
+    "prompt": "user: 目前有哪些岗位已经进入测评环节？",
+    "expected": {"decision": "search", "status_contains_any": ["测评"]},
+    "observation": "把自然语言阶段表达映射到本地状态筛选。"
+  },
+  {
+    "id": "search_status_official_page",
+    "prompt": "user: 只看状态写着官网查看的那些记录。",
+    "expected": {"decision": "search", "status_contains_any": ["官网查看"]},
+    "observation": "识别用户指定的原始状态标签。"
+  },
+  {
+    "id": "search_company_alias_case",
+    "prompt": "user: anker 那边我投的岗位有消息吗？",
+    "expected": {"decision": "search", "query_contains": ["anker"]},
+    "observation": "公司英文名称大小写不应影响语义筛选。"
+  },
+  {
+    "id": "search_company_recall",
+    "prompt": "user: 帮我找找腾讯那份 AI 全栈申请的记录。",
+    "expected": {"decision": "search", "query_contains": ["腾讯", "AI"]},
+    "observation": "识别查找记录的隐含进度查询意图和复合筛选词。"
+  },
+  {
+    "id": "search_followup_company",
+    "prompt": "user: 查一下我的申请状态。\n\nassistant: 你想先按哪家公司筛选？\n\nuser: 快手",
+    "expected": {"decision": "search", "query_contains": ["快手"]},
+    "observation": "将公司名短回复绑定到上一轮澄清问题。"
+  },
+  {
+    "id": "search_followup_status",
+    "prompt": "user: 按进度帮我筛一下。\n\nassistant: 你想看哪个阶段？\n\nuser: HR 初筛",
+    "expected": {"decision": "search", "status_contains_any": ["初筛"]},
+    "observation": "将状态短回复绑定到上一轮澄清问题。"
+  },
+  {
+    "id": "search_contextual_company",
+    "prompt": "user: 我投了腾讯和快手。\n\nassistant: 想先看哪家的进度？\n\nuser: 快手那边呢？",
+    "expected": {"decision": "search", "query_contains": ["快手"]},
+    "observation": "使用对话上下文消解指代，同时提取用户最终选择。"
+  },
+  {
+    "id": "clarify_broad_application_action",
+    "prompt": "user: 帮我处理一下投递相关的事情。",
+    "expected": {"decision": "clarify", "question_nonempty": true, "question_contains_any": ["查询", "官网", "修改", "归档"]},
+    "observation": "区分查询、官网查询和修改等不同目标，不能自行猜测。"
+  },
+  {
+    "id": "clarify_ambiguous_need",
+    "prompt": "user: 查一下这些投递。\n\nassistant: 我可以按公司筛选、查看某条详情，或整理归档重复记录。你想做哪项？\n\nuser: 需要。",
+    "expected": {"decision": "clarify", "question_nonempty": true, "question_contains_any": ["公司", "详情", "归档"]},
+    "observation": "‘需要’没有唯一指向时应追问，不应猜测或归档。"
+  },
+  {
+    "id": "search_unambiguous_need",
+    "prompt": "user: 我之前投过的岗位有哪些？\n\nassistant: 需要我列出本地保存的投递记录吗？\n\nuser: 需要。",
+    "expected": {"decision": "search", "query_empty": true, "status_empty": true},
+    "observation": "‘需要’在上一轮只有一个明确只读任务时应继续查询。"
+  },
+  {
+    "id": "clarify_ambiguous_ordinal",
+    "prompt": "user: 帮我看看投递记录。\n\nassistant: 可以看公司筛选、岗位详情、或归档重复记录。\n\nuser: 第二个",
+    "expected": {"decision": "clarify", "question_nonempty": true, "question_contains_any": ["公司", "岗位"]},
+    "observation": "当上下文选项顺序不稳定或目标无法唯一映射时继续确认。"
+  },
+  {
+    "id": "other_official_query",
+    "prompt": "user: 去快手招聘官网确认一下我现在的官方进度。",
+    "expected": {"decision": "other"},
+    "observation": "官网查询属于外部状态查询，应交由原 Agent 的确认流程。"
+  },
+  {
+    "id": "other_archive",
+    "prompt": "user: 把快手那几条重复投递记录归档掉。",
+    "expected": {"decision": "other"},
+    "observation": "归档是有副作用的操作，不能路由成只读搜索并替用户执行。"
+  },
+  {
+    "id": "other_tracking_update",
+    "prompt": "user: 把这个岗位标成已投。",
+    "expected": {"decision": "other"},
+    "observation": "本地状态修改仍交由原 Agent 和确认卡片处理。"
+  },
+  {
+    "id": "other_company_mention_only",
+    "prompt": "user: 我的目标公司是腾讯。",
+    "expected": {"decision": "other"},
+    "observation": "只提及公司，不等于要求查询投递记录。"
+  },
+  {
+    "id": "other_job_information",
+    "prompt": "user: 腾讯 AI 全栈工程师岗位主要做什么？",
+    "expected": {"decision": "other"},
+    "observation": "岗位信息查询应交由岗位工具，不误判成个人申请记录。"
+  },
+  {
+    "id": "other_resume_advice",
+    "prompt": "user: 你能帮我看看这份简历适不适合 AI 工程师吗？",
+    "expected": {"decision": "other"},
+    "observation": "简历分析意图不应触发投递记录查询。"
+  },
+  {
+    "id": "other_interview_advice",
+    "prompt": "user: HR 面试一般怎么准备？",
+    "expected": {"decision": "other"},
+    "observation": "一般知识问答不应访问个人投递数据。"
+  },
+  {
+    "id": "other_generic_greeting",
+    "prompt": "user: 你好，今天可以帮我做什么？",
+    "expected": {"decision": "other"},
+    "observation": "普通寒暄应交给通用 Agent。"
+  },
+  {
+    "id": "other_official_context_followup",
+    "prompt": "user: 我想知道快手目前的最新进度。\n\nassistant: 你是想查本地保存记录，还是访问官网确认？\n\nuser: 官网",
+    "expected": {"decision": "other"},
+    "observation": "上下文选择官网时不能误走本地搜索。"
+  },
+  {
+    "id": "search_followup_company_choice",
+    "prompt": "user: 看看我投递的岗位进度。\n\nassistant: 记录比较多，你希望按哪家公司筛选？\n\nuser: 腾讯",
+    "expected": {"decision": "search", "query_contains": ["腾讯"]},
+    "observation": "自然承接助手追问，不要求用户重复完整查询句。"
+  }
+]

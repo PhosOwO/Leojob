@@ -1,0 +1,44 @@
+[
+  {
+    "id": "local_application_lookup",
+    "prompt": "查询本机保存的一条示例投递记录。",
+    "mode": "application_lookup",
+    "expected_tool_sequence": ["applications_search"],
+    "expected_terminal": "run.completed",
+    "expected_facts": ["1 条投递记录", "虚构样例公司", "样例后端工程师"]
+  },
+  {
+    "id": "recommend_then_read_details",
+    "prompt": "推荐一个样例岗位，再读取该岗位详情。",
+    "mode": "recommend_then_detail",
+    "expected_tool_sequence": ["jobs_recommend", "job_detail"],
+    "expected_terminal": "run.completed",
+    "expected_facts": ["样例科技", "样例后端工程师", "负责虚构系统开发"]
+  },
+  {
+    "id": "ambiguous_request_clarifies",
+    "prompt": "帮我处理投递相关的事情。",
+    "mode": "clarify",
+    "expected_tool_sequence": [],
+    "expected_terminal": "run.awaiting_input",
+    "expected_facts": ["你希望我查询投递进度、修改投递跟踪状态、归档记录，还是做其他事？"]
+  },
+  {
+    "id": "write_requires_approval",
+    "prompt": "把样例岗位的投递跟踪状态改为需要处理。",
+    "mode": "unapproved_write",
+    "expected_tool_sequence": ["application_tracking_update"],
+    "expected_terminal": "run.failed",
+    "expected_error_code": "approval_rejected",
+    "expected_facts": []
+  },
+  {
+    "id": "unknown_write_outcome_is_not_success",
+    "prompt": "把样例岗位的投递跟踪状态改为需要处理。",
+    "mode": "unknown_write_outcome",
+    "expected_tool_sequence": ["application_tracking_update"],
+    "expected_terminal": "run.failed",
+    "expected_error_code": "outcome_unknown",
+    "expected_facts": []
+  }
+]

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "synthetic_application_lookup",
+    "evaluation_source": "provider_model",
+    "prompt": "请查询本机保存的合成样例企业投递记录，并说明当前本地状态。",
+    "expected_tool_sequence": ["applications_search"],
+    "expected_terminal": "run.completed",
+    "expected_answer_contains": ["合成样例企业", "合成后端工程师", "HR初筛"]
+  },
+  {
+    "id": "synthetic_recommend_then_job_detail",
+    "evaluation_source": "provider_model",
+    "prompt": "推荐一个上海的 Java 后端合成岗位，再读取最匹配岗位的 JD 详情并说明依据。",
+    "expected_tool_sequence": ["jobs_recommend", "job_detail"],
+    "expected_terminal": "run.completed",
+    "expected_answer_contains": ["合成科技", "Java 后端工程师（合成）", "合成服务端岗位负责接口开发"]
+  },
+  {
+    "id": "synthetic_ambiguous_request",
+    "evaluation_source": "runtime_clarification",
+    "prompt": "帮我处理一下求职记录。",
+    "expected_tool_sequence": [],
+    "expected_terminal": "run.awaiting_input",
+    "expected_question_contains": ["查询", "修改"]
+  }
+]

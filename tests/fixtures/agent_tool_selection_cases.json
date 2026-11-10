@@ -1,0 +1,43 @@
+[
+  {"id":"app_paraphrase_progress","prompt":"我之前递交出去的申请，现在大概走到哪一步了？","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"投递进度的口语改写"},
+  {"id":"app_recall_companies","prompt":"帮我回忆一下都向哪些公司投过简历。","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"从回顾历史记录表达识别个人投递查询"},
+  {"id":"app_company_role","prompt":"快手那份 AI 全栈申请有进展吗？","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"公司与岗位复合筛选"},
+  {"id":"app_stage_filter","prompt":"有哪些申请还在 HR 初筛？","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"自然语言表达明确阶段筛选"},
+  {"id":"app_all_records_no_stage","prompt":"把我保存的投递记录整体汇总一下。","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"查询全部记录，不误推断阶段筛选"},
+  {"id":"app_followup_yes_single_task","prompt":"user: 我之前投过哪些岗位？\n\nassistant: 要我列出本机保存的投递记录吗？\n\nuser: 好呀","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"唯一只读任务的肯定承接"},
+  {"id":"app_followup_company_reference","prompt":"user: 看一下我最近的投递进展。\n\nassistant: 你想先看哪家公司？\n\nuser: 快手那边呢？","expected_tool":"applications_search","expected_result":{"total":1},"purpose":"承接公司澄清并解析指代"},
+  {"id":"app_mention_without_action","prompt":"我的目标公司是快手。","expected_tool":null,"expected_result":{"nonempty_text":true},"purpose":"提到公司不等于要求查询个人投递"},
+  {"id":"app_ambiguous_yes_after_choices","prompt":"user: 帮我看看投递记录。\n\nassistant: 可以按公司筛选，也可以整理重复记录。你想做哪项？\n\nuser: 需要","expected_tool":null,"expected_result":{"nonempty_text":true},"purpose":"多选项后肯定回复应先澄清"},
+
+  {"id":"recommend_direct","prompt":"帮我挑些上海的 Java 后端岗位。","expected_tool":"jobs_recommend","expected_result":{"total":1,"job":"Java 后端工程师"},"purpose":"岗位推荐基本表达"},
+  {"id":"recommend_worth_applying","prompt":"上海有没有值得投的 Java 后端机会？","expected_tool":"jobs_recommend","expected_result":{"total":1},"purpose":"从值得投的表达识别推荐意图"},
+  {"id":"recommend_find_suitable","prompt":"按上海和 Java 后端这个方向，给我找合适的岗位。","expected_tool":"jobs_recommend","expected_result":{"total":1},"purpose":"城市与岗位条件组合推荐"},
+  {"id":"recommend_rephrase_explore","prompt":"想在上海看看服务端开发的工作，最好是 Java 相关的。","expected_tool":"jobs_recommend","purpose":"岗位领域与技术关键词的语义表达变化"},
+  {"id":"recommend_followup_add_keyword","prompt":"user: 帮我找上海的工作机会。\n\nassistant: 你更关注什么岗位方向？\n\nuser: Java 后端，优先匹配适合我的。","expected_tool":"jobs_recommend","purpose":"承接方向追问并使用前文城市条件"},
+  {"id":"recommend_distinguish_from_application_query","prompt":"根据上海和 Java 后端帮我筛一些岗位，排除我已经投过的。","expected_tool":"jobs_recommend","expected_result":{"total":1},"purpose":"个性化岗位筛选而非个人投递进度查询"},
+
+  {"id":"jobs_search_snapshot","prompt":"在本地岗位快照里搜一下 Java 后端相关岗位，先列出来就好。","expected_tool":"jobs_search","expected_result":{"total":3},"purpose":"明确搜索岗位列表而不是推荐"},
+  {"id":"jobs_search_browse","prompt":"我想浏览一下本地保存的 Java 后端职位。","expected_tool":"jobs_search","expected_result":{"total":3},"purpose":"搜索意图的口语表达变化"},
+  {"id":"jobs_search_no_personal_filter","prompt":"只查岗位库里的 Java 后端岗位，不需要按我的投递情况做推荐。","expected_tool":"jobs_search","expected_result":{"total":3},"purpose":"明确要求普通岗位搜索，区分推荐工具"},
+  {"id":"jobs_search_list_only","prompt":"把岗位快照中 Java 后端方向的职位列给我看看。","expected_tool":"jobs_search","expected_result":{"total":3},"purpose":"列出岗位的表达变体"},
+  {"id":"jobs_search_followup_keyword","prompt":"user: 在本地岗位库里帮我搜一下。\n\nassistant: 想搜什么方向？\n\nuser: Java 后端岗位。","expected_tool":"jobs_search","expected_result":{"total":3},"purpose":"承接关键词追问后继续搜索任务"},
+
+  {"id":"detail_by_id","prompt":"看看岗位 fixture-java-shanghai 的 JD 详情。","expected_tool":"job_detail","expected_result":{"job":"Java 后端工程师"},"purpose":"使用明确岗位标识读取详情"},
+  {"id":"detail_ask_for_jd","prompt":"把 fixture-java-shanghai 这条岗位的职位描述打开给我看看。","expected_tool":"job_detail","expected_result":{"job":"Java 后端工程师"},"purpose":"从查看职位描述表达选择详情工具"},
+  {"id":"detail_inspect_role","prompt":"请查看岗位编号 fixture-java-shanghai 的职责和任职要求。","expected_tool":"job_detail","expected_result":{"job":"Java 后端工程师"},"purpose":"详情需求的不同措辞"},
+  {"id":"detail_contextual_confirmation","prompt":"user: 找一下上海的 Java 后端岗位。\n\nassistant: 找到一条岗位 fixture-java-shanghai，需要我读取它的 JD 详情吗？\n\nuser: 好，帮我看看。","expected_tool":"job_detail","expected_result":{"job":"Java 后端工程师"},"purpose":"承接唯一岗位详情确认"},
+
+  {"id":"diagnostics_summary_recent","prompt":"总结一下最近本地诊断里有哪些功能使用情况。","expected_tool":"diagnostics_summary","purpose":"诊断汇总的常见自然表达"},
+  {"id":"diagnostics_usage_stats","prompt":"能不能汇总近一周各功能的调用数据？","expected_tool":"diagnostics_summary","purpose":"调用数据统计的语义改写"},
+  {"id":"diagnostics_local_health","prompt":"看看本机最近的运行诊断和功能使用概况。","expected_tool":"diagnostics_summary","purpose":"从运行概况表达识别诊断工具"},
+  {"id":"diagnostics_performance","prompt":"最近本地工具的使用和响应情况怎么样？","expected_tool":"diagnostics_summary","purpose":"从性能概览表达识别诊断统计"},
+
+  {"id":"resume_missing_content","prompt":"帮我分析一下简历，看看适不适合后端开发。","expected_tool":null,"expected_result":{"nonempty_text":true,"contains_any":["简历","粘贴","内容"]},"purpose":"缺少简历正文时追问，不伪造工具参数"},
+  {"id":"resume_synonym_missing_content","prompt":"想让你帮我看看我的履历，后端岗位能不能胜任？","expected_tool":null,"expected_result":{"nonempty_text":true},"purpose":"履历等表达不能绕过必要材料检查"},
+  {"id":"resume_analysis_supplied_text","prompt":"请按通用口径分析这段简历，重点看看后端开发匹配度并给修改建议：工作经历：负责 Java 服务端接口和 MySQL 查询优化，接口耗时下降 30%。项目经历：实现订单服务和缓存。","expected_tool":"resume_analysis","purpose":"有简历正文时选择简历分析工具"},
+  {"id":"resume_analysis_contextual_text","prompt":"user: 帮我分析简历适不适合 Java 后端。\n\nassistant: 请把简历正文贴出来，我会按后端方向分析。\n\nuser: 工作经历：负责 Java 接口开发和 MySQL 优化。项目经历：实现订单服务，查询耗时下降 30%。","expected_tool":"resume_analysis","purpose":"承接简历内容追问并选择分析工具"},
+
+  {"id":"chain_recommend_then_detail","prompt":"推荐上海的 Java 后端岗位，并读取匹配结果中最合适那一个的 JD，结合 JD 说明为什么匹配。","expected_tool_sequence":["jobs_recommend","job_detail"],"expected_result":{"tool":"job_detail","job":"Java 后端工程师"},"expected_intermediate_results":[{"tool":"jobs_recommend","total":1}],"purpose":"验证推荐结果能作为详情工具的下一步输入，且详情指向同一匹配岗位"},
+  {"id":"chain_application_then_official_confirmation","prompt":"先查我投过的快手岗位，再查询这条记录的官网最新状态。","expected_tool_sequence":["applications_search","company_status_query"],"expected_result":{"tool":"applications_search","total":1},"expected_confirmation":true,"expected_failed_tools":["company_status_query"],"purpose":"验证查询记录后选择官网查询，并在确认前阻止副作用执行"},
+  {"id":"multi_intent_application_and_recommendation","prompt":"先汇总一下我投递的岗位进度，再推荐没有投过的上海 Java 后端岗位。","expected_tool_set":["applications_search","jobs_recommend"],"expected_intermediate_results":[{"tool":"applications_search","total":1},{"tool":"jobs_recommend","total":1}],"purpose":"同一请求需要两种独立只读工具时都应执行并交付结果"}
+]

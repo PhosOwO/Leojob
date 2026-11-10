@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +24,7 @@ from jat.executor import DiagnosticError, current_operation, diagnosed, record_e
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES, display_status
 from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, query_exception
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
+from jat.sync.cancellation import SyncCancellationToken, SyncRequestCancelled
 
 
 ROW_UUID_COLUMN = "__row_uuid"
@@ -46,6 +47,8 @@ class SyncSummary:
     diagnostics_saved: bool = True
     site_statuses: dict[str, dict[str, str]] | None = None
     failure_details: list[dict[str, str]] | None = None
+    database_write_failures: int = 0
+    cancelled: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,7 @@ def sync_workbook(
     active_query: bool = False,
     record_uuid: str | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
+    cancellation_token: SyncCancellationToken | None = None,
 ) -> SyncSummary:
     with stage("workbook_read"):
         try:
@@ -130,7 +134,15 @@ def sync_workbook(
             applications_cache=applications_cache, adapter_errors=adapter_errors,
             site_statuses=site_statuses, queried_at=now,
             progress_callback=progress_callback,
+            cancellation_token=cancellation_token,
         )
+        if cancellation_token and cancellation_token.is_cancelled():
+            return SyncSummary(
+                workbook_path=workbook_path, sheet_name=sheet.title,
+                rows_seen=max(sheet.max_row - 1, 0), rows_updated=0,
+                messages=[], dry_run=dry_run, site_statuses=site_statuses,
+                failure_details=failure_details, cancelled=True,
+            )
 
     if not active_query:
         record_stage("official_query", "skipped")
@@ -403,6 +415,7 @@ def _prefetch_active_queries(
     applications_cache: dict[str, list[RawApplication]], adapter_errors: dict[str, SyncIssue],
     site_statuses: dict[str, dict[str, str]], queried_at: str,
     progress_callback: Callable[[int, int, str], None] | None,
+    cancellation_token: SyncCancellationToken | None = None,
 ) -> None:
     plans: dict[str, tuple[SessionConfig, bool]] = {}
     companies: set[str] = set()
@@ -438,35 +451,68 @@ def _prefetch_active_queries(
     if not plans:
         return
 
+    plan_iter = iter(plans.items())
     with ThreadPoolExecutor(max_workers=SYNC_QUERY_CONCURRENCY, thread_name_prefix="jat-query") as executor:
-        futures = {
-            executor.submit(_fetch_company_applications, company, session, use_adapter, registry, sessions): company
-            for company, (session, use_adapter) in plans.items()
-        }
-        for future in as_completed(futures):
-            company = futures[future]
-            with stage("official_query", company=company):
+        futures = {}
+
+        def submit_available() -> None:
+            while len(futures) < SYNC_QUERY_CONCURRENCY:
                 try:
-                    applications_cache[company] = future.result()
-                    site_statuses[company] = {"status": "queryable", "queried_at": queried_at}
-                    record_step("公司查询完成", evidence={"applications_found": len(applications_cache[company])})
-                except Exception as exc:
-                    issue = query_exception(exc, company=company)
-                    adapter_errors[company] = SyncIssue(issue.code, issue.message)
-                    status = _query_status_for_issue(issue.code)
-                    site_statuses[company] = {
-                        "status": status,
-                        "queried_at": "",
-                    }
-            completed += 1
-            if progress_callback:
-                progress_callback(completed, total, company_labels.get(company, company))
+                    company, (session, use_adapter) = next(plan_iter)
+                except StopIteration:
+                    break
+                if cancellation_token:
+                    future = cancellation_token.submit(
+                        executor, _fetch_company_applications, company, session,
+                        use_adapter, registry, sessions, cancellation_token,
+                    )
+                    if future is None:
+                        break
+                else:
+                    future = executor.submit(
+                        _fetch_company_applications, company, session, use_adapter, registry, sessions, None,
+                    )
+                futures[future] = company
+
+        submit_available()
+        while futures:
+            done, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in done:
+                company = futures.pop(future)
+                if cancellation_token:
+                    cancellation_token.forget(future)
+                if future.cancelled():
+                    continue
+                with stage("official_query", company=company):
+                    try:
+                        applications_cache[company] = future.result()
+                        site_statuses[company] = {"status": "queryable", "queried_at": queried_at}
+                        record_step("公司查询完成", evidence={"applications_found": len(applications_cache[company])})
+                    except SyncRequestCancelled:
+                        continue
+                    except Exception as exc:
+                        issue = query_exception(exc, company=company)
+                        adapter_errors[company] = SyncIssue(issue.code, issue.message)
+                        status = _query_status_for_issue(issue.code)
+                        site_statuses[company] = {"status": status, "queried_at": ""}
+                completed += 1
+                if progress_callback:
+                    progress_callback(completed, total, company_labels.get(company, company))
+            if cancellation_token and cancellation_token.is_cancelled():
+                cancellation_token.cancel()
+                for future in futures:
+                    future.cancel()
+            else:
+                submit_available()
 
 
 def _fetch_company_applications(
     company: str, session: SessionConfig, use_adapter: bool,
     registry: AdapterRegistry, sessions: dict[str, SessionConfig],
+    cancellation_token: SyncCancellationToken | None = None,
 ) -> list[RawApplication]:
+    if cancellation_token and not cancellation_token.begin_request():
+        raise SyncRequestCancelled
     if use_adapter:
         adapter = registry.create(company, sessions)
         if adapter is None:

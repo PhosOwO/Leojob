@@ -22,6 +22,15 @@
     homeLink.textContent = brandMark.textContent;
     brandMark.replaceWith(homeLink);
   }
+  const syncInfo = document.querySelector("#jobCatalogSyncInfo");
+  if (syncInfo) {
+    const labelDemoCatalog = () => {
+      const text = syncInfo.textContent;
+      if (text.includes("腾讯文档岗位表")) syncInfo.textContent = text.replace("腾讯文档岗位表", "演示岗位库");
+    };
+    labelDemoCatalog();
+    new MutationObserver(labelDemoCatalog).observe(syncInfo, {childList: true, characterData: true, subtree: true});
+  }
   const titleBlock = document.querySelector(".app-sidebar .title-block");
   if (titleBlock) {
     const badge = document.createElement("span");

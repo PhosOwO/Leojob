@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import urllib.request
+from http.cookiejar import CookieJar
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -165,6 +166,60 @@ def test_dashboard_opportunities_endpoint_returns_empty_when_unconfigured(tmp_pa
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_demo_serves_sample_opportunities_and_agent_stream_without_disk_storage(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    handler = _build_handler(
+        database_path=tmp_path / "applications.sqlite3",
+        sessions_path=config_dir / "sessions.toml",
+        captures_dir=config_dir / "captures",
+        jd_categories_path=config_dir / "jd_categories.json",
+        llm_config_path=config_dir / "llm.toml",
+        opportunities_path=None,
+        opportunities_sheet=None,
+        job_catalog_path=config_dir / "job_catalog.json",
+        job_marks_path=config_dir / "job_marks.json",
+        demo_mode=True,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+    origin = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        with opener.open(f"{origin}/api/opportunities", timeout=5) as response:
+            opportunities = json.loads(response.read().decode("utf-8"))["opportunities"]
+        assert len(opportunities["rows"]) == 12
+
+        with opener.open(f"{origin}/api/agent/conversations", timeout=5) as response:
+            loaded = json.loads(response.read().decode("utf-8"))
+        assert loaded["ok"] is True
+        conversation_id = loaded["conversation"]["conversation_id"]
+
+        request = urllib.request.Request(
+            f"{origin}/api/agent/v2/chat",
+            data=json.dumps({"conversation_id": conversation_id, "message": "查一下我的投递进度"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+            method="POST",
+        )
+        with opener.open(request, timeout=5) as response:
+            assert response.headers.get_content_type() == "text/event-stream"
+            frames = response.read().decode("utf-8").strip().split("\n\n")
+        events = [json.loads(frame.split("data:", 1)[1].strip()) for frame in frames]
+        assert events[-1]["type"] == "run.completed"
+        assert events[-1]["conversation_id"] == conversation_id
+
+        with opener.open(f"{origin}/api/agent/conversations?conversation_id={conversation_id}", timeout=5) as response:
+            loaded = json.loads(response.read().decode("utf-8"))
+        assert [message["role"] for message in loaded["messages"]] == ["user", "assistant"]
+        assert not (tmp_path / "agent-conversations").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def test_dashboard_local_address_detection_allows_loopback_only() -> None:
