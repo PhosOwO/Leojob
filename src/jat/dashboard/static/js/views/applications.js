@@ -140,12 +140,13 @@
       });
       document.querySelector("#applicationFeedCount").textContent = String(filtered.length);
       applicationFeed.replaceChildren();
-      for (const entry of filtered) {
+      for (const [feedPosition, entry] of filtered.entries()) {
         const feedKey = normalize(entry.companyUuid || entry.companyKey || `record:${entry.recordUuid || entry.sourceIndex}`);
         const expanded = false;
         const card = document.createElement("article");
         card.className = `application-feed-item${expanded ? " is-expanded" : ""}`;
         card.dataset.feedKey = feedKey;
+        card.dataset.feedPosition = String(feedPosition);
         const time = document.createElement("time");
         time.className = "application-feed-time";
         if (entry.date) {
@@ -201,6 +202,7 @@
         const rowActions = renderRowActions(
           entry.siteUrl,
           entry.companyKey,
+          entry.company,
           entry.syncStatus,
           entry.queryEnabled,
           entry.recordUuid,
@@ -221,15 +223,39 @@
           const menu = document.createElement("div");
           menu.className = "application-feed-more-menu";
           menu.hidden = true;
+          const rename = document.createElement("button");
+          rename.type = "button";
+          rename.className = "rename-company";
+          rename.textContent = "\u91cd\u547d\u540d";
+          rename.title = "\u91cd\u547d\u540d\u516c\u53f8\u663e\u793a\u540d\u79f0";
+          rename.addEventListener("click", () => {
+            menu.hidden = true;
+            card.classList.remove("is-menu-open");
+            document.querySelector(".progress-main")?.classList.remove("is-feed-menu-open");
+            moreButton.setAttribute("aria-expanded", "false");
+            renameCompanyLabel(entry.recordUuid, entry.sourceIndex, entry.company, rename);
+          });
           const remove = document.createElement("button");
           remove.type = "button";
           remove.className = "delete-record";
           remove.textContent = "删除记录";
-          remove.addEventListener("click", () => deleteRecord(entry.recordUuid, remove));
-          menu.appendChild(remove);
+          remove.addEventListener("click", () => {
+            menu.hidden = true;
+            card.classList.remove("is-menu-open");
+            document.querySelector(".progress-main")?.classList.remove("is-feed-menu-open");
+            moreButton.setAttribute("aria-expanded", "false");
+            deleteRecord(entry.recordUuid, remove);
+          });
+          menu.append(rename, remove);
           moreButton.addEventListener("click", () => {
             const open = menu.hidden;
+            document.querySelectorAll(".application-feed-item.is-menu-open").forEach(item => {
+              item.classList.remove("is-menu-open");
+            });
+            const progressMain = document.querySelector(".progress-main");
+            progressMain?.classList.toggle("is-feed-menu-open", open);
             menu.hidden = !open;
+            card.classList.toggle("is-menu-open", open);
             moreButton.setAttribute("aria-expanded", String(open));
           });
           more.append(moreButton, menu);
@@ -263,9 +289,11 @@
             details.replaceWith(populated);
             details = populated;
           }
-          animateFeedDisclosure(details, open);
+          if (open) moveExpandedFeedCardToRowStart(card);
           card.classList.toggle("is-expanded", open);
           disclosure.setAttribute("aria-expanded", String(open));
+          animateFeedDisclosure(details, open);
+          if (!open) restoreApplicationFeedOrder();
         });
         body.append(info);
         const entryTop = document.createElement("div");
@@ -278,6 +306,21 @@
         applicationFeed.appendChild(card);
       }
       applicationFeedEmpty.hidden = filtered.length > 0;
+    }
+
+    function moveExpandedFeedCardToRowStart(card) {
+      const previousCard = card.previousElementSibling;
+      if (!previousCard?.classList.contains("application-feed-item")) return;
+      const cardRect = card.getBoundingClientRect();
+      const previousRect = previousCard.getBoundingClientRect();
+      const sharesRow = Math.abs(cardRect.top - previousRect.top) < 2;
+      if (sharesRow && cardRect.left > previousRect.left) applicationFeed.insertBefore(card, previousCard);
+    }
+
+    function restoreApplicationFeedOrder() {
+      const cards = [...applicationFeed.querySelectorAll(".application-feed-item")];
+      cards.sort((left, right) => Number(left.dataset.feedPosition) - Number(right.dataset.feedPosition));
+      for (const card of cards) applicationFeed.appendChild(card);
     }
 
     function renderApplicationFeedDetails(entry, table) {
@@ -542,6 +585,7 @@
         actionsCell.appendChild(renderRowActions(
           table.site_urls?.[originalIndex] || "",
           table.company_keys?.[originalIndex] || "",
+          valueByHeader(table.headers, values, "公司"),
           valueByHeader(table.headers, values, "同步状态"),
           table.query_enabled?.[originalIndex] === true,
           table.row_uuids?.[originalIndex] || ""
@@ -626,11 +670,65 @@
       }
     }
 
-    function saveCompanyLabelDraft(recordUuid, companyLabel) {
+    function removeCompanyLabelDraft(recordUuid) {
       if (!recordUuid) return;
       const drafts = readCompanyLabelDrafts();
-      drafts[recordUuid] = companyLabel;
+      if (!Object.hasOwn(drafts, recordUuid)) return;
+      delete drafts[recordUuid];
       try { localStorage.setItem(COMPANY_LABEL_DRAFTS_KEY, JSON.stringify(drafts)); } catch (_error) {}
+    }
+
+    async function persistCompanyLabelDrafts() {
+      if (!currentTable?.row_uuids?.length) return;
+      const drafts = readCompanyLabelDrafts();
+      const savedCompanies = new Set();
+      for (let index = 0; index < currentTable.row_uuids.length; index++) {
+        const recordUuid = currentTable.row_uuids[index];
+        const label = String(drafts[recordUuid] || "").trim();
+        const companyUuid = String(currentTable.company_uuids?.[index] || "");
+        if (!label || !companyUuid || savedCompanies.has(companyUuid)) continue;
+        const response = await fetch(DashboardApiRoutes.tableCompany, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ row_index: index, record_uuid: recordUuid, company_label: label }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "\u65e0\u6cd5\u4fdd\u5b58\u516c\u53f8\u663e\u793a\u540d\u79f0");
+        savedCompanies.add(companyUuid);
+        removeCompanyLabelDraft(recordUuid);
+        jdMatches = result.jd_matches.matches || [];
+        currentTable = applyDraftCompanyLabels(result.table);
+      }
+      if (savedCompanies.size) {
+        renderTable(currentTable);
+        renderOpportunities();
+      }
+    }
+
+    async function renameCompanyLabel(recordUuid, rowIndex, currentLabel, buttonEl) {
+      const nextLabel = window.prompt("\u4fee\u6539\u516c\u53f8\u663e\u793a\u540d\u79f0\uff1b\u4f1a\u5e94\u7528\u5230\u8be5\u516c\u53f8\u5173\u8054\u7684\u5168\u90e8\u6295\u9012\u8bb0\u5f55\u3002", currentLabel);
+      if (nextLabel === null) return;
+      const label = nextLabel.trim();
+      if (!label || label === currentLabel) return;
+      buttonEl.disabled = true;
+      try {
+        const response = await fetch(DashboardApiRoutes.tableCompany, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ row_index: rowIndex, record_uuid: recordUuid, company_label: label }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "\u91cd\u547d\u540d\u5931\u8d25");
+        jdMatches = result.jd_matches.matches || [];
+        currentTable = applyDraftCompanyLabels(result.table);
+        renderTable(currentTable);
+        renderOpportunities();
+        setStatus(`\u5df2\u66f4\u65b0\u516c\u53f8\u663e\u793a\u540d\u79f0\uff1a${label}`, "\u5df2\u4fdd\u5b58", "is-success");
+      } catch (error) {
+        setStatus(error.message || "\u91cd\u547d\u540d\u5931\u8d25", "\u5931\u8d25", "is-error");
+      } finally {
+        buttonEl.disabled = false;
+      }
     }
 
     function applyDraftCompanyLabels(table) {
@@ -667,9 +765,11 @@
       return ((weights[header] || 1) / Math.max(total, 1)) * 100;
     }
 
-    function renderRowActions(siteUrl, companyKey, syncState, queryEnabled, recordUuid, includeDelete = true) {
+    function renderRowActions(siteUrl, companyKey, companyLabel, syncState, queryEnabled, recordUuid, includeDelete = true) {
       const actions = document.createElement("div");
       actions.className = "row-actions";
+      const integrationSiteUrl = siteUrl || companyWebsiteFromLabel(companyLabel);
+      const isNotIntegrated = syncState === "未接入";
       const needsBrowserRefresh = syncState === "认证失败" || syncState === "需手动更新" || !queryEnabled;
       if (queryEnabled && recordUuid && !needsBrowserRefresh) {
         const query = document.createElement("button");
@@ -679,14 +779,23 @@
         query.addEventListener("click", () => queryRecordStatus(recordUuid, query));
         actions.appendChild(query);
       }
-      if (siteUrl && needsBrowserRefresh) {
+      if ((isNotIntegrated || integrationSiteUrl) && needsBrowserRefresh) {
         const login = document.createElement("button");
         login.type = "button";
-        login.textContent = "登录并更新";
-        login.title = syncState === "需手动更新"
-          ? "在 Chrome 中打开个人投递记录页，重新捕获当前官网响应并更新"
-          : "在 Chrome 中打开个人投递记录页；登录后浏览时自动重新采集并更新";
-        login.addEventListener("click", () => startLoginCapture(siteUrl, companyKey, login));
+        if (isNotIntegrated) {
+          login.className = "integrate-company";
+          login.textContent = "接入";
+          login.title = "使用本机已保存的捕获自动解析并配置进度查询；当前仅支持首页记录";
+        } else {
+          login.textContent = "登录并更新";
+          login.title = syncState === "需手动更新"
+            ? "在 Chrome 中打开个人投递记录页，重新捕获当前官网响应并更新"
+            : "在 Chrome 中打开个人投递记录页；登录后浏览时自动重新采集并更新";
+        }
+        login.addEventListener("click", () => {
+          if (isNotIntegrated) integrateSavedCapture(companyKey, companyLabel, login);
+          else startLoginCapture(integrationSiteUrl, companyKey, login);
+        });
         actions.appendChild(login);
       }
       if (recordUuid && includeDelete) {
@@ -700,6 +809,50 @@
         actions.appendChild(remove);
       }
       return actions;
+    }
+
+    function companyWebsiteFromLabel(companyLabel) {
+      const host = String(companyLabel || "").trim().toLowerCase();
+      if (!host || !/^[a-z0-9.-]+$/.test(host) || !host.includes(".")) return "";
+      try {
+        const url = new URL(`https://${host}/`);
+        return url.hostname === host ? url.href : "";
+      } catch {
+        return "";
+      }
+    }
+
+    async function integrateSavedCapture(companyKey, companyLabel, buttonEl) {
+      buttonEl.disabled = true;
+      buttonEl.textContent = "解析中…";
+      setStatus(`正在解析本机已保存的 ${companyLabel || "公司"} 捕获…`, "接入中", "");
+      try {
+        const response = await fetch(DashboardApiRoutes.tableIntegrate, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ company_key: companyKey }),
+        });
+        const result = await response.json();
+        if (result.table) {
+          jdMatches = result.jd_matches?.matches || [];
+          currentTable = result.table;
+          renderTable(currentTable);
+          renderOpportunities();
+        }
+        if (!result.ok) {
+          setStatus(result.message || result.error || "自动接入未完成。", "接入未完成", "is-warning");
+          return;
+        }
+        const completed = result.status === "enabled";
+        setStatus(result.message || (completed ? "接入完成。" : "接入仍在后台处理。"),
+          completed ? "已接入" : "接入中", completed ? "is-success" : "is-warning");
+      } catch (error) {
+        setStatus(error.message || "无法解析本机已保存的捕获。", "接入失败", "is-error");
+      } finally {
+        if (buttonEl.isConnected) {
+          buttonEl.disabled = false;
+          buttonEl.textContent = "接入";
+        }
+      }
     }
 
     async function deleteRecord(recordUuid, buttonEl) {
@@ -748,7 +901,18 @@
         const queryState = queriedIndex >= 0 && statusIndex >= 0
           ? result.table.rows?.[queriedIndex]?.[statusIndex]
           : "";
-        if (queryState === "不可查询") {
+        const failures = result.summary?.failure_details || [];
+        const writeFailures = Number(result.summary?.database_write_failures || 0);
+        if (failures.length || writeFailures || result.summary?.result_status === "failed") {
+          const firstFailure = failures[0];
+          const company = firstFailure?.company || "该公司";
+          const reason = firstFailure?.user_reason || "暂时无法查询官网进度";
+          const writeNote = writeFailures ? "部分结果未能保存；原有进度已保留。" : "原有进度已保留。";
+          const stateNote = queryState ? `卡片状态：${queryState}。` : "";
+          setStatus(`${company}：${reason}。${stateNote}${writeNote}`, "查询未完成", "is-error");
+          return;
+        }
+        if (["不可查询", "暂不可查询", "查询失败", "需手动更新", "认证失败"].includes(queryState)) {
           setStatus("当前不可查询，进度保持原值。请查看本地诊断日志确认原因。", "不可查询", "is-error");
           return;
         }
@@ -979,7 +1143,6 @@
         });
         const result = await response.json();
         if (!result.ok) throw new Error(result.error || "保存失败");
-        saveCompanyLabelDraft(currentTable.row_uuids?.[rowIndex], companyLabel);
         jdMatches = result.jd_matches.matches || [];
         currentTable = result.table;
         renderTable(currentTable);

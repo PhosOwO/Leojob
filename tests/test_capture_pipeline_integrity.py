@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -408,5 +409,58 @@ def test_same_title_records_without_stable_identity_are_reported_not_collapsed(t
         db, records, company_label="Acme", capture_uuid="c1", capture_host="jobs.acme.test",
     ) == (0, 2)
     assert list_applications(db) == []
+
+
+def test_legacy_capture_extra_data_migration_keeps_required_hints_and_removes_raw_payload(tmp_path: Path) -> None:
+    db = tmp_path / "applications.sqlite3"
+    connection = connect_database(db)
+    raw_extra = {
+        "source_id": "application-1", "capture_uuid": "capture-1", "capture_host": "jobs.example.test",
+        "applied_at": "2026-11-01 09:00:00", "projectId": "project-7", "projectName": "秋招",
+        "recruitSubProjectCode": "campus-2026", "applyPositionId": "position-4",
+        "resumeId": "resume-4", "personId": "person-9", "statusName": "简历筛选",
+        "personalEmail": "private@example.test", "resume": {"phone": "123456"},
+        "_capture_evidence": {"items_path": "data.list", "job_title_path": "positionName",
+                              "request_id": "request-private", "status_path": "status"},
+    }
+    now = "2026-11-14T12:00:00"
+    connection.execute(
+        "INSERT INTO applications(record_uuid,company_key,company,job_title,created_at,updated_at,extra_data) "
+        "VALUES(?,?,?,?,?,?,?)",
+        ("record-1", "example", "Example", "后端工程师", now, now, json.dumps(raw_extra)),
+    )
+    connection.execute(
+        "INSERT INTO archived_applications(record_uuid,company_key,archived_at,reason,record_json) "
+        "VALUES(?,?,?,?,?)",
+        ("record-archive-1", "example", now, "legacy", json.dumps({
+            "record_uuid": "record-archive-1", "company_key": "example", "company": "Example",
+            "job_title": "后端工程师", "extra_data": raw_extra,
+        })),
+    )
+    connection.execute("DELETE FROM app_metadata WHERE key='capture_extra_data_minimal_v1'")
+    connection.commit()
+    connection.close()
+
+    with connect_database(db) as migrated:
+        active = json.loads(migrated.execute(
+            "SELECT extra_data FROM applications WHERE record_uuid='record-1'"
+        ).fetchone()[0])
+        archived = json.loads(migrated.execute(
+            "SELECT record_json FROM archived_applications WHERE record_uuid='record-archive-1'"
+        ).fetchone()[0])
+        archived_extra = json.loads(archived["extra_data"])
+        assert active["projectId"] == "project-7"
+        assert active["recruitSubProjectCode"] == "campus-2026"
+        assert active["resumeId"] == "resume-4"
+        assert active["personId"] == "person-9"
+        assert active["statusName"] == "简历筛选"
+        assert active["source_id"] == "application-1"
+        assert "personalEmail" not in active and "resume" not in active
+        assert "request_id" not in active["_capture_evidence"]
+        assert "personalEmail" not in archived_extra and "resume" not in archived_extra
+        assert archived_extra["resumeId"] == "resume-4"
+        assert archived_extra["personId"] == "person-9"
+        assert archived_extra["statusName"] == "简历筛选"
+        assert active["projectId"] == archived_extra["projectId"]
 
 

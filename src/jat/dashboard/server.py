@@ -40,6 +40,7 @@ from jat.agent.sync_job_store import SyncJobActiveError, SyncJobStore
 from jat.agent import sync_tools
 from jat.agent.retry_policy import classify_error
 from jat.capture.preview import preview_capture_directory
+from jat.capture.ingest import integrate_saved_capture
 from jat.dashboard.page import STATIC_DIR, demo_home_page, index_page
 from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
 from jat.dashboard.settings import read_api_settings, save_api_settings, test_api_connection
@@ -107,10 +108,11 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
     server.daemon_threads = True
 
-    print("Dashboard running")
-    print(f"URL: http://{args.host}:{args.port}")
-    print("Mode: demo (in-memory sample data)" if getattr(args, "demo", False) else f"Database: {database_path}")
-    print("Press Ctrl+C to stop.")
+    if getattr(args, "command", None) != "start":
+        print("Dashboard running")
+        print(f"URL: http://{args.host}:{args.port}")
+        print("Mode: demo (in-memory sample data)" if getattr(args, "demo", False) else f"Database: {database_path}")
+        print("Press Ctrl+C to stop.")
 
     try:
         server.serve_forever()
@@ -134,6 +136,13 @@ def _build_handler(
     job_marks_path: Path,
     demo_mode: bool = False,
 ) -> type[BaseHTTPRequestHandler]:
+    def read_dashboard_table() -> dict[str, object]:
+        return read_database_table(
+            database_path, sessions_path,
+            opportunity_catalog_path=job_catalog_path,
+            llm_config_path=llm_config_path,
+        )
+
     sync_jobs: dict[str, dict[str, object]] = {}
     sync_jobs_lock = threading.Lock()
     sync_worker_cancellations: dict[str, SyncCancellationToken] = {}
@@ -249,6 +258,7 @@ def _build_handler(
             summary = sync_database(
                 database_path=database_path, sessions_path=sessions_path, captures_dir=captures_dir,
                 record_uuid=record_uuid,
+                opportunity_catalog_path=job_catalog_path, llm_config_path=llm_config_path,
                 progress_callback=update_progress,
                 cancellation_token=cancellation_token,
             )
@@ -277,7 +287,7 @@ def _build_handler(
             if dashboard_job_id is not None:
                 result = {
                     "summary": summary_to_payload(summary),
-                    "table": read_database_table(database_path, sessions_path),
+                    "table": read_dashboard_table(),
                     "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                 }
                 with sync_jobs_lock:
@@ -459,7 +469,7 @@ def _build_handler(
                     200,
                     {
                         "ok": True,
-                        "table": read_database_table(database_path, sessions_path),
+                        "table": read_dashboard_table(),
                         "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     },
                 )
@@ -533,7 +543,7 @@ def _build_handler(
             if route == "/api/settings":
                 try:
                     settings = read_api_settings(llm_config_path, job_catalog_path.parent / "job_catalog.toml")
-                    table = read_database_table(database_path, sessions_path)
+                    table = read_dashboard_table()
                     settings["connections"] = {
                         "queryable_companies": sum(1 for enabled in table["query_enabled"] if enabled),
                         "tracked_companies": len(table["rows"]),
@@ -588,7 +598,7 @@ def _build_handler(
                 else:
                     self._send_json(status, result)
                 return
-            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/preview", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update", "/api/agent/v2/chat", "/api/agent/v2/cancel", "/api/agent/v2/approval", "/api/agent/conversations", "/api/agent/sync-jobs/cancel"}:
+            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/integrate", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/preview", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update", "/api/agent/v2/chat", "/api/agent/v2/cancel", "/api/agent/v2/approval", "/api/agent/conversations", "/api/agent/sync-jobs/cancel"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -1832,7 +1842,7 @@ def _build_handler(
                     )
                     self._send_json(200, {
                         "ok": True, **result,
-                        "table": read_database_table(database_path, sessions_path),
+                        "table": read_dashboard_table(),
                         "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     })
                 except (ValueError, ResumeLlmError) as exc:
@@ -1907,9 +1917,9 @@ def _build_handler(
             if route == "/api/job-catalog/intents":
                 try:
                     payload = self._read_json_body()
-                    job_id, company, job = str(payload.get("job_id") or ""), str(payload.get("company") or ""), str(payload.get("job") or "")
+                    job_id, company = str(payload.get("job_id") or ""), str(payload.get("company") or "")
                     catalog_row = next((row for row in read_catalog(job_catalog_path, job_marks_path).get("rows", []) if str(row.get("id")) == job_id), None)
-                    if not catalog_row or catalog_row.get("company") != company or catalog_row.get("job") != job:
+                    if not catalog_row or catalog_row.get("company") != company:
                         raise ValueError("岗位机会已变化，请刷新后重试。")
                     apply_url = str(catalog_row.get("apply_url") or "")
                     try:
@@ -1924,7 +1934,7 @@ def _build_handler(
                         or parsed_apply_url.password is not None
                     ):
                         raise ValueError("该岗位没有可用的招聘链接。")
-                    result = create_job_application_intent(database_path, job_id, company, job)
+                    result = create_job_application_intent(database_path, job_id, company)
                     company_key = default_catalog().resolve_company_key(company) or normalize_company_key(company)
                     self._send_json(200, {
                         "ok": True, **result, "company_key": company_key,
@@ -1959,7 +1969,7 @@ def _build_handler(
                         200,
                         {
                             "ok": True,
-                            "table": read_database_table(database_path, sessions_path),
+                            "table": read_dashboard_table(),
                             "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                         },
                     )
@@ -1978,7 +1988,7 @@ def _build_handler(
                     archive_application(database_path, record_uuid)
                     self._send_json(200, {
                         "ok": True, "record_uuid": record_uuid,
-                        "table": read_database_table(database_path, sessions_path),
+                        "table": read_dashboard_table(),
                         "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     })
                 except ValueError as exc:
@@ -1987,21 +1997,44 @@ def _build_handler(
                     self._send_json(500, {"ok": False, "error": "更新投递记录失败，请刷新后重试。"})
                 return
 
+            if route == "/api/table/integrate":
+                try:
+                    payload = self._read_json_body(max_bytes=2_000)
+                    result = integrate_saved_capture(
+                        company_key=str(payload.get("company_key") or ""),
+                        captures_dir=captures_dir,
+                        sessions_path=sessions_path,
+                        database_path=database_path,
+                        llm_config_path=llm_config_path,
+                    )
+                    self._send_json(
+                        200 if result.get("ok") else 422,
+                        {
+                            **result,
+                            "table": read_dashboard_table(),
+                            "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
+                        },
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "无法解析本机已保存的捕获，请查看本地诊断日志。"})
+                return
+
             if route == "/api/table/query":
                 store_job_id = ""
                 try:
                     payload = self._read_json_body()
                     record_uuid = str(payload.get("record_uuid") or "").strip()
-                    table = read_database_table(database_path, sessions_path)
+                    table = read_dashboard_table()
                     try:
                         row_index = table["row_uuids"].index(record_uuid)
                     except (ValueError, AttributeError) as exc:
                         raise ValueError("找不到这条投递记录，请刷新页面后重试。") from exc
                     if not record_uuid or not table["query_enabled"][row_index]:
                         raise ValueError("该公司没有可用的主动查询配置。")
-                    preview = sync_tools.build_company_query_preview(
-                        database_path, sessions_path,
-                        str(table["rows"][row_index][0]), str(table["rows"][row_index][1]),
+                    preview = sync_tools.build_record_query_preview(
+                        database_path, sessions_path, record_uuid,
                     )
                     legacy_job = sync_job_store.create_job(
                         "dashboard_sync", uuid4().hex, uuid4().hex, uuid4().hex,
@@ -2017,6 +2050,8 @@ def _build_handler(
                         sessions_path=sessions_path,
                         captures_dir=captures_dir,
                         record_uuid=record_uuid,
+                        opportunity_catalog_path=job_catalog_path,
+                        llm_config_path=llm_config_path,
                     )
                     failure_count = len(summary.failure_details or []) + int(getattr(summary, "database_write_failures", 0) or 0)
                     sync_job_store.update_progress(
@@ -2033,7 +2068,7 @@ def _build_handler(
                         {
                             "ok": True,
                             "summary": summary_to_payload(summary),
-                            "table": read_database_table(database_path, sessions_path),
+                            "table": read_dashboard_table(),
                             "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                         },
                     )

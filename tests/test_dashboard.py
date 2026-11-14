@@ -12,6 +12,7 @@ from openpyxl import Workbook, load_workbook
 
 from jat.dashboard import _build_handler, _is_local_client_address, read_opportunities
 from jat.dashboard.page import html_page
+import jat.dashboard.server as dashboard_server
 from jat.dashboard.server import _build_handler as server_build_handler
 from jat.dashboard.server import _is_local_client_address as server_is_local_client_address
 from jat.capture import applications_from_capture as public_applications_from_capture
@@ -132,6 +133,49 @@ def test_dashboard_serves_split_frontend_assets_without_changing_api(tmp_path: P
             result = json.loads(response.read().decode("utf-8"))
         assert result["ok"] is True
         assert result["database"] == str((tmp_path / "applications.sqlite3").resolve())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_integrate_endpoint_uses_saved_capture_workflow(tmp_path: Path, monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_integrate_saved_capture(**kwargs):
+        captured.update(kwargs)
+        return {"ok": True, "status": "enabled", "message": "接入完成"}
+
+    monkeypatch.setattr(dashboard_server, "integrate_saved_capture", fake_integrate_saved_capture)
+    handler = _build_handler(
+        database_path=tmp_path / "applications.sqlite3",
+        sessions_path=tmp_path / "config" / "sessions.toml",
+        captures_dir=tmp_path / "config" / "captures",
+        jd_categories_path=tmp_path / "config" / "jd_categories.json",
+        llm_config_path=tmp_path / "config" / "llm.toml",
+        opportunities_path=None,
+        opportunities_sheet=None,
+        job_catalog_path=tmp_path / "config" / "job_catalog.json",
+        job_marks_path=tmp_path / "config" / "job_marks.json",
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/table/integrate",
+            data=json.dumps({"company_key": "acmejobs"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        assert result["ok"] is True
+        assert result["status"] == "enabled"
+        assert captured["company_key"] == "acmejobs"
+        assert captured["captures_dir"] == tmp_path / "config" / "captures"
+        assert "table" in result and "jd_matches" in result
     finally:
         server.shutdown()
         server.server_close()

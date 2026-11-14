@@ -257,7 +257,9 @@ async function openTencentJobCatalog(dashboardTabId) {
   captureRevisionByTab.set(tabId, 0);
   const scriptId = `jat-job-catalog-${tabId}`;
   try { await chrome.scripting.unregisterContentScripts({ ids: [scriptId] }); } catch {}
+  try { await chrome.scripting.unregisterContentScripts({ ids: [`${scriptId}-main`] }); } catch {}
   await chrome.scripting.registerContentScripts([{ id: scriptId, matches: ["https://docs.qq.com/*"], js: ["content_script.js"], runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
+  await chrome.scripting.registerContentScripts([{ id: `${scriptId}-main`, matches: ["https://docs.qq.com/*"], js: ["page_hook.js"], world: "MAIN", runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
   await chrome.tabs.update(tabId, { url: siteUrl });
   return { ok: true, captureReady: true };
 }
@@ -267,6 +269,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   if (timer) clearTimeout(timer);
   autoCaptureTimers.delete(tabId);
   captureRevisionByTab.delete(tabId);
+  unregisterManualCaptureScripts(tabId);
   for (const [requestId, value] of authHeadersByRequest) if (value.tabId === tabId) authHeadersByRequest.delete(requestId);
   chrome.alarms.clear(intentTimeoutAlarm(tabId));
   chrome.storage.session.get(`autoIntent:${tabId}`).then(values => {
@@ -388,7 +391,13 @@ async function injectAutoCaptureForNavigation(tabId) {
   const providerDomain = (catalog.providers || []).find(item => item.key === expectedCompany?.provider)?.domains || [];
   const knownProvider = providerDomain.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`));
   if (!detected && !knownDomain && !knownProvider && url.hostname !== originalHost) return;
-  try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["content_script.js"] }); } catch {}
+  try { await injectCaptureScripts(tabId); } catch {}
+}
+
+async function injectCaptureScripts(tabId) {
+  const target = { tabId, allFrames: true };
+  await chrome.scripting.executeScript({ target, files: ["content_script.js"] });
+  await chrome.scripting.executeScript({ target, world: "MAIN", files: ["page_hook.js"] });
 }
 
 async function startCapture(tabId) {
@@ -399,13 +408,48 @@ async function startCapture(tabId) {
   recentRequestsByTab.set(tabId, []);
   captureRevisionByTab.set(tabId, 0);
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      files: ["content_script.js"]
-    });
+    await registerManualCaptureScripts(tabId);
+    await injectCaptureScripts(tabId);
   } catch {
     await queueDiagnostic(tabId, "LISTENER_FAILED");
   }
+}
+
+async function registerManualCaptureScripts(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  const pageUrl = new URL(String(tab.url || ""));
+  if (!new Set(["https:", "http:"]).has(pageUrl.protocol)) {
+    throw new Error("Capture requires a regular HTTP(S) page");
+  }
+  const scriptId = manualCaptureScriptId(tabId);
+  try { await chrome.scripting.unregisterContentScripts({ ids: [scriptId, `${scriptId}-main`] }); } catch {}
+  const matches = [`${pageUrl.protocol}//${pageUrl.hostname}/*`];
+  await chrome.scripting.registerContentScripts([{
+    id: scriptId,
+    matches,
+    js: ["content_script.js"],
+    runAt: "document_start",
+    allFrames: true,
+    persistAcrossSessions: false
+  }]);
+  await chrome.scripting.registerContentScripts([{
+    id: `${scriptId}-main`,
+    matches,
+    js: ["page_hook.js"],
+    world: "MAIN",
+    runAt: "document_start",
+    allFrames: true,
+    persistAcrossSessions: false
+  }]);
+}
+
+function manualCaptureScriptId(tabId) {
+  return `jat-manual-capture-${tabId}`;
+}
+
+async function unregisterManualCaptureScripts(tabId) {
+  const id = manualCaptureScriptId(tabId);
+  await chrome.scripting.unregisterContentScripts({ ids: [id, `${id}-main`] }).catch(() => {});
 }
 
 async function stopCapture(tabId) {
@@ -413,12 +457,14 @@ async function stopCapture(tabId) {
   if (pendingWrite) await pendingWrite.catch(() => {});
   const requests = await getCaptureRequests(tabId);
   await chrome.storage.session.remove(recordingKey(tabId));
+  await unregisterManualCaptureScripts(tabId);
   clearAuthHeadersForTab(tabId);
   return requests;
 }
 
 async function clearCapture(tabId) {
   await chrome.storage.session.remove([recordingKey(tabId), requestsKey(tabId)]);
+  await unregisterManualCaptureScripts(tabId);
   recentRequestsByTab.delete(tabId);
   captureRevisionByTab.delete(tabId);
   clearAuthHeadersForTab(tabId);
@@ -576,6 +622,7 @@ function isPersonalApplicationUrl(value) {
   let path = String(value || "").toLowerCase();
   try { path = new URL(path).pathname.toLowerCase(); } catch {}
   if (/recommend|position\/list|job\/list|hotjob|login|captcha|search\/(?:position|job|recommend)/.test(path)) return false;
+  if (/\/application\/applies(?:\/|$)/.test(path)) return true;
   return /my.?apply|personal[-_/]?center.*applications?|(?:apply|application|deliver|delivery).*(?:record|list|query|find|process)|(?:record|list|query|find|process).*(?:apply|application|deliver)/.test(path);
 }
 
@@ -679,6 +726,129 @@ async function setCaptureRequests(tabId, requests) {
   });
 }
 
+async function collectBrowserSession(capture) {
+  const pageUrl = safeUrl(capture?.pageUrl);
+  const requests = Array.isArray(capture?.requests) ? capture.requests : [];
+  const baseDiagnostics = { cookieCount: 0, cookieNames: [], endpointHost: "", sameHost: null, status: "no_candidate" };
+  if (!pageUrl) return { diagnostics: { ...baseDiagnostics, status: "invalid_page_url" } };
+  if (typeof chrome.cookies?.getAll !== "function") {
+    return { diagnostics: { ...baseDiagnostics, status: "cookies_api_unavailable" } };
+  }
+
+  const candidateUrls = [...new Set(requests
+    .filter(request => ["page_hook", "page_hook+webRequest"].includes(request?.captureSource)
+      && request.responseParseStatus === "json"
+      && request.responseJson !== null
+      && isPersonalApplicationUrl(safeUrl(request.url)?.pathname || ""))
+    .map(request => safeUrl(request.url))
+    .filter(url => url && url.protocol === "https:" && url.hostname === pageUrl.hostname)
+    .map(url => url.href))];
+  let lastDiagnostics = baseDiagnostics;
+
+  for (const endpoint of candidateUrls) {
+    const request = requests.find(item => item?.url === endpoint
+      && ["page_hook", "page_hook+webRequest"].includes(item?.captureSource)
+      && item.responseParseStatus === "json");
+    const capturedHeaders = request?.requestHeaders && typeof request.requestHeaders === "object"
+      ? request.requestHeaders
+      : {};
+    const authHeaders = Object.fromEntries(Object.entries(capturedHeaders)
+      .filter(([name, value]) => ["cookie", "authorization", "ajsessionid", "csrftoken", "x-csrf", "x-csrf-token", "x-xsrf-token"]
+        .includes(String(name).toLowerCase()) && typeof value === "string" && value.trim()));
+    const endpointUrl = new URL(endpoint);
+    if (Object.keys(authHeaders).length) {
+      const cookieNames = String(authHeaders.cookie || "").split(";")
+        .map(pair => pair.split("=", 1)[0].trim()).filter(Boolean).sort();
+      const diagnostics = {
+        cookieCount: cookieNames.length,
+        cookieNames,
+        endpointHost: endpointUrl.hostname,
+        sameHost: endpointUrl.hostname === pageUrl.hostname,
+        status: "session_imported",
+        source: "captured_request"
+      };
+      return {
+        sessionPayload: {
+          company: capture.company,
+          company_label: capture.companyLabel,
+          enabled: true,
+          mode: "auto",
+          base_url: endpointUrl.origin,
+          headers: authHeaders,
+          headers_complete: false
+        },
+        diagnostics
+      };
+    }
+    try {
+      const cookies = await chrome.cookies.getAll({ url: endpoint });
+      const validCookies = (Array.isArray(cookies) ? cookies : [])
+        .filter(cookie => typeof cookie?.name === "string" && cookie.name && typeof cookie.value === "string")
+        .filter(cookie => !/[;\r\n]/.test(cookie.name) && !/[;\r\n]/.test(cookie.value));
+      const cookieHeader = validCookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
+      const cookieNames = [...new Set(validCookies.map(cookie => cookie.name))].sort();
+      const endpointUrl = new URL(endpoint);
+      const diagnostics = {
+        cookieCount: validCookies.length,
+        cookieNames,
+        endpointHost: endpointUrl.hostname,
+        sameHost: endpointUrl.hostname === pageUrl.hostname,
+        status: validCookies.length ? "cookies_found" : "no_cookies",
+        source: "chrome.cookies"
+      };
+      lastDiagnostics = diagnostics;
+      if (!cookieHeader || cookieHeader.length > 8192) {
+        if (cookieHeader.length > 8192) lastDiagnostics = { ...diagnostics, status: "cookie_header_too_large" };
+        continue;
+      }
+      const sessionPayload = {
+        company: capture.company,
+        company_label: capture.companyLabel,
+        enabled: true,
+        mode: "auto",
+        base_url: endpointUrl.origin,
+        headers: { cookie: cookieHeader },
+        headers_complete: false
+      };
+      return { sessionPayload, diagnostics: { ...diagnostics, status: "session_imported" } };
+    } catch {
+      // Cookie values stay inside the extension and are never included in diagnostics.
+      const endpointUrl = safeUrl(endpoint);
+      lastDiagnostics = {
+        ...baseDiagnostics,
+        endpointHost: endpointUrl?.hostname || "",
+        sameHost: endpointUrl?.hostname === pageUrl.hostname,
+        status: "cookies_read_failed"
+      };
+    }
+  }
+  return { diagnostics: candidateUrls.length ? lastDiagnostics : baseDiagnostics };
+}
+
+function stripCaptureCredentials(capture) {
+  const sensitiveHeaders = new Set([
+    "cookie", "authorization", "ajsessionid", "csrftoken", "x-csrf", "x-csrf-token", "x-xsrf-token",
+    "x-appkey", "x-channel", "x-usertype"
+  ]);
+  for (const request of Array.isArray(capture?.requests) ? capture.requests : []) {
+    if (!request || typeof request !== "object") continue;
+    const headers = request.requestHeaders;
+    if (!headers || typeof headers !== "object") continue;
+    let removed = false;
+    for (const name of Object.keys(headers)) {
+      if (sensitiveHeaders.has(name.toLowerCase())) {
+        delete headers[name];
+        removed = true;
+      }
+    }
+    if (removed) request.requestHeadersComplete = false;
+  }
+}
+
+function safeUrl(value) {
+  try { return new URL(String(value || "")); } catch { return null; }
+}
+
 async function importCapture(message) {
   const tabId = message.tabId;
   const pageUrl = message.pageUrl || "";
@@ -702,10 +872,35 @@ async function importCapture(message) {
 
   try {
     const capture = await buildCapture(tabId, pageUrl);
+    const browserSession = await collectBrowserSession(capture);
+    stripCaptureCredentials(capture);
+    let browserSessionImportFailed = false;
+    capture.browserSessionDiagnostics = browserSession?.diagnostics || {
+      cookieCount: 0,
+      cookieNames: [],
+      endpointHost: "",
+      sameHost: null
+    };
     failureStage = "helper_check";
     await verifyHelperAndDashboard(helperUrl, tabId);
     failureStage = "helper_token";
     const token = await requestHelperToken(helperUrl);
+    if (browserSession?.sessionPayload) {
+      failureStage = "helper_session_import";
+      const sessionResponse = await fetch(`${helperUrl}/import-session`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-job-application-tracker-token": token,
+          "x-jat-protocol-version": "2"
+        },
+        body: JSON.stringify(browserSession.sessionPayload)
+      });
+      if (!sessionResponse.ok) {
+        browserSessionImportFailed = true;
+        capture.browserSessionDiagnostics = { ...capture.browserSessionDiagnostics, status: "session_import_failed" };
+      }
+    }
     let response;
     failureStage = "helper_import";
     try {
@@ -740,6 +935,19 @@ async function importCapture(message) {
         : response.status >= 400
           ? `本地助手已收到捕获，但导入失败（HTTP ${response.status}）；诊断编号 ${result.diagnostics_id || "未提供"}`
           : "捕获/导入链路不可用，请查看本机诊断并确认本地助手运行");
+    const cookieStatus = capture.browserSessionDiagnostics?.status;
+    const cookieHint = cookieStatus === "no_cookies"
+      ? "Chrome 未返回适用于该投递接口的 Cookie。"
+      : cookieStatus === "cookies_read_failed" || cookieStatus === "cookies_api_unavailable"
+        ? "扩展未能读取该官网 Cookie；请确认扩展已重新加载并授予 Cookie 权限。"
+        : cookieStatus === "cookie_header_too_large"
+          ? "该官网 Cookie 总长度超出本地会话限制。"
+          : "";
+    const finalMessageText = [
+      browserSessionImportFailed ? "浏览器 Cookie 未能写入本机会话配置。" : "",
+      cookieHint,
+      messageText
+    ].filter(Boolean).join(" ");
     const isWarning = !ok || result.summary?.diagnostics_saved === false
       || ["warning", "partial", "failed"].includes(result.summary?.diagnostics_status);
     if (ok) {
@@ -752,7 +960,7 @@ async function importCapture(message) {
     if (accepted) await acknowledgeDiagnostics(capture.diagnostics || []);
     const state = {
       state: ok ? "success" : emptyVerified ? "awaiting" : "error",
-      message: emptyVerified ? "已验证官网个人投递接口返回空记录；历史保持不变，可稍后重试同步。" : messageText,
+      message: emptyVerified ? "已验证官网个人投递接口返回空记录；历史保持不变，可稍后重试同步。" : finalMessageText,
       isWarning: isWarning && !emptyVerified,
       uploaded: accepted,
       status: result.summary?.intent_status || (ok ? "已记录" : emptyVerified ? "待确认" : "需要处理"),
@@ -908,6 +1116,9 @@ async function buildCapture(tabId, pageUrl) {
       captureKind: request.captureKind || "",
       requestHeaders: request.headers || {},
       requestHeaderNames: request.requestHeaderNames || Object.keys(request.headers || {}).map(name => name.toLowerCase()).sort(),
+      requestListenerDiagnostics: request.source === "webRequest"
+        ? buildRequestListenerDiagnostics(request, pageUrl)
+        : null,
       requestHeadersComplete: request.source === "page_hook+webRequest",
       requestBody: request.requestBody === undefined ? null : request.requestBody,
       requestBodyCaptured: request.requestBodyCaptured === true,
@@ -919,6 +1130,21 @@ async function buildCapture(tabId, pageUrl) {
       responseBodySize: Number.isFinite(Number(request.responseBodySize)) ? Number(request.responseBodySize) : null,
       capturedAt: request.capturedAt || null
     }))
+  };
+}
+
+function buildRequestListenerDiagnostics(request, pageUrl) {
+  const headerNames = new Set((request.requestHeaderNames || Object.keys(request.headers || {}))
+    .map(name => String(name).toLowerCase()));
+  let sameHost = null;
+  try {
+    sameHost = new URL(String(request.url || "")).hostname.toLowerCase()
+      === new URL(String(pageUrl || "")).hostname.toLowerCase();
+  } catch {}
+  return {
+    cookieHeaderObserved: headerNames.has("cookie"),
+    authorizationHeaderObserved: headerNames.has("authorization"),
+    sameHost
   };
 }
 

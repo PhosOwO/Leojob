@@ -27,7 +27,8 @@ SYSTEM_PROMPT = """
 - job_title_path 必须指向岗位名称本身（如“Java开发工程师”），不能是 JobId、JobAdID、岗位编码、申请 ID、UUID 等标识符。输入只包含路径和类型，不包含样本值；不得假定看到了值。
 - status_path 指向官网进度字段。它可以是文本、数字或空值；数字、空值和未知文本由解析器安全展示为“官网查看”，不得猜测或生成阶段映射。
 - 如果同一个列表 item 存在多种结构，可以返回 job_title_paths/status_paths/id_paths/applied_at_paths 数组，按优先级从高到低排列。
-- pagination_fields 非空时，捕获可能只覆盖部分记录。不要推断完整分页规则；必须把分页处理标为未验证。
+- pagination_fields 非空时，只为本次捕获中明确的首页请求生成解析规则；不要推断或配置后续分页。
+- 自动查询只使用捕获的首页请求和列表，后续分页不会同步；这一限制由产品界面向用户说明。
 - 只有证据明确时才选择候选；confidence 必须是 0 到 1 的数值，低于 0.75 时不要提议规则。
 - 不得返回捕获证据中不存在的字段路径；没有官网投递记录 ID 时 id_path 返回 null。
 """.strip()
@@ -105,9 +106,6 @@ def _rule_from_payload(
     if pagination_fields is not None and (not isinstance(pagination_fields, list)
             or any(not isinstance(item, str) for item in pagination_fields)):
         raise ResumeLlmError("模型返回的 pagination_fields 格式无效。")
-    if candidate.pagination_fields or pagination_fields:
-        raise ResumeLlmError("候选接口存在未验证的分页字段，暂不生成单页规则。")
-
     rule_payload = payload.get("rule")
     if not isinstance(rule_payload, dict):
         raise ResumeLlmError("模型未返回 rule 对象。")

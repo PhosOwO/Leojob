@@ -5,8 +5,6 @@
   if (!window[BRIDGE_INSTALLED_KEY]) {
     window[BRIDGE_INSTALLED_KEY] = true;
 
-    injectPageHook();
-
     window.addEventListener("message", event => {
       try {
         if (event.source !== window || event.data?.source !== CAPTURE_MESSAGE_SOURCE) {
@@ -21,24 +19,6 @@
         // Ignore stale page messages from an extension context that has been reloaded.
       }
     });
-  }
-
-  function injectPageHook() {
-    try {
-      const script = document.createElement("script");
-      script.src = chrome.runtime.getURL("page_hook.js");
-      script.onload = () => script.remove();
-      const parent = document.documentElement || document.head;
-      if (parent) {
-        parent.appendChild(script);
-      } else {
-        document.addEventListener("DOMContentLoaded", () => {
-          (document.documentElement || document.head)?.appendChild(script);
-        }, { once: true });
-      }
-    } catch {
-      // The tab can outlive the extension context after reload/update.
-    }
   }
 
   function sendToBackground(message) {

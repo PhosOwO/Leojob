@@ -40,7 +40,8 @@ ISSUES = {
         ("RULE_SAVE_FAILED", "新规则未能保存，但本次解析结果仍可导入", "检查本地规则文件的写入权限", "warning"),
         ("RULE_PROPOSAL_PENDING", "记录已写入；通用解析规则正在后台提议和回放验证", "查看同一捕获的规则提议诊断；验证通过后才会启用", "warning"),
         ("RULE_PROPOSAL_FAILED", "记录已写入；后台规则提议或回放验证未通过", "检查诊断原因；规则未启用，后续捕获继续使用现有解析器", "warning"),
-        ("RULE_PROPOSAL_ENABLED", "后台规则提议已通过隔离回放并启用", "后续捕获将使用已验证规则", "info"),
+        ("RULE_PROPOSAL_ENABLED", "自动接入已完成；当前仅同步首页记录，后续分页暂不支持", "自动查询仅覆盖捕获的首页记录；后续分页暂不自动同步", "info"),
+        ("RULE_PROPOSAL_PARSED", "已用本次捕获修正投递记录；主动查询尚未接入", "记录已保存；配置可用的登录会话后才能自动查询", "warning"),
         ("SESSION_IMPORT_FAILED", "会话配置导入失败", "检查 config/sessions.toml 是否可写并重新登录捕获", "error"),
         ("SITE_STATUS_UPDATE_FAILED", "Dashboard已更新，站点状态未刷新", "刷新Dashboard；若仍失败，请检查文件权限", "warning"),
     ]

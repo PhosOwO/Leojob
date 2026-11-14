@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Job Application Tracker Capture",
-  "version": "0.1.3",
+  "version": "0.1.8",
   "description": "Capture job application progress requests for job-application-tracker.",
   "permissions": [
     "activeTab",
     "alarms",
     "clipboardWrite",
+    "cookies",
     "downloads",
     "scripting",
     "storage",

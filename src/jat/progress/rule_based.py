@@ -11,6 +11,7 @@ from jat.core.timestamps import normalize_timestamp
 from jat.progress.base import AdapterSessionError
 from jat.executor import DiagnosticError, record_issue, record_step, stage
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES
+from jat.capture.title_validation import is_valid_job_title
 from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES
 from jat.core.response import classify_response
 
@@ -95,7 +96,7 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
         if not isinstance(item, dict):
             continue
 
-        extra = dict(item)
+        extra: dict[str, object] = dict(item)
         applied_at = normalize_timestamp(_first_value_at_path(item, _candidate_paths(endpoint.applied_at_path, endpoint.applied_at_paths)))
         if applied_at:
             extra["applied_at"] = applied_at
@@ -105,24 +106,41 @@ def fetch_rule_based_applications(session: SessionConfig) -> list[RawApplication
             _candidate_paths(endpoint.status_path, endpoint.status_paths),
             endpoint.status_map,
         ) or "官网查看"
-        title = _first_string_at_path(item, _candidate_paths(endpoint.job_title_path, endpoint.job_title_paths))
+        title_path = ""
+        title = None
+        for candidate_path in _candidate_paths(endpoint.job_title_path, endpoint.job_title_paths):
+            candidate_title = _optional_string(_get_path(item, candidate_path))
+            if is_valid_job_title(candidate_title, field_path=candidate_path, raw_status=raw_status):
+                title = candidate_title
+                title_path = candidate_path
+                break
         with stage("field_validation", company=session.company):
             if not title:
-                record_issue(CAPTURE_ISSUES["JOB_FIELD_MISSING"], evidence={"job_title_path": endpoint.job_title_path}, action="保留原岗位名称")
+                record_issue(CAPTURE_ISSUES["JOB_FIELD_MISSING"], evidence={"job_title_path": endpoint.job_title_path}, action="保留原岗位名称和进度")
             if raw_status == "UNKNOWN":
                 raw_value = next((_get_path(item, path) for path in _candidate_paths(endpoint.status_path, endpoint.status_paths)
                                   if _get_path(item, path) is not None), None)
                 record_issue(CAPTURE_ISSUES["STATUS_FIELD_MISSING" if raw_value is None else "STATUS_UNMAPPED"],
                              evidence={"status_path": endpoint.status_path, "raw_status": raw_value}, action="写入状态待识别")
 
+        if not title:
+            continue
+        source_id = _first_string_at_path(item, _candidate_paths(endpoint.id_path, endpoint.id_paths))
         applications.append(
             RawApplication(
                 company=session.company,
                 job_title=title,
                 raw_status=raw_status,
-                source_id=_first_string_at_path(item, _candidate_paths(endpoint.id_path, endpoint.id_paths)),
+                source_id=source_id,
                 source_url=endpoint.source_url or url,
-                extra=extra,
+                extra={
+                    **extra,
+                    "_capture_evidence": {
+                        "job_title_path": title_path,
+                        "status_path": endpoint.status_path,
+                        "id_path": endpoint.id_path or "",
+                    },
+                },
             )
         )
 

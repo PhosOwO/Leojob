@@ -445,7 +445,7 @@
         if (catalogRefreshTimer) window.clearTimeout(catalogRefreshTimer);
         catalogRefreshTimer = window.setTimeout(() => {
           catalogRefreshTimer = 0;
-          loadOpportunities();
+          Promise.allSettled([loadOpportunities(), loadProgressTable()]);
         }, 120);
       });
     }

@@ -8,6 +8,7 @@
 - 在 Chrome 打开 `chrome://extensions/`，启用「开发者模式」。
 - 选择「加载已解压的扩展程序」，并选中 `extensions/job-application-tracker-capture` 文件夹。
 - 更新项目代码后，在扩展管理页刷新扩展。
+- 版本更新要求 Cookie 权限时，在 Chrome 扩展提示中允许；否则捕获器无法读取当前招聘网站的登录 Cookie。
 
 ## Automatic Capture
 
@@ -36,6 +37,7 @@
 ## Local Data and Security
 
 - 捕获保存在 `config/captures/`，会话配置保存在 `config/sessions.toml`；这些文件可能含敏感信息，不要提交或分享。
-- 扩展不读取浏览器 Cookie 库。它只从与页面请求匹配的 HTTPS 个人投递请求中提取必要认证字段，并仅用于同一官网。
+- 扩展仅在捕获结束时，为与当前页面同主机的 HTTPS 个人投递 JSON 请求查询 Chrome Cookie；凭据只经本地助手写入 `config/sessions.toml`，不会放入捕获 JSON。捕获诊断仅包含 Cookie 名称、数量和读取状态，不含值。
+- 新捕获中，`webRequest` 记录包含 `requestListenerDiagnostics`：只标记监听器是否观察到 Cookie/Authorization 请求头，以及请求域名是否与捕获页面域名相同；不会保存或导出这些凭据值。`captureSource: page_hook+webRequest` 表示两种来源已关联。
 - 新版捕获会脱敏明显属于密码、验证码、令牌或会话标识的值；旧版或手动导入的文件仍可能含敏感字段。
 - 本地助手默认只监听本机地址。不再使用时，在启动窗口按 `Ctrl+C` 停止。

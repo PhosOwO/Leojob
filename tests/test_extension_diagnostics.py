@@ -283,7 +283,7 @@ vm.createContext(context); vm.runInContext(fs.readFileSync(process.argv[2],"utf8
  assert.equal(context.isPersonalApplicationUrl("/api/my-apply/list"),true);
  assert.equal(context.isPersonalApplicationUrl("/api/jobs/recommend"),false);
  await context.injectAutoCaptureForNavigation(7);
- assert.equal(injected,1);
+ assert.equal(injected,2);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''', encoding="utf-8")
     result = subprocess.run([NODE, str(harness), str(worker)], capture_output=True, text=True, timeout=30)

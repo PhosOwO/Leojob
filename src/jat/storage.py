@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+from jat.capture.title_validation import is_valid_job_title
 
 
 APPLICATION_COLUMNS = [
@@ -26,6 +27,9 @@ def _create_company_identity_schema(connection: sqlite3.Connection) -> None:
             company_uuid TEXT PRIMARY KEY,
             canonical_key TEXT NOT NULL UNIQUE,
             display_name TEXT NOT NULL,
+            user_display_name TEXT,
+            display_name_source TEXT NOT NULL DEFAULT 'capture',
+            display_name_context_hash TEXT,
             is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1)),
             sync_status TEXT,
             last_queried_at TEXT,
@@ -34,7 +38,12 @@ def _create_company_identity_schema(connection: sqlite3.Connection) -> None:
         )"""
     )
     company_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(companies)")}
-    for name, definition in (("sync_status", "TEXT"), ("last_queried_at", "TEXT")):
+    for name, definition in (
+        ("sync_status", "TEXT"), ("last_queried_at", "TEXT"),
+        ("user_display_name", "TEXT"),
+        ("display_name_source", "TEXT NOT NULL DEFAULT 'capture'"),
+        ("display_name_context_hash", "TEXT"),
+    ):
         if name not in company_columns:
             connection.execute(f"ALTER TABLE companies ADD COLUMN {name} {definition}")
     connection.execute(
@@ -63,6 +72,62 @@ def _create_company_identity_schema(connection: sqlite3.Connection) -> None:
         )"""
     )
     connection.execute("CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+
+
+def _migrate_company_display_preferences(connection: sqlite3.Connection) -> None:
+    """Preserve legacy human-edited names that predate explicit preference storage."""
+    from jat.company import default_catalog, normalize_company_key
+
+    catalog = default_catalog()
+    for row in connection.execute(
+        "SELECT company_uuid,user_display_name FROM companies WHERE user_display_name IS NOT NULL "
+        "AND display_name_source='user'"
+    ).fetchall():
+        preference = normalize_company_key(str(row["user_display_name"] or ""))
+        identities = {
+            normalize_company_key(str(item[0] or ""))
+            for item in connection.execute(
+                "SELECT source_system FROM applications WHERE company_uuid=? "
+                "UNION SELECT company_key FROM applications WHERE company_uuid=?",
+                (row["company_uuid"], row["company_uuid"]),
+            ).fetchall()
+        }
+        if preference and preference in identities:
+            connection.execute(
+                "UPDATE companies SET user_display_name=NULL,display_name_source='capture',"
+                "display_name_context_hash=NULL WHERE company_uuid=?",
+                (row["company_uuid"],),
+            )
+    if connection.execute("SELECT 1 FROM app_metadata WHERE key='company_display_preferences_v1'").fetchone():
+        return
+    for row in connection.execute(
+        "SELECT company_uuid,canonical_key,display_name FROM companies WHERE user_display_name IS NULL"
+    ).fetchall():
+        label = str(row["display_name"] or "").strip()
+        if not label:
+            continue
+        canonical = str(row["canonical_key"] or "")
+        rule = catalog.companies_by_key.get(canonical)
+        known_labels = {canonical}
+        if rule:
+            known_labels.update((rule.key, rule.label, *rule.aliases))
+        known = normalize_company_key(label) in {
+            normalize_company_key(value) for value in known_labels
+        }
+        if not known:
+            app_keys = {
+                normalize_company_key(str(item[0] or ""))
+                for item in connection.execute(
+                    "SELECT company_key FROM applications WHERE company_uuid=?", (row["company_uuid"],),
+                ).fetchall()
+            }
+            known = normalize_company_key(label) in app_keys
+        if not known:
+            connection.execute(
+                "UPDATE companies SET user_display_name=?,display_name_source='user' WHERE company_uuid=?",
+                (label, row["company_uuid"]),
+            )
+    connection.execute("INSERT OR IGNORE INTO app_metadata(key,value) VALUES('company_display_preferences_v1','1')")
 
 
 def _company_identity(
@@ -169,6 +234,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
             value TEXT NOT NULL
         )"""
     )
+    _migrate_company_display_preferences(connection)
     connection.execute(
         """CREATE TABLE IF NOT EXISTS user_capture_rules (
             rule_id TEXT NOT NULL, company_key TEXT NOT NULL, version INTEGER NOT NULL,
@@ -182,11 +248,12 @@ def connect_database(path: Path) -> sqlite3.Connection:
         """CREATE TABLE IF NOT EXISTS capture_rule_proposals (
             proposal_id TEXT PRIMARY KEY, company_key TEXT NOT NULL, source_capture_uuid TEXT NOT NULL,
             capture_path TEXT NOT NULL, sessions_path TEXT NOT NULL, llm_config_path TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL CHECK(status IN ('queued','running','enabled','rejected','failed')),
+            status TEXT NOT NULL CHECK(status IN ('queued','running','parsed','enabled','rejected','failed')),
             detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             UNIQUE(company_key, source_capture_uuid)
         )"""
     )
+    _migrate_capture_rule_proposal_status(connection)
     connection.execute(
         """CREATE TABLE IF NOT EXISTS application_change_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -224,6 +291,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
         )"""
     )
     _migrate_application_identity(connection)
+    _migrate_capture_extra_data_v1(connection)
     connection.execute("CREATE INDEX IF NOT EXISTS idx_applications_company_uuid ON applications(company_uuid)")
     connection.execute("CREATE INDEX IF NOT EXISTS idx_archived_company_uuid ON archived_applications(company_uuid)")
     connection.execute("CREATE TABLE IF NOT EXISTS job_catalog_application_links (job_id TEXT PRIMARY KEY, record_uuid TEXT NOT NULL REFERENCES applications(record_uuid) ON DELETE RESTRICT, linked_at TEXT NOT NULL)")
@@ -280,6 +348,7 @@ def _migrate_application_identity(connection: sqlite3.Connection) -> None:
             (company_uuid, system, source_id or None, fingerprint or None, row["record_uuid"],
              source_id or None, fingerprint or None),
         )
+
 
     for row in connection.execute("SELECT * FROM archived_applications").fetchall():
         try:
@@ -364,6 +433,26 @@ def _migrate_application_identity(connection: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_capture_rule_proposal_status(connection: sqlite3.Connection) -> None:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='capture_rule_proposals'"
+    ).fetchone()
+    if not row or "'parsed'" in str(row[0] or ""):
+        return
+    connection.execute("ALTER TABLE capture_rule_proposals RENAME TO capture_rule_proposals_legacy")
+    connection.execute(
+        """CREATE TABLE capture_rule_proposals (
+            proposal_id TEXT PRIMARY KEY, company_key TEXT NOT NULL, source_capture_uuid TEXT NOT NULL,
+            capture_path TEXT NOT NULL, sessions_path TEXT NOT NULL, llm_config_path TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL CHECK(status IN ('queued','running','parsed','enabled','rejected','failed')),
+            detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(company_key, source_capture_uuid)
+        )"""
+    )
+    connection.execute("INSERT INTO capture_rule_proposals SELECT * FROM capture_rule_proposals_legacy")
+    connection.execute("DROP TABLE capture_rule_proposals_legacy")
+
+
 def _restore_consolidated_applications(connection: sqlite3.Connection) -> None:
     migrated = connection.execute("SELECT 1 FROM app_metadata WHERE key='restored_company_consolidated_applications'").fetchone()
     if migrated:
@@ -399,7 +488,7 @@ def list_applications(path: Path, *, include_archived: bool = False) -> list[dic
     with database_session(path) as connection:
         where = "" if include_archived else "WHERE a.is_archived=0 AND COALESCE(c.is_archived,0)=0"
         rows = connection.execute(
-            f"SELECT a.*,c.display_name AS _company_display_name,c.is_archived AS _company_archived, "
+            f"SELECT a.*,COALESCE(NULLIF(c.user_display_name,''),c.display_name) AS _company_display_name,c.is_archived AS _company_archived, "
             f"c.created_at AS company_created_at "
             f"FROM applications a LEFT JOIN companies c ON c.company_uuid=a.company_uuid {where} ORDER BY a.rowid"
         ).fetchall()
@@ -630,9 +719,9 @@ def job_intent_states(path: Path) -> dict[str, dict[str, str]]:
     return states
 
 
-def create_job_application_intent(path: Path, job_id: str, company: str, title: str) -> dict[str, Any]:
+def create_job_application_intent(path: Path, job_id: str, company: str, title: str = "") -> dict[str, Any]:
     from uuid import uuid4
-    if not all(value.strip() for value in (job_id, company, title)):
+    if not all(value.strip() for value in (job_id, company)):
         raise ValueError("岗位机会信息不完整，无法开始跟踪。")
     now = datetime.now().isoformat(timespec="seconds")
     intent_id = str(uuid4())
@@ -641,10 +730,10 @@ def create_job_application_intent(path: Path, job_id: str, company: str, title: 
         if existing:
             intent_id = str(existing[0])
             connection.execute("UPDATE job_application_intents SET company=?,job_title=?,status='待确认',detail='已重新打开官网，等待个人投递记录',tab_id=NULL,updated_at=? WHERE intent_id=?",
-                               (company, title, now, intent_id))
+                               (company, title.strip(), now, intent_id))
             return {"intent_id": intent_id, "status": "待确认"}
         connection.execute("INSERT INTO job_application_intents VALUES(?,?,?,?,?,?,?,?,?)",
-                           (intent_id, job_id, company, title, "待确认", "已打开官网，等待个人投递记录", None, now, now))
+                           (intent_id, job_id, company, title.strip(), "待确认", "已打开官网，等待个人投递记录", None, now, now))
     return {"intent_id": intent_id, "status": "待确认"}
 
 
@@ -652,50 +741,13 @@ def update_job_application_intent(path: Path, intent_id: str, status: str, detai
     if status not in {"待确认", "已记录", "需要处理"}:
         raise ValueError("无效的投递意图状态")
     with database_session(path) as connection:
-        intent = connection.execute("SELECT job_id,company,job_title FROM job_application_intents WHERE intent_id=?", (intent_id,)).fetchone()
+        intent = connection.execute("SELECT company FROM job_application_intents WHERE intent_id=?", (intent_id,)).fetchone()
         if intent is None:
             raise ValueError("投递意图不存在，请重新从岗位机会启动。")
         if status == "已记录":
-            from jat.company import default_catalog, normalize_company_key
-            company_label = str(intent["company"])
-            company_key = default_catalog().resolve_company_key(company_label) or normalize_company_key(company_label) or company_label.strip()
-            company_uuid, _ = _company_identity(connection, company_key, company_label)
-            matches = connection.execute(
-                "SELECT record_uuid,job_title FROM applications WHERE company_uuid=? AND is_archived=0",
-                (company_uuid,),
-            ).fetchall()
-            if not matches:
-                matches = connection.execute(
-                    "SELECT record_uuid,job_title FROM applications WHERE is_archived=0 AND lower(company)=lower(?)",
-                    (company_label,),
-                ).fetchall()
-            if not matches:
-                status = "需要处理"
-                detail = "官网记录已写入数据库，但尚未找到该公司的投递记录；请在投递表核对。"
-            else:
-                # Prefer the intended job title when a company has several
-                # applications. Keep ambiguous matches unlinked instead of
-                # associating the intent with an arbitrary role.
-                application = None
-                if len(matches) == 1:
-                    application = matches[0]
-                else:
-                    intended_title = _normalize_job_title(str(intent["job_title"] or ""))
-                    title_matches = [row for row in matches
-                                     if _normalize_job_title(str(row["job_title"] or "")) == intended_title]
-                    if len(title_matches) == 1:
-                        application = title_matches[0]
-
-                detail = "已找到该公司的官网投递记录。"
-                if application is not None:
-                    existing = connection.execute("SELECT record_uuid FROM job_catalog_application_links WHERE job_id=?", (intent["job_id"],)).fetchone()
-                    if existing is None or str(existing[0]) == str(application["record_uuid"]):
-                        connection.execute(
-                            "INSERT OR IGNORE INTO job_catalog_application_links VALUES(?,?,?)",
-                            (intent["job_id"], str(application["record_uuid"]), datetime.now().isoformat(timespec="seconds")),
-                        )
-                else:
-                    detail = "已找到该公司的官网投递记录，但岗位名称无法唯一匹配，未建立岗位关联。"
+            # A job opportunity tracks the company-level capture attempt only.
+            # Captured application roles are not linked back to an opportunity.
+            detail = "官网投递记录已捕获并保存。"
         cursor = connection.execute("UPDATE job_application_intents SET status=?,detail=?,tab_id=COALESCE(?,tab_id),updated_at=? WHERE intent_id=?",
                                     (status, detail[:300], tab_id, datetime.now().isoformat(timespec="seconds"), intent_id))
         if cursor.rowcount != 1:
@@ -826,7 +878,7 @@ def enqueue_capture_rule_proposal(
             "SELECT proposal_id,status FROM capture_rule_proposals WHERE company_key=? AND source_capture_uuid=?",
             (company_key, source_capture_uuid),
         ).fetchone()
-        if row is not None and row[1] == "failed":
+        if row is not None and row[1] in {"failed", "rejected", "parsed", "enabled"}:
             connection.execute(
                 "UPDATE capture_rule_proposals SET status='queued',detail='',updated_at=? WHERE proposal_id=?",
                 (now, row[0]),
@@ -849,7 +901,7 @@ def pending_capture_rule_proposals(path: Path) -> list[dict[str, Any]]:
 
 
 def update_capture_rule_proposal(path: Path, proposal_id: str, status: str, detail: str = "") -> None:
-    if status not in {"queued", "running", "enabled", "rejected", "failed"}:
+    if status not in {"queued", "running", "parsed", "enabled", "rejected", "failed"}:
         raise ValueError("invalid capture rule proposal status")
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     with database_session(path) as connection:
@@ -888,12 +940,13 @@ def _archive_row(connection: sqlite3.Connection, row: dict[str, Any], *, reason:
     company_uuid = str(row.get("company_uuid") or _company_identity(
         connection, str(row.get("company_key") or ""), str(row.get("company") or ""),
     )[0])
-    extra = _json_object(row.get("extra_data"))
+    extra = _minimal_application_extra(_json_object(row.get("extra_data")))
     source_system = str(row.get("source_system") or _source_system(extra, str(row.get("company_key") or "")))
     source_id = str(row.get("source_application_id") or extra.get("source_id") or "")
     fingerprint = str(row.get("source_fingerprint") or extra.get("source_fingerprint") or "")
     archived_at = datetime.now().isoformat(timespec="seconds")
     snapshot = dict(row)
+    snapshot["extra_data"] = json.dumps(extra, ensure_ascii=False, default=str)
     snapshot.update({"company_uuid": company_uuid, "source_system": source_system,
                      "source_application_id": source_id or None, "source_fingerprint": fingerprint or None,
                      "is_archived": 1, "archived_at": archived_at, "archive_reason": reason})
@@ -905,6 +958,73 @@ def _archive_row(connection: sqlite3.Connection, row: dict[str, Any], *, reason:
     )
 
 
+def reconcile_invalid_capture_titles(path: Path) -> int:
+    """Archive legacy status-as-title rows only when one real source row proves the match."""
+    archived = 0
+    with database_session(path) as connection:
+        rows = connection.execute(
+            "SELECT * FROM applications WHERE is_archived=0 AND source_application_id IS NULL"
+        ).fetchall()
+        for legacy in rows:
+            archived += _reconcile_invalid_title_row(connection, legacy)
+    return archived
+
+
+def _reconcile_invalid_title_row(connection: sqlite3.Connection, legacy: sqlite3.Row) -> int:
+    extra = _json_object(legacy["extra_data"])
+    evidence = extra.get("_capture_evidence")
+    evidence = evidence if isinstance(evidence, dict) else {}
+    if is_valid_job_title(
+        str(legacy["job_title"] or ""),
+        field_path=str(evidence.get("job_title_path") or ""),
+        raw_status=str(legacy["official_progress"] or legacy["application_status"] or ""),
+    ):
+        return 0
+    applied_at = str(legacy["applied_at"] or "")
+    status = str(legacy["official_progress"] or legacy["application_status"] or "")
+    if not applied_at or not status:
+        return 0
+    matches = connection.execute(
+        "SELECT * FROM applications WHERE is_archived=0 AND source_application_id IS NOT NULL "
+        "AND company_uuid=? AND source_system=? AND applied_at=? "
+        "AND COALESCE(official_progress,application_status,'')=?",
+        (legacy["company_uuid"], legacy["source_system"], applied_at, status),
+    ).fetchall()
+    if len(matches) != 1:
+        return 0
+    _archive_row(connection, dict(legacy), reason="invalid_capture_title_reconciled")
+    now = datetime.now().isoformat(timespec="seconds")
+    connection.execute(
+        "UPDATE applications SET is_archived=1,archive_scope='identity',archived_at=?,archive_reason=? "
+        "WHERE record_uuid=?",
+        (now, "invalid_capture_title_reconciled", legacy["record_uuid"]),
+    )
+    connection.execute(
+        "UPDATE application_identity_registry SET state='archived',record_location='archive',updated_at=? "
+        "WHERE record_uuid=?",
+        (now, legacy["record_uuid"]),
+    )
+    return 1
+
+
+def _archive_invalid_title_duplicates(connection: sqlite3.Connection, record_uuid: str) -> None:
+    canonical = connection.execute(
+        "SELECT * FROM applications WHERE record_uuid=? AND is_archived=0 AND source_application_id IS NOT NULL",
+        (record_uuid,),
+    ).fetchone()
+    if canonical is None or not canonical["applied_at"]:
+        return
+    legacy_rows = connection.execute(
+        "SELECT * FROM applications WHERE is_archived=0 AND source_application_id IS NULL "
+        "AND company_uuid=? AND source_system=? AND applied_at=? "
+        "AND COALESCE(official_progress,application_status,'')=?",
+        (canonical["company_uuid"], canonical["source_system"], canonical["applied_at"],
+         canonical["official_progress"] or canonical["application_status"] or ""),
+    ).fetchall()
+    for legacy in legacy_rows:
+        _reconcile_invalid_title_row(connection, legacy)
+
+
 def export_workbook(path: Path, workbook_path: Path) -> None:
     from openpyxl import Workbook
 
@@ -912,7 +1032,10 @@ def export_workbook(path: Path, workbook_path: Path) -> None:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "投递进度"
-    sheet.append([*APPLICATION_COLUMNS, "__row_uuid", "__capture_uuid", "__company_key", "__capture_host"])
+    sheet.append([
+        *APPLICATION_COLUMNS, "__row_uuid", "__capture_uuid", "__company_key",
+        "__capture_host", "__source_application_id",
+    ])
     for row in rows:
         extra = _json_object(row.get("extra_data"))
         sheet.append([
@@ -920,8 +1043,9 @@ def export_workbook(path: Path, workbook_path: Path) -> None:
             row["sync_status"], row["last_queried_at"], row["jd_description"], row["jd_responsibilities"],
             row["jd_requirements"], row["jd_bonus"], row["jd_location"], row["jd_project"],
             row["record_uuid"], extra.get("capture_uuid"), row["company_key"], extra.get("capture_host"),
+            row.get("source_application_id") or extra.get("source_id"),
         ])
-    for index in range(len(APPLICATION_COLUMNS) + 1, len(APPLICATION_COLUMNS) + 5):
+    for index in range(len(APPLICATION_COLUMNS) + 1, len(APPLICATION_COLUMNS) + 6):
         sheet.column_dimensions[get_column_letter(index)].hidden = True
     workbook_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(workbook_path)
@@ -1134,6 +1258,16 @@ def upsert_capture_applications(
             company_key = _text(getattr(app, "company", None))
             if not title or not company_key:
                 continue
+            app_extra = getattr(app, "extra", {})
+            app_extra = app_extra if isinstance(app_extra, dict) else {}
+            evidence = app_extra.get("_capture_evidence")
+            evidence = evidence if isinstance(evidence, dict) else {}
+            if not is_valid_job_title(
+                title, field_path=str(evidence.get("job_title_path") or ""),
+                raw_status=_text(getattr(app, "raw_status", None)),
+            ):
+                failures += 1
+                continue
             if unstable_counts.get((company_key, title.casefold()), 0) > 1:
                 failures += 1
                 from jat.executor import record_exception
@@ -1149,8 +1283,6 @@ def upsert_capture_applications(
             try:
                 source_id = _text(getattr(app, "source_id", None))
                 source_fingerprint = _capture_source_fingerprint(app)
-                app_extra = getattr(app, "extra", {})
-                app_extra = app_extra if isinstance(app_extra, dict) else {}
                 observation_id = _text(app_extra.get("capture_observation_id"))
                 company_uuid, _ = _company_identity(connection, company_key, company_label)
                 source_system = _source_system({"capture_host": capture_host}, company_key)
@@ -1228,9 +1360,11 @@ def upsert_capture_applications(
                     "archive_reason": "company_archived" if is_archived else None,
                 })
                 if company_label:
-                    connection.execute("UPDATE companies SET display_name=?,updated_at=? WHERE company_uuid=?",
+                    connection.execute("UPDATE companies SET display_name=CASE WHEN user_display_name IS NOT NULL THEN user_display_name WHEN display_name_context_hash IS NOT NULL THEN display_name ELSE ? END,updated_at=? WHERE company_uuid=?",
                                        (company_label, datetime.now().isoformat(timespec="seconds"), company_uuid))
-                    connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (company_label, company_uuid))
+                    display_row = connection.execute("SELECT display_name FROM companies WHERE company_uuid=?", (company_uuid,)).fetchone()
+                    resolved_label = str(display_row[0]) if display_row else company_label
+                    connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (resolved_label, company_uuid))
                 if title_changed:
                     connection.execute(
                         "UPDATE applications SET jd_source=NULL,jd_description=NULL,jd_responsibilities=NULL,jd_requirements=NULL,jd_bonus=NULL,jd_location=NULL,jd_project=NULL,jd_data='{}' WHERE record_uuid=?",
@@ -1250,6 +1384,7 @@ def upsert_capture_applications(
                     record_uuid=record_id,
                     state="archived" if is_archived else "active", location="active",
                 )
+                _archive_invalid_title_duplicates(connection, record_id)
                 connection.execute("RELEASE SAVEPOINT jat_capture_record")
                 count += 1
             except Exception as exc:
@@ -1357,8 +1492,9 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
     existing = connection.execute("SELECT created_at FROM applications WHERE record_uuid=?", (row["record_uuid"],)).fetchone()
     created = existing[0] if existing else now
     jd = {key: row.get(key) for key in ("jd_source", "jd_description", "jd_responsibilities", "jd_requirements", "jd_bonus", "jd_location", "jd_project", "jd_data") if row.get(key) is not None}
-    extra = _json_object(row.get("extra_data", {}))
-    extracted_job_id, extracted_applied_at = _application_metadata(extra)
+    source_extra = _json_object(row.get("extra_data", {}))
+    extracted_job_id, extracted_applied_at = _application_metadata(source_extra)
+    extra = _minimal_application_extra(source_extra)
     job_id = _text(row.get("job_id"))
     applied_at = _text(row.get("applied_at"))
     if not job_id or job_id == "NONE":
@@ -1408,6 +1544,72 @@ def _upsert_row(connection: sqlite3.Connection, row: dict[str, Any]) -> None:
         applied_at=CASE WHEN excluded.applied_at='NONE' THEN applications.applied_at ELSE excluded.applied_at END,
         updated_at=excluded.updated_at""", values,
     )
+
+
+def _minimal_application_extra(value: dict[str, Any]) -> dict[str, Any]:
+    """Keep normalized provenance, JD lookup hints and bounded parsing evidence in SQL."""
+    allowed = {
+        "applied_at", "source_id", "source_fingerprint", "capture_uuid", "capture_host",
+        "capture_observation_id", "_capture_evidence",
+        # JD collectors use these stable job attributes as lookup context.
+        "recruitSubProjectCode", "applyPositionId", "virtualPositionId", "positionNatureCode",
+        "applyPositionName", "intentionLocation", "applyCode", "applyStageCode", "ifArchive",
+        "positionId", "projectId", "projectName", "applyPosition", "applyDept", "workPlaceName",
+        "recruiProjectTxt", "resumeId", "personId", "statusName",
+    }
+    result = {key: value[key] for key in allowed if key in value}
+    resume_profile = value.get("resumeProfile")
+    if isinstance(resume_profile, dict) and resume_profile.get("recruiProjectTxt") is not None:
+        result["resumeProfile"] = {"recruiProjectTxt": resume_profile["recruiProjectTxt"]}
+    evidence = result.get("_capture_evidence")
+    if isinstance(evidence, dict):
+        evidence_keys = {
+            "request_index", "item_index", "items_path", "job_title_path",
+            "status_path", "id_path", "applied_at_path", "rule_source",
+        }
+        result["_capture_evidence"] = {key: evidence[key] for key in evidence_keys if key in evidence}
+    else:
+        result.pop("_capture_evidence", None)
+    return result
+
+
+def _migrate_capture_extra_data_v1(connection: sqlite3.Connection) -> int:
+    """Remove raw capture response fields from existing application rows and archives."""
+    if connection.execute(
+        "SELECT 1 FROM app_metadata WHERE key='capture_extra_data_minimal_v1'"
+    ).fetchone():
+        return 0
+    changed = 0
+    for row in connection.execute("SELECT record_uuid,extra_data FROM applications").fetchall():
+        previous = _json_object(row["extra_data"])
+        minimal = _minimal_application_extra(previous)
+        encoded = json.dumps(minimal, ensure_ascii=False, sort_keys=True, default=str)
+        if encoded != json.dumps(previous, ensure_ascii=False, sort_keys=True, default=str):
+            connection.execute("UPDATE applications SET extra_data=? WHERE record_uuid=?", (encoded, row["record_uuid"]))
+            changed += 1
+    for row in connection.execute("SELECT record_uuid,record_json FROM archived_applications").fetchall():
+        try:
+            snapshot = json.loads(row["record_json"] or "{}")
+        except (TypeError, ValueError):
+            snapshot = {}
+        if not isinstance(snapshot, dict):
+            continue
+        previous = _json_object(snapshot.get("extra_data"))
+        minimal = _minimal_application_extra(previous)
+        encoded_extra = json.dumps(minimal, ensure_ascii=False, sort_keys=True, default=str)
+        if encoded_extra == json.dumps(previous, ensure_ascii=False, sort_keys=True, default=str):
+            continue
+        snapshot["extra_data"] = encoded_extra
+        connection.execute(
+            "UPDATE archived_applications SET record_json=? WHERE record_uuid=?",
+            (json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str), row["record_uuid"]),
+        )
+        changed += 1
+    connection.execute(
+        "INSERT OR REPLACE INTO app_metadata(key,value) VALUES('capture_extra_data_minimal_v1',?)",
+        (datetime.now().isoformat(timespec="seconds"),),
+    )
+    return changed
 
 
 def _migrate_application_metadata_columns(connection: sqlite3.Connection) -> None:

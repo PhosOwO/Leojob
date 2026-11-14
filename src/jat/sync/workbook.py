@@ -31,6 +31,7 @@ ROW_UUID_COLUMN = "__row_uuid"
 CAPTURE_UUID_COLUMN = "__capture_uuid"
 COMPANY_KEY_COLUMN = "__company_key"
 CAPTURE_HOST_COLUMN = "__capture_host"
+SOURCE_APPLICATION_ID_COLUMN = "__source_application_id"
 SYNC_QUERY_CONCURRENCY = 3
 
 
@@ -107,6 +108,7 @@ def sync_workbook(
     capture_uuid_col = _require_column(header, CAPTURE_UUID_COLUMN)
     company_key_col = _require_column(header, COMPANY_KEY_COLUMN)
     capture_host_col = _require_column(header, CAPTURE_HOST_COLUMN)
+    source_application_id_col = header.get(SOURCE_APPLICATION_ID_COLUMN)
     _repair_row_uuids(sheet, row_uuid_col)
 
     now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
@@ -342,8 +344,12 @@ def sync_workbook(
             messages.append(issue.message)
             failure = {
                 "company": company_name,
+                "company_key": resolved_company,
+                "status": (site_statuses.get(resolved_company) or {}).get("status", "unavailable"),
                 "category": _failure_category(issue.code),
                 "message": issue.message,
+                "user_reason": _user_failure_reason(issue.code),
+                "user_suggestion": _user_failure_suggestion(issue.code),
             }
             if failure not in failure_details:
                 failure_details.append(failure)
@@ -355,8 +361,17 @@ def sync_workbook(
                              record_uuid=_cell_text(sheet, row, row_uuid_col), action="保留旧进度和旧更新时间")
             continue
 
-        match = _match_applications(applications_cache[resolved_company])
+        match = _match_applications(
+            applications_cache[resolved_company],
+            source_id=_cell_text(sheet, row, source_application_id_col),
+            job_title=_cell_text(sheet, row, job_col),
+        )
         if match is None:
+            if applications_cache[resolved_company]:
+                _write(sheet, row, sync_status_col, "官网有记录，但无法唯一匹配此投递；已保留原值")
+                with stage("official_query", company=resolved_company, record_uuid=current_record_uuid):
+                    record_step("查询结果未能唯一对应此投递，保留岗位名称和进度")
+                continue
             if session is not None and session.mode == "manual_query":
                 _write(sheet, row, sync_status_col, "需要在官网手动更新")
             elif resolved_company in capture_backed_companies:
@@ -551,6 +566,40 @@ def _failure_category(code: str) -> str:
     if code == "executor.UNEXPECTED_ERROR":
         return "程序处理异常"
     return "查询失败"
+
+
+def _user_failure_reason(code: str) -> str:
+    return {
+        "progress.METHOD_NOT_ALLOWED": "官网不接受当前查询方式",
+        "progress.AUTH_REJECTED": "官网拒绝了当前登录信息",
+        "progress.SESSION_EXPIRED": "登录状态已失效",
+        "progress.SESSION_MISSING": "尚未配置可用的登录会话",
+        "progress.REQUEST_TIMEOUT": "官网响应超时",
+        "progress.CONNECTION_FAILED": "暂时无法连接官网",
+        "progress.ENDPOINT_UNAVAILABLE": "官网查询接口暂不可用",
+        "progress.RESPONSE_REJECTED": "官网拒绝了本次查询",
+        "progress.REQUEST_FIELD_MISSING": "查询请求缺少官网要求的信息",
+        "CAPTURE_NO_PROGRESS": "捕获记录中没有可更新的进度",
+        "capture.NO_REQUESTS": "没有找到可用的官网请求",
+        "capture.RESPONSE_BODY_MISSING": "捕获记录缺少官网响应",
+    }.get(code, "暂时无法查询官网进度")
+
+
+def _user_failure_suggestion(code: str) -> str:
+    return {
+        "progress.METHOD_NOT_ALLOWED": "重新捕获个人投递页中的查询请求后再试。",
+        "progress.AUTH_REJECTED": "确认官网仍处于登录状态；必要时重新登录并更新本地会话。",
+        "progress.SESSION_EXPIRED": "重新登录官网后再查询。",
+        "progress.SESSION_MISSING": "先登录官网并更新本地会话配置。",
+        "progress.REQUEST_TIMEOUT": "稍后重试；如果持续发生，请检查网络。",
+        "progress.CONNECTION_FAILED": "检查网络连接后再试。",
+        "progress.ENDPOINT_UNAVAILABLE": "重新捕获个人投递页中的查询请求后再试。",
+        "progress.RESPONSE_REJECTED": "确认官网可正常访问后再试；持续失败时查看本地诊断日志。",
+        "progress.REQUEST_FIELD_MISSING": "重新捕获一次成功的个人投递查询请求。",
+        "CAPTURE_NO_PROGRESS": "确认捕获的是个人投递记录首页。",
+        "capture.NO_REQUESTS": "打开个人投递记录页后重新捕获。",
+        "capture.RESPONSE_BODY_MISSING": "重新捕获包含官网响应的请求。",
+    }.get(code, "稍后重试；如果继续失败，请查看本地诊断日志。")
 
 
 def _query_status_for_issue(code: str) -> str:
@@ -969,11 +1018,35 @@ def _remove_column_if_present(sheet: Worksheet, header: dict[str, int], name: st
         sheet.delete_cols(col)
 
 
-def _match_applications(applications: list[RawApplication]) -> ApplicationMatch | None:
+def _match_applications(
+    applications: list[RawApplication], *, source_id: str | None = None,
+    job_title: str | None = None,
+) -> ApplicationMatch | None:
+    from jat.capture.title_validation import is_valid_job_title
+
+    applications = [item for item in applications if is_valid_job_title(
+        item.job_title,
+        field_path=str(item.extra.get("_capture_evidence", {}).get("job_title_path") or "")
+        if isinstance(item.extra, dict) and isinstance(item.extra.get("_capture_evidence"), dict) else None,
+        raw_status=item.raw_status,
+    )]
     if not applications:
         return None
-
-    return ApplicationMatch(applications)
+    if source_id:
+        matching = [item for item in applications if item.source_id == source_id]
+        if not matching:
+            return None
+        identities = {(item.job_title.strip().casefold(), item.raw_status) for item in matching}
+        return ApplicationMatch(matching) if len(identities) == 1 else None
+    if len(applications) == 1:
+        return ApplicationMatch(applications)
+    title = (job_title or "").strip().casefold()
+    if not title:
+        return None
+    matching = [item for item in applications if item.job_title.strip().casefold() == title]
+    # A title can be reused for multiple applications with different statuses.
+    # Without a stable source ID, only a single exact-title candidate is safe.
+    return ApplicationMatch(matching) if len(matching) == 1 else None
 
 
 def _application_sort_key(application: RawApplication) -> tuple[str, str]:

@@ -6,16 +6,20 @@ from pathlib import Path
 import hashlib
 import json
 import threading
+import time
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 
-from jat.capture import applications_from_capture
+from jat.capture import applications_from_capture, capture_path, load_capture
 from jat.capture.discovery import discover_candidates
 from jat.capture.importer import import_capture_payload, normalize_capture_payload
 from jat.capture.llm_discovery import RuleProposalLlm
 from jat.capture.llm_discovery import propose_rule_with_llm
 from jat.capture.rules import CaptureRule, applications_from_rules, applications_from_rule, empty_rule, load_all_rules
+from jat.capture.title_validation import is_valid_job_title
 from jat.capture.session_import import import_session_payload_to_sessions
+from jat.capture.session_import import SessionImportError
+from jat.core.config import load_session_configs
 from jat.core.models import RawApplication
 from jat.executor import DiagnosticError, current_operation, diagnosed, operation, record_exception, record_issue, record_stage, record_step, recover_issues, stage
 from jat.capture.diagnostics import ISSUES, inspect_responses
@@ -24,6 +28,7 @@ from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.storage import (database_session, enqueue_capture_rule_proposal, get_capture_rule_proposal,
                          company_uuid_for_key, load_user_capture_rules, pending_capture_rule_proposals, save_user_capture_rule,
                          update_capture_rule_proposal, upsert_capture_applications)
+from jat.company import validate_company_key
 import re
 from jat.core.response import classify_response
 from uuid import uuid4
@@ -81,6 +86,74 @@ class CaptureIngestSummary:
 
     def to_payload(self) -> dict[str, object]:
         return asdict(self)
+
+
+def integrate_saved_capture(
+    *, company_key: str, captures_dir: Path, sessions_path: Path, database_path: Path,
+    llm_config_path: Path | None = None, llm: RuleProposalLlm | None = None,
+    timeout_seconds: float = 90,
+) -> dict[str, object]:
+    """Replay a saved capture and wait for its isolated rule proposal to finish."""
+    key = validate_company_key(company_key)
+    saved_capture_path = capture_path(captures_dir, key)
+    if not saved_capture_path.is_file():
+        raise ValueError("没有找到该公司的已保存捕获；请先导入一次投递记录捕获。")
+    payload = load_capture(saved_capture_path)
+    captured_key = validate_company_key(str(payload.get("company") or ""))
+    if captured_key != key:
+        raise ValueError("已保存捕获的公司标识与当前记录不匹配。")
+
+    _, summary = ingest_capture_payload(
+        payload=payload, captures_dir=captures_dir, sessions_path=sessions_path,
+        database_path=database_path, llm_config_path=llm_config_path, llm=llm,
+    )
+    capture_uuid = _capture_uuid(payload)
+    proposal_id = hashlib.sha256(f"{key}|{capture_uuid}".encode()).hexdigest()[:24]
+    task = get_capture_rule_proposal(database_path, proposal_id)
+    if task and task["status"] not in {"enabled", "parsed"}:
+        _start_rule_proposal(database_path, proposal_id, llm=llm)
+        deadline = time.monotonic() + max(0.1, timeout_seconds)
+        while time.monotonic() < deadline:
+            task = get_capture_rule_proposal(database_path, proposal_id)
+            if not task or task["status"] in {"enabled", "parsed", "rejected", "failed"}:
+                break
+            time.sleep(0.1)
+
+    proposal_status = str(task.get("status") or "") if task else ""
+    if proposal_status == "enabled" or (
+        summary.session_status == "saved" and summary.sync_state_status == "updated" and summary.database_written
+    ):
+        return {
+            "ok": True, "status": "enabled",
+            "message": "接入完成；当前自动查询仅覆盖捕获的首页记录，后续分页暂不支持。",
+            "proposal_status": proposal_status or "built_in_rule",
+            "capture_summary": {"status": summary.status, "database_rows_written": summary.database_rows_written},
+        }
+    if proposal_status in {"queued", "running"}:
+        return {
+            "ok": True, "status": "running", "proposal_status": proposal_status,
+            "message": "已读取本机保存的捕获，规则仍在验证中；完成后刷新工作台查看接入状态。",
+            "capture_summary": {"status": summary.status, "database_rows_written": summary.database_rows_written},
+        }
+    if proposal_status == "parsed":
+        return {
+            "ok": True, "status": "parsed", "proposal_status": proposal_status,
+            "message": "已用本次捕获修正投递记录；当前没有可用于主动查询的登录会话。记录已保存，查询接入需完成会话配置。",
+            "capture_summary": {"status": summary.status, "database_rows_written": summary.database_rows_written},
+        }
+
+    reason = str(task.get("detail") or "") if task else summary.status
+    if reason == "SessionImportError":
+        message = "这份捕获的投递记录已解析，但未包含登录认证信息，本机也没有该公司的可用会话；记录已保留，自动查询尚未接入。"
+    elif reason == "first_page_not_captured":
+        message = "已保存的捕获没有首页请求；请从个人投递页首页重新捕获。"
+    else:
+        message = "未能从已保存的捕获完成自动接入；请检查模型配置和本地诊断日志。"
+    return {
+        "ok": False, "status": proposal_status or "failed", "proposal_status": proposal_status,
+        "message": message,
+        "capture_summary": {"status": summary.status, "database_rows_written": summary.database_rows_written},
+    }
 
 
 @diagnosed("capture", "capture_import")
@@ -207,12 +280,14 @@ def ingest_capture_payload(
             requests_seen=requests_seen, json_responses=json_responses, applications_found=len(applications),
             database_rows_written=0, parse_status=parse_status, session_status=session_status, database_status="failed")
     rule_status = "not_attempted"
-    if any(
+    parsed_with_unverified_rule = any(
         isinstance(item.extra, dict)
         and isinstance(item.extra.get("_capture_evidence"), dict)
         and item.extra["_capture_evidence"].get("rule_source") not in {"builtin", "user"}
         for item in applications
-    ):
+    )
+    repairable_parse_warning = parse_status == "partial" and bool(parse_issue_codes & partial_parse_codes)
+    if parsed_with_unverified_rule or repairable_parse_warning:
         proposal_id = _queue_rule_proposal(
             payload=payload, capture_path=capture_path, company=company,
             database_path=database_path, sessions_path=sessions_path,
@@ -221,7 +296,8 @@ def ingest_capture_payload(
         rule_status = "queued"
         record_issue(ISSUES["RULE_PROPOSAL_PENDING"], company=company,
                      evidence={"proposal_id": proposal_id, "capture_uuid": _capture_uuid(payload),
-                               "applications_found": len(applications), "database_rows_written": updated})
+                               "applications_found": len(applications), "database_rows_written": updated,
+                               "repair_reason": "partial_parse" if repairable_parse_warning else "unverified_parse"})
     sync_state_status = "not_applicable"
     result_status = (failure_status if failure_status == "session_import_failed" else
                      "database_write_partial" if write_failures else
@@ -261,7 +337,10 @@ def ingest_capture_payload(
         result_status = "site_status_write_failed"
     return capture_path, CaptureIngestSummary(
         status=result_status,
-        message=summary_message(result_status) + ("；官网查询规则正在后台提议并验证" if rule_status == "queued" else ""),
+        message=(summary_message(result_status)
+                 + ("；自动查询规则正在后台提议并验证" if rule_status == "queued" else "")
+                 + ("；当前自动接入仅支持首页记录，后续分页暂不自动同步"
+                    if _applications_have_pagination(applications) else "")),
         requests_seen=requests_seen,
         json_responses=json_responses,
         applications_found=len(applications),
@@ -424,7 +503,9 @@ def _queue_rule_proposal(
         capture_path=capture_path, sessions_path=sessions_path, llm_config_path=llm_config_path,
     )
     if llm_config_path is not None or llm is not None:
-        _start_rule_proposal(database_path, proposal_id, llm=llm)
+        # Keep authenticated headers only in the short-lived worker closure.
+        # The durable latest-capture file is intentionally credential-free.
+        _start_rule_proposal(database_path, proposal_id, llm=llm, capture_payload=payload)
     return proposal_id
 
 
@@ -434,7 +515,55 @@ def resume_pending_capture_rule_proposals(database_path: Path) -> None:
         _start_rule_proposal(database_path, str(task["proposal_id"]))
 
 
-def _start_rule_proposal(database_path: Path, proposal_id: str, *, llm: RuleProposalLlm | None = None) -> None:
+def auto_process_unintegrated_captures(
+    *, captures_dir: Path, sessions_path: Path, database_path: Path,
+    llm_config_path: Path | None = None,
+) -> None:
+    """Replay saved captures for active companies that lack query configuration."""
+    def run() -> None:
+        sessions = load_session_configs(sessions_path)
+        with database_session(database_path) as connection:
+            company_keys = {
+                str(row[0]).strip().lower()
+                for row in connection.execute(
+                    "SELECT DISTINCT company_key FROM applications WHERE is_archived=0"
+                ).fetchall()
+                if str(row[0] or "").strip()
+            }
+
+        for path in sorted(captures_dir.glob("*-latest.json")):
+            try:
+                capture = normalize_capture_payload(load_capture(path))
+                company = validate_company_key(str(capture.get("company") or ""))
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+            if company.lower() not in company_keys:
+                continue
+            session = sessions.get(company.lower())
+            if session and (not session.enabled or session.mode == "manual_query"):
+                continue
+            if session and session.applications is not None:
+                continue
+
+            capture_uuid = _capture_uuid(capture)
+            proposal_id = hashlib.sha256(f"{company}|{capture_uuid}".encode()).hexdigest()[:24]
+            prior = get_capture_rule_proposal(database_path, proposal_id)
+            # Retry the earlier model-only failure once through the structural
+            # fallback; leave missing-auth and unsupported captures for user action.
+            if prior and prior.get("status") in {"failed", "rejected"} and prior.get("detail") != "ResumeLlmError":
+                continue
+            ingest_capture_payload(
+                payload=capture, captures_dir=captures_dir, sessions_path=sessions_path,
+                database_path=database_path, llm_config_path=llm_config_path,
+            )
+
+    threading.Thread(target=run, daemon=True, name="jat-unintegrated-capture-replay").start()
+
+
+def _start_rule_proposal(
+    database_path: Path, proposal_id: str, *, llm: RuleProposalLlm | None = None,
+    capture_payload: dict[str, object] | None = None,
+) -> None:
     key = (str(database_path.resolve()), proposal_id)
     with _proposal_threads_lock:
         if key in _proposal_threads:
@@ -443,7 +572,7 @@ def _start_rule_proposal(database_path: Path, proposal_id: str, *, llm: RuleProp
 
     def run() -> None:
         try:
-            _process_rule_proposal(database_path, proposal_id, llm=llm)
+            _process_rule_proposal(database_path, proposal_id, llm=llm, capture_payload=capture_payload)
         finally:
             with _proposal_threads_lock:
                 _proposal_threads.discard(key)
@@ -453,9 +582,10 @@ def _start_rule_proposal(database_path: Path, proposal_id: str, *, llm: RuleProp
 
 def _process_rule_proposal(
     database_path: Path, proposal_id: str, *, llm: RuleProposalLlm | None = None,
+    capture_payload: dict[str, object] | None = None,
 ) -> None:
     task = get_capture_rule_proposal(database_path, proposal_id)
-    if not task or task["status"] in {"enabled", "rejected", "failed"}:
+    if not task or task["status"] in {"enabled", "parsed", "rejected", "failed"}:
         return
     update_capture_rule_proposal(database_path, proposal_id, "running")
     captures_dir = Path(str(task["capture_path"])).parent
@@ -463,7 +593,7 @@ def _process_rule_proposal(
         company = str(task["company_key"])
         capture_path = Path(str(task["capture_path"]))
         try:
-            capture = json.loads(capture_path.read_text(encoding="utf-8"))
+            capture = capture_payload if capture_payload is not None else json.loads(capture_path.read_text(encoding="utf-8"))
             if not isinstance(capture, dict):
                 raise ValueError("capture payload must be an object")
             discovered = discover_candidates(capture)
@@ -472,24 +602,37 @@ def _process_rule_proposal(
                 record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
                              evidence={"proposal_id": proposal_id, "reason": "no_structural_candidates"})
                 return
-            candidates = [candidate for candidate in discovered if not candidate.pagination_fields]
+            requests = capture.get("requests")
+            candidates = [candidate for candidate in discovered
+                          if isinstance(requests, list)
+                          and 0 <= candidate.request_index < len(requests)
+                          and isinstance(requests[candidate.request_index], dict)
+                          and _is_first_page_request(requests[candidate.request_index])]
             if not candidates:
-                update_capture_rule_proposal(database_path, proposal_id, "rejected", "pagination_unverified")
+                update_capture_rule_proposal(database_path, proposal_id, "rejected", "first_page_not_captured")
                 record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
-                             evidence={"proposal_id": proposal_id, "reason": "pagination_unverified"})
+                             evidence={"proposal_id": proposal_id, "reason": "first_page_not_captured"})
                 return
 
             # Discovery sees only this capture. No builtin or user rule is loaded
             # into candidate ranking or replay, so an existing rule cannot validate itself.
             record_step("规则提议以隔离模式开始", evidence={
                 "proposal_id": proposal_id, "candidate_count": len(discovered),
-                "pagination_candidates_excluded": len(discovered) - len(candidates),
+                "non_first_page_candidates_excluded": len(discovered) - len(candidates),
             })
-            rule = propose_rule_with_llm(
-                company=company, candidates=candidates,
-                config_path=Path(str(task["llm_config_path"])) if task.get("llm_config_path") else None,
-                llm=llm,
-            )
+            try:
+                rule = propose_rule_with_llm(
+                    company=company, candidates=candidates,
+                    config_path=Path(str(task["llm_config_path"])) if task.get("llm_config_path") else None,
+                    llm=llm,
+                )
+            except Exception as exc:
+                from jat.resume.llm import ResumeLlmError
+
+                if not isinstance(exc, ResumeLlmError):
+                    raise
+                rule = _propose_structural_rule(company, candidates)
+                record_step("模型规则提议不可用，改用高置信结构规则")
             selected = next((candidate for candidate in candidates
                              if candidate.method == rule.method
                              and candidate.array_path == rule.items_path
@@ -503,12 +646,11 @@ def _process_rule_proposal(
                     or not _is_identity_field(rule.id_path)
                     or rule.applied_at_path and rule.applied_at_path not in selected.applied_at_paths):
                 raise ValueError("proposed field paths are not supported by the discovered sample structure")
-            if selected.pagination_fields:
-                raise ValueError("pagination is present but unverified")
-            requests = capture.get("requests")
             if not isinstance(requests, list) or not 0 <= selected.request_index < len(requests):
                 raise ValueError("selected request is missing")
             request = requests[selected.request_index]
+            if not isinstance(request, dict) or not _is_first_page_request(request):
+                raise ValueError("selected request is not the first page")
             items = _capture_value_at_path(request.get("responseJson"), rule.items_path) if isinstance(request, dict) else None
             if not isinstance(items, list) or not items or any(not isinstance(item, dict) for item in items):
                 raise ValueError("proposed list path does not resolve to a complete record array")
@@ -518,29 +660,45 @@ def _process_rule_proposal(
             if len({app.source_id for app in replayed}) != len(replayed):
                 raise ValueError("proposed application ID path collides within the sample")
             session_payload = _session_payload_from_rule(capture, rule, request_index=selected.request_index)
-            if session_payload is None:
-                raise ValueError("validated rule has no safe query session configuration")
-
-            upsert_capture_applications(
+            updated, write_failures = upsert_capture_applications(
                 database_path, replayed, company_label=_company_label(capture),
                 capture_uuid=str(task["source_capture_uuid"]), capture_host=_capture_host(capture),
                 captures_dir=capture_path.parent,
             )
-            record_step("异步回放记录已幂等写入 SQL", evidence={"record_count": len(replayed)})
-            import_session_payload_to_sessions(payload=session_payload, sessions_path=Path(str(task["sessions_path"])))
-            company_uuid = company_uuid_for_key(database_path, company, _company_label(capture))
-            with database_session(database_path) as connection:
-                connection.execute("UPDATE applications SET sync_status='queryable',updated_at=datetime('now') WHERE company_uuid=?",
-                                   (company_uuid,))
-
+            if write_failures or updated != len(replayed):
+                raise ValueError("replayed records were not all written successfully")
+            record_step("当前捕获已通过修正规则完整回放并写入 SQL", evidence={"record_count": len(replayed)})
             parsed = urlparse(selected.url)
             rule_id = hashlib.sha256(f"{company}|{parsed.netloc}|{rule.method}|{parsed.path}".encode()).hexdigest()[:24]
             version = save_user_capture_rule(database_path, rule, rule_id=rule_id,
                                              source_capture_uuid=str(task["source_capture_uuid"]))
-            update_capture_rule_proposal(database_path, proposal_id, "enabled", f"{rule_id}:{version}")
-            record_issue(ISSUES["RULE_PROPOSAL_ENABLED"], company=company,
-                         evidence={"proposal_id": proposal_id, "rule_id": rule_id, "version": version,
-                                   "request_index": selected.request_index, "record_count": len(replayed)})
+            session_error = "SessionImportError" if session_payload is None else ""
+            if session_payload is not None:
+                try:
+                    if not _session_payload_has_auth(session_payload, Path(str(task["sessions_path"]))):
+                        raise SessionImportError("capture and existing session config have no usable auth header")
+                    import_session_payload_to_sessions(
+                        payload=session_payload, sessions_path=Path(str(task["sessions_path"])),
+                    )
+                except (SessionImportError, OSError, ValueError) as exc:
+                    session_error = type(exc).__name__
+            if session_error:
+                update_capture_rule_proposal(database_path, proposal_id, "parsed", f"{rule_id}:{version}:{session_error}")
+                record_issue(ISSUES["RULE_PROPOSAL_PARSED"], company=company,
+                             evidence={"proposal_id": proposal_id, "rule_id": rule_id,
+                                       "version": version, "record_count": len(replayed),
+                                       "session_status": "unavailable"})
+            else:
+                company_uuid = company_uuid_for_key(database_path, company, _company_label(capture))
+                with database_session(database_path) as connection:
+                    connection.execute("UPDATE applications SET sync_status='queryable',updated_at=datetime('now') WHERE company_uuid=?",
+                                       (company_uuid,))
+                update_capture_rule_proposal(database_path, proposal_id, "enabled", f"{rule_id}:{version}")
+                record_issue(ISSUES["RULE_PROPOSAL_ENABLED"], company=company,
+                             evidence={"proposal_id": proposal_id, "rule_id": rule_id, "version": version,
+                                       "request_index": selected.request_index, "record_count": len(replayed),
+                                       "pagination_detected": bool(selected.pagination_fields),
+                                       "query_scope": "first_page_only"})
         except Exception as exc:
             update_capture_rule_proposal(database_path, proposal_id, "failed", type(exc).__name__)
             record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
@@ -551,7 +709,118 @@ def _valid_proposed_title(value: str) -> bool:
     text = " ".join(str(value or "").split())
     if not 2 <= len(text) <= 100 or text.isdigit():
         return False
-    return not bool(re.fullmatch(r"[0-9a-fA-F-]{32,}", text)) and not text.startswith(("http://", "https://"))
+    return (
+        is_valid_job_title(text)
+        and not bool(re.fullmatch(r"[0-9a-fA-F-]{32,}", text))
+        and not text.startswith(("http://", "https://"))
+    )
+
+
+def _propose_structural_rule(company: str, candidates: list[object]) -> CaptureRule:
+    """Create a conservative rule only when one structural candidate is decisive."""
+    from jat.capture.discovery import CandidateEvidence, _is_identity_field
+
+    usable = [candidate for candidate in candidates
+              if isinstance(candidate, CandidateEvidence)
+              and candidate.job_title_path and candidate.status_path and candidate.id_path
+              and _is_identity_field(candidate.id_path)]
+    distinct: dict[tuple[object, ...], CandidateEvidence] = {}
+    for candidate in usable:
+        parsed = urlparse(candidate.url)
+        key = (candidate.method, parsed.netloc.lower(), parsed.path, candidate.array_path,
+               candidate.job_title_path, candidate.status_path, candidate.id_path)
+        existing = distinct.get(key)
+        if existing is None or candidate.score > existing.score:
+            distinct[key] = candidate
+    ranked = sorted(distinct.values(), key=lambda item: item.score, reverse=True)
+    if not ranked or ranked[0].score < 100:
+        raise ValueError("no_high_confidence_structural_candidate")
+    if len(ranked) > 1 and ranked[0].score - ranked[1].score < 50:
+        raise ValueError("ambiguous_structural_candidates")
+
+    selected = ranked[0]
+    parsed = urlparse(selected.url)
+    if not parsed.netloc or not parsed.path:
+        raise ValueError("structural_candidate_has_no_stable_endpoint")
+    return CaptureRule(
+        company=company,
+        method=selected.method,
+        url_contains=parsed.netloc.lower() + parsed.path,
+        items_path=selected.array_path,
+        job_title_path=selected.job_title_path,
+        status_path=selected.status_path,
+        id_path=selected.id_path,
+        applied_at_path=None,
+        job_title_paths=(selected.job_title_path,),
+        status_paths=(selected.status_path,),
+        id_paths=(selected.id_path,),
+        applied_at_paths=(),
+        status_map={},
+        kind="list",
+        source="llm",
+    )
+
+
+def _applications_have_pagination(applications: list[RawApplication]) -> bool:
+    return any(
+        isinstance(evidence, dict) and bool(evidence.get("pagination_fields"))
+        for application in applications
+        if isinstance(application.extra, dict)
+        for evidence in [application.extra.get("_capture_evidence")]
+    )
+
+
+def _session_payload_has_auth(session_payload: dict[str, object], sessions_path: Path) -> bool:
+    auth_names = {"cookie", "authorization", "csrftoken", "x-csrf", "x-csrf-token", "x-xsrf-token", "ajsessionid"}
+
+    def has_auth(headers: object) -> bool:
+        if not isinstance(headers, dict):
+            return False
+        return any(str(headers.get(name) or headers.get(name.title()) or "").strip() for name in auth_names)
+
+    captured_headers = session_payload.get("headers")
+    if has_auth(captured_headers):
+        return True
+    if session_payload.get("headers_complete") is True:
+        return False
+    company = str(session_payload.get("company") or "").lower()
+    existing = load_session_configs(sessions_path).get(company)
+    return bool(existing and has_auth(existing.headers))
+
+
+def _is_first_page_request(request: dict[str, object]) -> bool:
+    """Reject requests explicitly targeting a later page; accept default-page requests."""
+    values: list[tuple[str, object]] = []
+
+    def collect(value: object) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                values.append((str(key).lower().replace("_", "").replace("-", ""), child))
+                collect(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect(child)
+
+    collect(request.get("requestBody"))
+    parsed_url = urlparse(str(request.get("url") or ""))
+    values.extend((key.lower().replace("_", "").replace("-", ""), value)
+                  for key, value in parse_qsl(parsed_url.query, keep_blank_values=True))
+
+    page_one_keys = {"page", "pageno", "pagenum", "currentpage"}
+    zero_based_page_keys = {"pageindex"}
+    offset_keys = {"offset", "start"}
+    cursor_keys = {"cursor", "nextcursor", "pagetoken", "nextpagetoken"}
+    for key, value in values:
+        text = str(value).strip()
+        if key in page_one_keys and text != "1":
+            return False
+        if key in zero_based_page_keys and text != "0":
+            return False
+        if key in offset_keys and text != "0":
+            return False
+        if key in cursor_keys and value not in (None, ""):
+            return False
+    return True
 
 
 def _capture_value_at_path(value: object, path: str) -> object:

@@ -326,6 +326,29 @@
       "status_map": {},
       "kind": "list",
       "source": "builtin"
+    },
+    {
+      "company": "顺丰",
+      "method": "GET",
+      "url_contains": "campus.sf-express.com/api/web/eagle/candidate/apply/record",
+      "items_path": "",
+      "job_title_path": "displayPositionName",
+      "status_path": "processStatus",
+      "id_path": "id",
+      "applied_at_path": null,
+      "job_title_paths": [
+        "displayPositionName"
+      ],
+      "status_paths": [
+        "processStatus"
+      ],
+      "id_paths": [
+        "id"
+      ],
+      "applied_at_paths": [],
+      "status_map": {},
+      "kind": "list",
+      "source": "builtin"
     }
   ]
 }

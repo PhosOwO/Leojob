@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import secrets
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jat.capture.importer import import_capture_payload, session_payload_from_capture
-from jat.capture.ingest import ingest_capture_payload, resume_pending_capture_rule_proposals
+from jat.capture.ingest import (
+    auto_process_unintegrated_captures,
+    ingest_capture_payload,
+    resume_pending_capture_rule_proposals,
+)
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
-from jat.storage import update_job_application_intent
+from jat.storage import company_uuid_for_key, database_session, update_job_application_intent
 from jat.executor import operation, record_exception, stage
 from jat.executor.diagnostics.store import default_directory
 from jat.capture.diagnostics import ISSUES
@@ -26,6 +32,12 @@ def run_session_helper_from_args(args: argparse.Namespace) -> None:
     llm_config_path = args.llm_config.resolve()
     if not args.no_auto_ingest:
         resume_pending_capture_rule_proposals(database_path)
+        auto_process_unintegrated_captures(
+            captures_dir=sessions_path.parent / "captures",
+            sessions_path=sessions_path,
+            database_path=database_path,
+            llm_config_path=llm_config_path,
+        )
 
     handler_type = _build_handler(
         sessions_path=sessions_path,
@@ -36,12 +48,13 @@ def run_session_helper_from_args(args: argparse.Namespace) -> None:
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
 
-    print("Session helper running")
-    print(f"URL: http://{args.host}:{args.port}")
-    print(f"Writing: {sessions_path}")
-    if not args.no_auto_ingest:
-        print(f"Auto ingest: {database_path}")
-    print("Press Ctrl+C to stop.")
+    if not getattr(args, "quiet_startup", False):
+        print("Session helper running")
+        print(f"URL: http://{args.host}:{args.port}")
+        print(f"Writing: {sessions_path}")
+        if not args.no_auto_ingest:
+            print(f"Auto ingest: {database_path}")
+        print("Press Ctrl+C to stop.")
 
     try:
         server.serve_forever()
@@ -137,6 +150,42 @@ def _build_handler(
                             llm_config_path=llm_config_path,
                         )
                         summary_payload = summary.to_payload()
+                        if summary.rule_status == "queued":
+                            proposal = _wait_for_capture_proposal(
+                                application_database, capture_path, timeout_seconds=30,
+                            )
+                            if proposal and proposal.get("status") == "enabled":
+                                row_count = _count_capture_rows(
+                                    application_database, capture_path,
+                                )
+                                summary_payload.update({
+                                    "status": "synced",
+                                    "message": "规则提议与回放验证已通过，捕获记录已写入；首页查询已接入。",
+                                    "applications_found": row_count,
+                                    "database_rows_written": row_count,
+                                    "database_written": row_count > 0,
+                                    "session_status": "saved",
+                                    "database_status": "updated",
+                                    "sync_state_status": "updated",
+                                    "rule_status": "enabled",
+                                    "workflow_status": "proposal_completed",
+                                    "validation_status": "passed",
+                                })
+                            elif proposal and proposal.get("status") in {"failed", "rejected"}:
+                                detail = str(proposal.get("detail") or "")
+                                failure_message = {
+                                    "SessionImportError": "捕获记录已解析，但没有可用于自动查询的登录会话；请检查浏览器 Cookie 是否已导入。",
+                                    "ResumeLlmError": "浏览器会话已保存，但规则提议或回放验证失败；请检查模型配置和本地诊断日志。",
+                                    "first_page_not_captured": "捕获中没有首页记录请求，暂不能自动接入。",
+                                    "no_structural_candidates": "捕获响应中没有可建立解析规则的记录结构。",
+                                }.get(detail, "捕获已保存，但规则验证未通过；本次未启用自动查询，请查看本地诊断日志。")
+                                summary_payload.update({
+                                    "status": "rule_failed",
+                                    "message": failure_message,
+                                    "rule_status": str(proposal.get("status")),
+                                    "workflow_status": "proposal_failed",
+                                    "validation_status": "failed",
+                                })
                         intent_id = str(payload.get("intent_id") or "").strip()
                         if intent_id:
                             if summary.status == "empty":
@@ -231,6 +280,53 @@ def _build_handler(
             )
 
     return SessionHelperHandler
+
+
+def _wait_for_capture_proposal(database_path: Path, capture_path: Path, *, timeout_seconds: float) -> dict[str, object] | None:
+    try:
+        capture = json.loads(capture_path.read_text(encoding="utf-8"))
+        company = str(capture.get("company") or "").strip().lower()
+        capture_uuid = str(capture.get("capture_uuid") or "").strip()
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+    if not company or not capture_uuid:
+        return None
+    proposal_id = hashlib.sha256(f"{company}|{capture_uuid}".encode()).hexdigest()[:24]
+    from jat.storage import get_capture_rule_proposal
+
+    deadline = time.monotonic() + max(0.1, timeout_seconds)
+    task = get_capture_rule_proposal(database_path, proposal_id)
+    while task and task.get("status") in {"queued", "running"} and time.monotonic() < deadline:
+        time.sleep(0.1)
+        task = get_capture_rule_proposal(database_path, proposal_id)
+    return task
+
+
+def _count_capture_rows(database_path: Path, capture_path: Path) -> int:
+    try:
+        capture = json.loads(capture_path.read_text(encoding="utf-8"))
+        capture_uuid = str(capture.get("capture_uuid") or "")
+        company = str(capture.get("company") or "").strip().lower()
+        label = str(capture.get("companyLabel") or capture.get("company_label") or company)
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return 0
+    if not capture_uuid or not company:
+        return 0
+    company_uuid = company_uuid_for_key(database_path, company, label)
+    with database_session(database_path) as connection:
+        rows = connection.execute(
+            "SELECT extra_data FROM applications WHERE company_uuid=? AND is_archived=0",
+            (company_uuid,),
+        ).fetchall()
+    count = 0
+    for row in rows:
+        try:
+            extra = json.loads(str(row["extra_data"] or "{}"))
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(extra, dict) and extra.get("capture_uuid") == capture_uuid:
+            count += 1
+    return count
 
 
 def _is_browser_extension_origin(origin: str) -> bool:

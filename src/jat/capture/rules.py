@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 from dataclasses import asdict, dataclass, replace
 from importlib import resources
@@ -13,6 +14,7 @@ from jat.core.timestamps import normalize_timestamp
 from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
 from jat.core.response import classify_response
+from jat.capture.title_validation import is_valid_job_title
 
 
 @dataclass(frozen=True)
@@ -139,18 +141,23 @@ def applications_from_rules(
     if not matches:
         return [], None
     if len(matches) > 1:
-        by_id: dict[str, str] = {}
+        by_id: dict[str, tuple[str, str]] = {}
         for applications, rule in matches:
             for application in applications:
                 if not application.source_id:
                     continue
                 previous = by_id.get(application.source_id)
-                if previous is not None and previous != application.raw_status:
+                current = (str(application.job_title or ""), application.raw_status)
+                if previous is not None and previous != current:
                     raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {"candidate_count": len(matches),
                                           "items_path": rule.items_path, "status_path": rule.status_path})
-                by_id[application.source_id] = application.raw_status
-    # Prefer the rule yielding the most identified records; ties retain configured order.
-    return max(matches, key=lambda match: sum(bool(item.source_id) for item in match[0]))
+                by_id[application.source_id] = current
+    # A locally validated repair rule outranks a stale builtin rule when both
+    # identify the same number of records.
+    return max(matches, key=lambda match: (
+        sum(bool(item.source_id) for item in match[0]),
+        match[1].source == "user",
+    ))
 
 
 def applications_from_rule(
@@ -182,16 +189,25 @@ def applications_from_rule(
 
     applications: list[RawApplication] = []
     skipped = 0
-    for item in items:
+    capture_uuid = str(capture.get("capture_uuid") or capture.get("captureUuid") or "").strip()
+    seen_ids: dict[str, tuple[str, str]] = {}
+    for item_index, item in enumerate(items):
         if not isinstance(item, dict):
             skipped += 1
             continue
-        title = _first_string_at_path(item, _candidate_paths(rule.job_title_path, rule.job_title_paths))
+        title_paths = _candidate_paths(rule.job_title_path, rule.job_title_paths)
         status = _first_status_at_path(item, _candidate_paths(rule.status_path, rule.status_paths), rule.status_map)
+        title_candidate = next((
+            (path, value) for path in title_paths
+            if (value := _first_string_at_path(item, (path,)))
+            and is_valid_job_title(value, field_path=path, raw_status=status)
+        ), (None, None))
+        title_path, title = title_candidate
         identity = _first_string_at_path(item, _candidate_paths(rule.id_path, rule.id_paths))
-        if not title or (rule.id_path and not identity):
+        title_valid = bool(title)
+        if not title_valid or (rule.id_path and not identity):
             skipped += 1
-            issue = "JOB_FIELD_MISSING" if not title else "APPLICATION_ID_MISSING"
+            issue = "JOB_FIELD_MISSING" if not title_valid else "APPLICATION_ID_MISSING"
             if diagnostics:
                 record_issue(ISSUES.get(issue, ISSUES["RECORDS_PARTIALLY_PARSED"]), company=rule.company,
                              evidence={"job_title_path": rule.job_title_path, "status_path": rule.status_path,
@@ -202,15 +218,31 @@ def applications_from_rule(
         # personal application page instead of dropping it or inventing a stage.
         status = status or "官网查看"
         request_index = next((index for index, value in enumerate(capture.get("requests", [])) if value is request), -1)
+        current = (title, status)
+        previous = seen_ids.get(identity) if identity else None
+        if previous is not None:
+            if previous != current:
+                raise DiagnosticError(ISSUES["ENDPOINT_CONFLICT"], {
+                    "items_path": rule.items_path, "job_title_path": title_path,
+                    "status_path": rule.status_path,
+                })
+            continue
+        if identity:
+            seen_ids[identity] = current
         extra = dict(item)
         extra["_capture_evidence"] = {"request_index": request_index,
+            "item_index": item_index,
             "request_id": request.get("requestId") or request.get("captureId") or "",
-            "items_path": rule.items_path, "job_title_path": rule.job_title_path,
+            "items_path": rule.items_path, "job_title_path": title_path,
             "status_path": rule.status_path, "id_path": rule.id_path or "",
             "applied_at_path": rule.applied_at_path or "", "rule_source": rule.source}
         applied_at = normalize_timestamp(_first_value_at_path(item, _candidate_paths(rule.applied_at_path, rule.applied_at_paths)))
         if applied_at:
             extra["applied_at"] = applied_at
+        if capture_uuid:
+            extra["capture_observation_id"] = hashlib.sha256(
+                f"{capture_uuid}:{request_index}:{rule.items_path}:{item_index}".encode("utf-8")
+            ).hexdigest()
         applications.append(
             RawApplication(
                 company=rule.company,

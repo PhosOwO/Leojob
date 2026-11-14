@@ -39,8 +39,14 @@ def import_capture_payload(
         # An empty retry should remain available for diagnostics without
         # replacing the latest valid capture used by sync and rule matching.
         path = captures_dir / f"{company}-empty-{uuid4()}.json"
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    persisted_payload = _strip_capture_credentials(payload)
+    path.write_text(json.dumps(persisted_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
+
+
+def _strip_capture_credentials(payload: dict[str, object]) -> dict[str, object]:
+    """Retain credentials only for requests verified as personal application APIs."""
+    return _retain_verified_request_credentials(payload)
 
 
 def normalize_capture_payload(payload: dict[str, object]) -> dict[str, object]:
