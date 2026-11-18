@@ -226,6 +226,15 @@ def connect_database(path: Path) -> sqlite3.Connection:
             archive_reason TEXT
         )"""
     )
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS resume_fill_profiles (
+            profile_id TEXT PRIMARY KEY,
+            source_resume_id TEXT NOT NULL UNIQUE,
+            profile_json TEXT NOT NULL,
+            confirmed_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )"""
+    )
     _migrate_application_metadata_columns(connection)
     connection.execute("CREATE INDEX IF NOT EXISTS idx_applications_company_title ON applications(company_key, job_title)")
     connection.execute(
@@ -482,6 +491,91 @@ def database_session(path: Path) -> Iterator[sqlite3.Connection]:
         raise
     finally:
         connection.close()
+
+
+def save_resume_fill_profile(path: Path, source_resume_id: str, profile: dict[str, Any]) -> dict[str, Any]:
+    source_resume_id = str(source_resume_id or "").strip()
+    if not source_resume_id or len(source_resume_id) > 120:
+        raise ValueError("简历标识无效。")
+    serialized = json.dumps(profile, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) > 1_000_000:
+        raise ValueError("简历资料过大。")
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    with database_session(path) as connection:
+        connection.execute(
+            """INSERT INTO resume_fill_profiles(profile_id,source_resume_id,profile_json,confirmed_at,updated_at)
+               VALUES(?,?,?,?,?) ON CONFLICT(source_resume_id) DO UPDATE SET
+               profile_json=excluded.profile_json,confirmed_at=excluded.confirmed_at,updated_at=excluded.updated_at""",
+            (source_resume_id, source_resume_id, serialized, now, now),
+        )
+        connection.execute(
+            "INSERT INTO app_metadata(key,value) VALUES('active_resume_fill_profile_id',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (source_resume_id,),
+        )
+    return {
+        "profile_id": source_resume_id,
+        "source_resume_id": source_resume_id,
+        "profile": profile,
+        "confirmed_at": now,
+        "updated_at": now,
+        "confirmed": True,
+    }
+
+
+def get_resume_fill_profile(path: Path, source_resume_id: str) -> dict[str, Any] | None:
+    with database_session(path) as connection:
+        row = connection.execute(
+            "SELECT profile_id,source_resume_id,profile_json,confirmed_at,updated_at "
+            "FROM resume_fill_profiles WHERE source_resume_id=?",
+            (str(source_resume_id or "").strip(),),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        profile = json.loads(str(row["profile_json"]))
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(profile, dict):
+        return None
+    return {
+        "profile_id": str(row["profile_id"]),
+        "source_resume_id": str(row["source_resume_id"]),
+        "profile": profile,
+        "confirmed_at": str(row["confirmed_at"]),
+        "updated_at": str(row["updated_at"]),
+        "confirmed": True,
+    }
+
+
+def get_active_resume_fill_profile(path: Path) -> dict[str, Any] | None:
+    with database_session(path) as connection:
+        active = connection.execute(
+            "SELECT value FROM app_metadata WHERE key='active_resume_fill_profile_id'"
+        ).fetchone()
+        if not active:
+            return None
+        row = connection.execute(
+            "SELECT profile_id,source_resume_id,profile_json,confirmed_at,updated_at "
+            "FROM resume_fill_profiles WHERE profile_id=?",
+            (str(active["value"]),),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        profile = json.loads(str(row["profile_json"]))
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(profile, dict):
+        return None
+    return {
+        "profile_id": str(row["profile_id"]),
+        "source_resume_id": str(row["source_resume_id"]),
+        "profile": profile,
+        "confirmed_at": str(row["confirmed_at"]),
+        "updated_at": str(row["updated_at"]),
+        "confirmed": True,
+    }
 
 
 def list_applications(path: Path, *, include_archived: bool = False) -> list[dict[str, Any]]:

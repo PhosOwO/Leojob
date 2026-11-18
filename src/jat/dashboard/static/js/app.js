@@ -32,13 +32,32 @@
       loadProgressTable().catch(error => setStatus(error.message || "投递进度刷新失败", "刷新失败", "is-error"));
     });
     resumeTab.addEventListener("click", () => showTab("resume"));
+    const resumeStudioWorkspace = document.querySelector("#resumeStudioWorkspace");
+    const oneClickApplyWorkspace = document.querySelector("#oneClickApplyWorkspace");
+    const workshopSubpageKey = "jat.resumeWorkshop.subpage.v1";
+    function showResumeWorkshopPage(page) {
+      const isApply = page === "apply";
+      resumeStudioWorkspace.hidden = isApply;
+      oneClickApplyWorkspace.hidden = !isApply;
+      resumeStudioTab.setAttribute("aria-current", String(!isApply));
+      resumeAutofillTab.setAttribute("aria-current", String(isApply));
+      resumeAutofillTab.setAttribute("aria-selected", String(isApply));
+      resumeWorkshopTab.setAttribute("aria-selected", String(!isApply));
+      try { localStorage.setItem(workshopSubpageKey, isApply ? "apply" : "resume"); } catch (_) {}
+      if (isApply && typeof loadOneClickApplyProfile === "function") loadOneClickApplyProfile();
+      if (!isApply && typeof syncStudioZoom === "function") syncStudioZoom();
+    }
     resumeStudioTab.addEventListener("click", () => {
       showTab("resume-studio");
-      if (typeof syncStudioZoom === "function") syncStudioZoom();
+      showResumeWorkshopPage("resume");
+    });
+    resumeAutofillTab.addEventListener("click", () => {
+      showTab("apply");
+      showResumeWorkshopPage("apply");
     });
     resumeWorkshopTab.addEventListener("click", () => {
-      showTab("resume-workshop-home");
-      if (activeDashboardTab === "resume-workshop" && typeof syncStudioZoom === "function") syncStudioZoom();
+      showTab("resume-workshop");
+      showResumeWorkshopPage("resume");
     });
     capturePreviewTab.addEventListener("click", () => showTab("capture-preview"));
     document.addEventListener("visibilitychange", () => {
@@ -74,6 +93,20 @@
     opportunityNextPage.addEventListener("click", () => {
       opportunityPage += 1;
       renderOpportunities();
+    });
+    const commitOpportunityPage = () => {
+      const requestedPage = Number.parseInt(opportunityPageInput.value, 10);
+      const totalPages = Number.parseInt(opportunityPageTotal.textContent, 10) || 1;
+      opportunityPage = Number.isFinite(requestedPage) ? Math.min(Math.max(1, requestedPage), totalPages) : opportunityPage;
+      renderOpportunities();
+    };
+    opportunityPageInput.addEventListener("change", commitOpportunityPage);
+    opportunityPageInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitOpportunityPage();
+        opportunityPageInput.blur();
+      }
     });
     tablePrevPage.addEventListener("click", () => {
       tablePage = Math.max(1, tablePage - 1);
@@ -495,7 +528,7 @@
         const {llm, tencent_docs: tencent, connections} = result.settings;
         llmBaseUrl.value = llm.base_url || "";
         llmModel.value = llm.model || "";
-        llmTimeout.value = llm.timeout_seconds || "60";
+        llmTimeout.value = llm.timeout_seconds || "180";
         llmApiKey.value = "";
         llmApiKey.placeholder = llm.api_key_source === "environment"
           ? "由环境变量提供" : llm.api_key_configured ? "已保存，留空保留" : "输入 API Key";

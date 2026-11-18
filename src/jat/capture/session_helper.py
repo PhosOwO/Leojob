@@ -16,7 +16,7 @@ from jat.capture.ingest import (
     resume_pending_capture_rule_proposals,
 )
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
-from jat.storage import company_uuid_for_key, database_session, update_job_application_intent
+from jat.storage import company_uuid_for_key, database_session, get_active_resume_fill_profile, update_job_application_intent
 from jat.executor import operation, record_exception, stage
 from jat.executor.diagnostics.store import default_directory
 from jat.capture.diagnostics import ISSUES
@@ -98,12 +98,24 @@ def _build_handler(
                     return
                 self._send_json(200, {"ok": True, "token": token})
                 return
+            if self.path == "/resume-profile":
+                if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                    self._send_json(403, {"ok": False, "error": "local requests only"})
+                    return
+                if self.headers.get("X-Job-Application-Tracker-Token") != token:
+                    self._send_json(401, {"ok": False, "error": "invalid token"})
+                    return
+                if self.headers.get("X-JAT-Protocol-Version") != str(HELPER_PROTOCOL_VERSION):
+                    self._send_json(426, {"ok": False, "error": "插件版本过旧或协议不兼容。", "protocol_version": HELPER_PROTOCOL_VERSION})
+                    return
+                self._send_json(200, {"ok": True, "profile": get_active_resume_fill_profile(application_database)})
+                return
             self._send_json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
             # Requests are confined to loopback and state-changing endpoints still
             # require the random token created for this helper process.
-            if self.path not in {"/import-session", "/import-capture"}:
+            if self.path not in {"/import-session", "/import-capture", "/semantic-field-match"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -112,6 +124,9 @@ def _build_handler(
                 return
 
             content_length = int(self.headers.get("Content-Length", "0"))
+            if self.path == "/semantic-field-match" and not 0 < content_length <= 150_000:
+                self._send_json(413, {"ok": False, "error": "待匹配字段过多或请求格式无效。"})
+                return
             body = self.rfile.read(content_length)
 
             if self.headers.get("X-Job-Application-Tracker-Token") != token:
@@ -130,7 +145,21 @@ def _build_handler(
                 if not isinstance(payload, dict):
                     raise ValueError("payload must be an object")
 
-                if self.path == "/import-session":
+                if self.path == "/semantic-field-match":
+                    from jat.resume.form_matching import match_form_fields
+
+                    try:
+                        result = match_form_fields(
+                            payload.get("fields"), payload.get("candidates"), config_path=llm_config_path,
+                        )
+                    except ValueError as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)[:200]})
+                        return
+                    except Exception:
+                        self._send_json(503, {"ok": False, "error": "语义匹配服务暂不可用；已保留本地规则匹配结果。"})
+                        return
+                    self._send_json(200, {"ok": True, **result})
+                elif self.path == "/import-session":
                     with operation(feature="capture", name="session_import", directory=default_directory(captures_dir.parent)) as run:
                         with stage("session_save"):
                             import_session_payload_to_sessions(payload=payload, sessions_path=sessions_path)
@@ -264,6 +293,8 @@ def _build_handler(
             self.send_response(status)
             self._send_cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            if self.path.startswith("/resume-profile"):
+                self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

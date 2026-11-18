@@ -115,6 +115,37 @@ def test_complete_json_retries_once_after_invalid_model_json(monkeypatch) -> Non
     assert len(requests[1]["messages"]) == 3
 
 
+def test_complete_json_can_collect_streamed_json_response(monkeypatch) -> None:
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def __iter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"{\\"ok\\":"},"finish_reason":null}]}\n'
+            yield b'data: {"choices":[{"delta":{"content":"true}"},"finish_reason":"stop"}]}\n'
+            yield b"data: [DONE]\n"
+
+    requests: list[dict[str, object]] = []
+
+    def fake_urlopen(req: Request, timeout: int):
+        requests.append(json.loads(req.data.decode("utf-8")))
+        return FakeResponse()
+
+    monkeypatch.setattr("jat.resume.llm.request.urlopen", fake_urlopen)
+    result = complete_json(
+        system_prompt="Return JSON.", user_prompt="Analyze data.", stream_response=True,
+        thinking_mode="non_thinking",
+        config=LlmConfig("https://api.deepseek.com/v1", "test-key", "test-model", 10),
+    )
+
+    assert result == {"ok": True}
+    assert requests[0]["stream"] is True
+    assert requests[0]["thinking"] == {"type": "disabled"}
+
+
 def test_complete_json_reports_repeated_invalid_json(monkeypatch) -> None:
     class FakeResponse:
         def __enter__(self):

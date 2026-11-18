@@ -358,7 +358,9 @@ function renderCompanyFavoriteLists(entries = []) {
 
 function renderOpportunityPagination(total, totalPages) {
   opportunityPagination.hidden = total <= OPPORTUNITY_PAGE_SIZE;
-  opportunityPageStatus.textContent = `${Math.min(opportunityPage, totalPages)} / ${totalPages}`;
+  opportunityPageInput.value = String(Math.min(opportunityPage, totalPages));
+  opportunityPageInput.max = String(totalPages);
+  opportunityPageTotal.textContent = String(totalPages);
   opportunityPrevPage.disabled = opportunityPage <= 1; opportunityNextPage.disabled = opportunityPage >= totalPages;
 }
 

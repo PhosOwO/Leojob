@@ -7,7 +7,7 @@ config/job_catalog_marks.json
 config/job_catalog_capture_report.json
 config/resume_skills/
 .logs/
-.vscode/
+.vscode
 applications-db-inspection.txt
 config/captures/*.json
 !config/captures/.gitkeep

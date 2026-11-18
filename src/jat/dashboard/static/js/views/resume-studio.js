@@ -473,18 +473,12 @@ GPA 3.8 / 4.0，专业前 10%
     function loadStudioDocs() {
       let raw = null;
       try { raw = JSON.parse(localStorage.getItem(STUDIO_DOCS_KEY) || "null"); } catch (_error) { raw = null; }
-      let migrated = false;
       if (!raw || !Array.isArray(raw.items) || !raw.items.length) {
-        try { raw = JSON.parse(localStorage.getItem(STUDIO_LEGACY_KEY) || "null"); migrated = true; } catch (_error) { raw = null; }
+        try { raw = JSON.parse(localStorage.getItem(STUDIO_LEGACY_KEY) || "null"); } catch (_error) { raw = null; }
       }
       if (raw && Array.isArray(raw.items)) {
         const items = raw.items.map(normalizeStudioDoc).filter(Boolean);
         if (items.length) {
-          if (migrated) {
-            for (const item of items) {
-              if (item.markdown.trim() === RS_BLANK_MARKDOWN) item.markdown = RS_DEMO;
-            }
-          }
           studioDocs = {activeId: String(raw.activeId || ""), items};
           if (!studioDocs.items.some(item => item.id === studioDocs.activeId)) studioDocs.activeId = studioDocs.items[0].id;
           saveStudioDocs();
@@ -2654,7 +2648,15 @@ GPA 3.8 / 4.0，专业前 10%
     syncStudioLibraryMode();
     loadStudioDocs();
     if (!studioDocs.items.length) {
-      createStudioDoc("我的简历", RS_DEMO);
+      studioActiveId = "";
+      studioLines = [];
+      renderStudioGallery();
+      syncStudioSettingsControls();
+      renderStudioEditor();
+      syncStudioSaved();
+      resetStudioHistory();
+      renderStudioPages();
+      requestAnimationFrame(() => { syncStudioZoom(); syncStudioLibraryMode(); });
     } else {
       studioActiveId = studioDocs.activeId;
       const doc = activeStudioDoc();

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>填写助手</title>
+  <link rel="stylesheet" href="side_panel.css" />
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand-mark"><img src="icons/little-fox-avatar.png" alt="" /></span>
+    <div class="brand"><strong>LeoLeo</strong><span id="connection">正在连接 Dashboard…</span></div>
+    <button id="refresh" class="icon-button" type="button" aria-label="刷新资料" title="刷新资料">↻</button>
+  </header>
+  <main>
+    <section id="fill-view">
+      <section class="page-card">
+        <div class="section-heading"><h1 id="page-title">正在识别页面</h1><span id="page-badge" class="badge">检测中</span></div>
+        <p id="form-summary" class="muted">正在检查可填写表单…</p>
+      </section>
+      <button id="smart-fill" class="primary" type="button">✦ 一键智能填写</button>
+      <p id="fill-feedback" class="feedback" role="status" aria-live="polite">AI 仅接收页面字段信息，不接收简历内容。</p>
+      <details id="fill-diagnostics" class="diagnostics" hidden>
+        <summary>查看本次字段诊断</summary>
+        <div id="diagnostic-fields" class="diagnostic-fields"></div>
+      </details>
+      <div class="section-title"><h2>手动填写</h2><span id="profile-count" class="muted"></span></div>
+      <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索字段或资料内容" autocomplete="off" /></label>
+      <p class="muted fields-hint">先选中网页输入框，再点资料填写或替换。</p>
+      <div id="field-groups" class="field-groups"></div>
+      <div id="profile-empty" class="empty" hidden>尚未读取到已保存的简历资料。<a href="http://127.0.0.1:8770/" target="_blank">前往 Dashboard 补充</a></div>
+    </section>
+  </main>
+  <script src="side_panel.js"></script>
+</body>
+</html>
