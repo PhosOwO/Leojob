@@ -1498,6 +1498,49 @@ body .app-sidebar .sidebar-settings { display:flex; flex:0 0 auto; justify-conte
 body .app-sidebar .settings-button { display:grid; width:38px; min-width:38px; min-height:38px; place-items:center; margin:0; padding:6px; border:0; border-radius:0; background:transparent; color:var(--muted-text); }
 body .app-sidebar .settings-button svg { display:block; width:23px; height:23px; }
 body .app-sidebar .settings-button:hover { border:0; background:transparent; color:var(--forest); }
+body .app-sidebar .sidebar-settings { align-items:center; justify-content:space-between; gap:8px; }
+body .app-sidebar .help-guide-button { display:flex; width:auto; min-height:38px; align-items:center; gap:8px; margin:0; padding:5px 9px; border:1px solid var(--line); border-radius:10px; background:var(--surface-card); color:var(--ink); font-size:12px; font-weight:650; box-shadow:none; }
+body .app-sidebar .help-guide-button span:first-child { display:grid; width:21px; height:21px; place-items:center; border-radius:50%; background:var(--forest); color:#fff; font-size:13px; }
+body .app-sidebar .help-guide-button:hover { border-color:var(--forest); background:var(--surface-card); }
+body .help-guide-dialog { width:min(560px,calc(100vw - 28px)); max-height:min(760px,calc(100dvh - 28px)); overflow:auto; padding:0; border:1px solid var(--panel-border); border-radius:18px; background:var(--surface-glass); color:var(--ink); box-shadow:var(--panel-shadow); }
+body .help-guide-dialog::backdrop { background:rgba(19,32,25,.48); backdrop-filter:blur(3px); }
+body .help-guide-dialog article { display:grid; gap:14px; margin:0; padding:22px; border:0; background:transparent; box-shadow:none; backdrop-filter:none; }
+body .help-guide-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+body .help-guide-header h2 { margin:3px 0 0; font-size:22px; line-height:1.3; }
+body .help-guide-eyebrow { margin:0; color:var(--forest); font-size:12px; font-weight:700; letter-spacing:.04em; }
+body .help-guide-dialog button { appearance:none; box-shadow:none; font-family:inherit; cursor:pointer; transition:background-color .14s ease, border-color .14s ease, color .14s ease; }
+body .help-guide-dialog button:focus-visible { outline:3px solid var(--focus-outline); outline-offset:2px; }
+body .help-guide-close { display:grid; width:34px; min-width:34px; min-height:34px; place-items:center; margin:0; padding:0 0 2px; border:0; border-radius:50%; background:transparent; color:var(--muted-text); font-size:23px; line-height:1; }
+body .help-guide-close:hover { background:var(--soft-bg); color:var(--ink); }
+body .help-guide-progress { height:4px; overflow:hidden; border-radius:99px; background:var(--line); }
+body .help-guide-progress span { display:block; height:100%; border-radius:inherit; background:var(--forest); transition:width .18s ease; }
+body .help-guide-description { margin:0; color:var(--muted-text); line-height:1.6; }
+body .help-guide-content { display:grid; gap:12px; min-height:170px; align-content:start; font-size:14px; line-height:1.65; }
+body .help-guide-content p, body .help-guide-content ul, body .help-guide-content ol { margin:0; }
+body .help-guide-content ul, body .help-guide-content ol { display:grid; gap:8px; padding-left:22px; }
+body .help-guide-content li { padding-left:2px; }
+body .help-guide-content code { padding:2px 5px; border-radius:5px; background:var(--soft-bg); font-size:12px; overflow-wrap:anywhere; }
+body .help-guide-callout { padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface-card); }
+body .help-guide-callout strong { color:var(--forest); }
+body .help-guide-callout p { margin-top:4px; }
+body .help-guide-note { color:var(--muted-text); font-size:12px; }
+body .help-guide-action { width:max-content; min-height:36px; margin:0; padding:7px 12px; border:1px solid var(--border-accent); border-radius:9px; background:var(--forest-soft); color:var(--forest); font-size:13px; font-weight:650; }
+body .help-guide-action:hover { border-color:var(--border-hover); background:#e4efe5; color:var(--forest-hover); }
+body .help-guide-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:12px; border-top:1px solid var(--line); }
+body .help-guide-footer > div { display:flex; gap:8px; }
+body .help-guide-footer button { width:auto; min-height:38px; margin:0; padding:0 14px; border:1px solid var(--border-accent); border-radius:9px; background:var(--surface-card); color:var(--ink); font-size:13px; font-weight:600; }
+body .help-guide-footer button:hover:not(:disabled) { border-color:var(--border-hover); background:var(--forest-soft); color:var(--forest); }
+body .help-guide-footer #helpGuideNext { border-color:var(--forest); background:var(--forest); color:#fff; }
+body .help-guide-footer #helpGuideNext:hover { border-color:var(--forest-hover); background:var(--forest-hover); color:#fff; }
+body .help-guide-footer #helpGuideSkip { border-color:transparent; background:transparent; color:var(--muted-text); }
+body .help-guide-footer #helpGuideSkip:hover { border-color:var(--line); background:var(--soft-bg); color:var(--ink); }
+body .help-guide-footer button:disabled { opacity:.45; cursor:default; }
+@media (max-width: 560px) {
+  body .help-guide-dialog article { padding:18px; }
+  body .help-guide-content { min-height:0; }
+  body .app-sidebar .help-guide-button { font-size:0; gap:0; padding:7px; }
+  body .app-sidebar .help-guide-button span:first-child { font-size:13px; }
+}
 #apiSettingsDialog { width:min(420px, calc(100vw - 36px)); max-height: min(84vh, 760px); padding:0; overflow:auto; border:1px solid var(--panel-border); border-radius:14px; background:var(--surface-glass); color:var(--ink); box-shadow:var(--panel-shadow); }
 #apiSettingsDialog::backdrop { background:rgba(17,31,42,.46); backdrop-filter:blur(2px); }
 #apiSettingsDialog .api-settings-dialog { display:grid; gap:11px; margin:0; padding:15px; }
