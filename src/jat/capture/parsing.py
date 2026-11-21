@@ -11,6 +11,7 @@ from jat.core.models import RawApplication
 from jat.core.timestamps import normalize_timestamp
 from jat.executor import DiagnosticError, record_issue, record_step
 from jat.capture.diagnostics import ISSUES
+from jat.capture.title_validation import is_valid_job_title
 from jat.core.response import classify_response
 
 
@@ -291,6 +292,7 @@ def applications_from_capture(
     applications: list[RawApplication] = []
     seen_ids: dict[str, tuple[str, str]] = {}
     skipped = 0
+    capture_uuid = str(capture.get("capture_uuid") or capture.get("captureUuid") or "").strip()
     for candidate in candidates:
         request = _find_request(capture, candidate)
         if request is None:
@@ -310,7 +312,7 @@ def applications_from_capture(
         items = _get_path(response_json, candidate.items_path)
         if not isinstance(items, list):
             continue
-        for item in items:
+        for item_index, item in enumerate(items):
             if not isinstance(item, dict):
                 skipped += 1
                 continue
@@ -323,6 +325,14 @@ def applications_from_capture(
                 skipped += 1
                 continue
             raw_status = _generic_raw_status(status_value, candidate.status_path) or "UNKNOWN"
+            if not is_valid_job_title(job_title, field_path=candidate.job_title_path, raw_status=raw_status):
+                skipped += 1
+                record_issue(ISSUES["JOB_FIELD_MISSING"], company=company,
+                             evidence={"request_index": candidate.request_index,
+                                       "job_title_path": candidate.job_title_path,
+                                       "reason": "title_looks_like_status"},
+                             action="跳过无效岗位名，不写入投递记录")
+                continue
             current = (job_title, raw_status)
             previous = seen_ids.get(source_id)
             if previous and previous != current:
@@ -334,14 +344,20 @@ def applications_from_capture(
             if previous:
                 continue
             seen_ids[source_id] = current
+            extra = {**item, "_capture_evidence": {
+                "request_index": candidate.request_index, "item_index": item_index,
+                "request_id": request.get("requestId") or request.get("captureId") or "",
+                "array_path": candidate.items_path, "job_title_path": candidate.job_title_path,
+                "status_path": candidate.status_path, "id_path": candidate.id_path or "", "applied_at_path": "",
+            }}
+            if capture_uuid:
+                extra["capture_observation_id"] = hashlib.sha256(
+                    f"{capture_uuid}:{candidate.request_index}:{candidate.items_path}:{item_index}".encode("utf-8")
+                ).hexdigest()
             applications.append(RawApplication(
                 company=company, job_title=job_title, raw_status=raw_status, source_id=source_id,
                 source_url=str(capture.get("pageUrl") or request.get("url") or ""),
-                extra={**item, "_capture_evidence": {
-                    "request_index": candidate.request_index, "request_id": request.get("requestId") or request.get("captureId") or "",
-                    "array_path": candidate.items_path, "job_title_path": candidate.job_title_path,
-                    "status_path": candidate.status_path, "id_path": candidate.id_path or "", "applied_at_path": "",
-                }},
+                extra=extra,
             ))
 
     if skipped:

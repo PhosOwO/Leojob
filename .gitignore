@@ -7,6 +7,7 @@ config/job_catalog_marks.json
 config/job_catalog_capture_report.json
 config/resume_skills/
 .logs/
+.vscode
 applications-db-inspection.txt
 config/captures/*.json
 !config/captures/.gitkeep
@@ -19,6 +20,12 @@ node_modules/
 src/jat/agent/runtime/node_modules/
 reports/
 tests
+!tests/
+tests/*
+!tests/test_resume_profile_collection.py
+!tests/side_panel.test.cjs
+!tests/browser_e2e/
+!tests/browser_e2e/test_extension_browser.py
 *.tgz
 *.pyc
 __pycache__/

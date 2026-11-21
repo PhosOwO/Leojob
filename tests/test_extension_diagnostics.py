@@ -216,13 +216,108 @@ def test_dashboard_script_and_extension_are_valid_javascript(tmp_path: Path):
         assert result.returncode == 0, result.stderr
 
 
+def test_service_worker_async_message_rejections_always_receive_a_response(tmp_path: Path):
+    worker = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/service_worker.js"
+    harness = tmp_path / "async-message-response.cjs"
+    harness.write_text(r'''
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+let onMessage;
+const noOpEvent = { addListener() {} };
+const context = {
+  URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+  crypto: require("node:crypto").webcrypto,
+  importScripts() {},
+  JobApplicationTrackerCompanyDetection: { detectCompany: () => null },
+  chrome: {
+    runtime: { onMessage: { addListener(listener) { onMessage = listener; } }, getURL: () => "extension://test" },
+    webRequest: { onBeforeSendHeaders: noOpEvent, onBeforeRequest: noOpEvent, onCompleted: noOpEvent, onErrorOccurred: noOpEvent },
+    tabs: { onRemoved: noOpEvent, onUpdated: noOpEvent },
+    alarms: { onAlarm: noOpEvent, create() {}, clear: async () => {} },
+    cookies: { onChanged: noOpEvent },
+    storage: {
+      session: { async set() { throw new Error("simulated storage rejection"); }, async get() { throw new Error("simulated storage rejection"); }, async remove() {} },
+      local: { async get() { return {}; }, async set() {}, async remove() {} }
+    }
+  }
+};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
+async function dispatch(message, sender = {}) {
+  const result = await new Promise(resolve => {
+    assert.equal(onMessage(message, sender, resolve), true, `${message.type} must keep its asynchronous response channel open`);
+  });
+  assert.equal(result.ok, false, `${message.type} should return a failure response when its operation rejects`);
+  assert.match(result.message || result.error || "", /simulated storage rejection/);
+}
+(async () => {
+  await dispatch({ type: "startCapture", tabId: 7 });
+  await dispatch({ type: "pageCapturedRequest", payload: {} }, { tab: { id: 7 } });
+})().catch(error => { console.error(error); process.exitCode = 1; });
+''', encoding="utf-8")
+    result = subprocess.run([NODE, str(harness), str(worker)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_send_autofill_injects_and_probes_once_across_frames(tmp_path: Path):
+    worker = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/service_worker.js"
+    harness = tmp_path / "autofill-frame-fanout.cjs"
+    harness.write_text(r'''
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+const noOpEvent = { addListener() {} };
+let executeCalls = 0, messageCalls = 0;
+const context = {
+  URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+  crypto: require("node:crypto").webcrypto,
+  importScripts() {},
+  JobApplicationTrackerCompanyDetection: { detectCompany: () => null },
+  chrome: {
+    runtime: { onMessage: noOpEvent, getURL: () => "extension://test" },
+    webRequest: { onBeforeSendHeaders: noOpEvent, onBeforeRequest: noOpEvent, onCompleted: noOpEvent, onErrorOccurred: noOpEvent },
+    tabs: {
+      onRemoved: noOpEvent, onUpdated: noOpEvent,
+      async sendMessage(_tabId, message, options) {
+        messageCalls += 1;
+        assert.equal(message.type, "jatAutofillV119");
+        assert.ok(Number.isInteger(options.frameId));
+        if (options.frameId === 2) throw new Error("simulated inaccessible child frame");
+        return { ok: true, scanOnly: true, scan: { total: 1, fields: [] }, frameHost: `frame-${options.frameId}` };
+      }
+    },
+    webNavigation: { async getAllFrames() { return [0, 1, 2].map(frameId => ({ frameId, url: `https://frame-${frameId}.test` })); } },
+    scripting: { async executeScript({ target, func, files }) {
+      executeCalls += 1;
+      assert.equal(JSON.stringify(target), JSON.stringify({ tabId: 7, allFrames: true }));
+      if (func) return [0, 1, 2].map(frameId => ({ frameId, result: { host: `frame-${frameId}.test`, controls: 1, rawControls: 1, formRoot: true } }));
+      assert.equal(JSON.stringify(files), JSON.stringify(["lib/profile_taxonomy.js", "autofill_content.js"]));
+      return [];
+    } },
+    alarms: { onAlarm: noOpEvent, create() {}, clear: async () => {} },
+    cookies: { onChanged: noOpEvent },
+    storage: { session: {}, local: {} }
+  }
+};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
+(async () => {
+  const result = await context.sendAutofill(7, { type: "jatAutofillV119", scanOnly: true });
+  assert.equal(executeCalls, 2, "probe and content scripts should be injected once for all frames");
+  assert.equal(messageCalls, 3, "each frame still needs its own message response");
+  assert.equal(result.frames, 2);
+  assert.equal(result.frameFailures.length, 1);
+  assert.equal(result.frameFailures[0].frameHost, "frame-2.test");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+''', encoding="utf-8")
+    result = subprocess.run([NODE, str(harness), str(worker)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def test_popup_shows_import_failure_and_keeps_captured_requests(tmp_path: Path):
     popup = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/popup.js"
     harness = tmp_path / "popup-check.cjs"
     harness.write_text(r'''
 const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
 const session = {"recording:7": false, "requests:7": [{url:"https://jobs.test/api/apply",method:"POST"}], "import:7": {}};
-const elements = Object.fromEntries(["primary", "page-state", "request-count", "status"].map(id => [id, {textContent:"", style:{}, disabled:false}]));
+const elements = Object.fromEntries(["primary", "capture-state", "request-count", "status"].map(id => [id, {textContent:"", style:{}, disabled:false}]));
 const context = {
   document: {addEventListener(){}, getElementById(id){return elements[id];}},
   chrome: {
@@ -238,13 +333,13 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
 vm.runInContext("currentTab={id:7,url:'https://jobs.test/apply'}; applyImportResult({state:'error',message:'数据库写入失败'})", context).then(() => {
   assert.equal(elements.status.textContent, "数据库写入失败");
   assert.equal(elements["request-count"].textContent, "0");
-  assert.equal(elements.primary.textContent, "开始捕获");
+  assert.equal(elements.primary.textContent, "捕获当前岗位");
   assert.equal(session["requests:7"], undefined);
   return vm.runInContext("onPrimaryClick()", context);
 }).then(() => {
   assert.equal(session["recording:7"], true);
   assert.equal(session["requests:7"].length, 0);
-  assert.equal(elements.primary.textContent, "停止并保存");
+  assert.equal(elements.primary.textContent, "完成并保存捕获");
 }).catch(error => {console.error(error);process.exitCode=1;});
 ''', encoding="utf-8")
     result = subprocess.run([NODE, str(harness), str(popup)], capture_output=True, text=True, timeout=30)
@@ -283,7 +378,7 @@ vm.createContext(context); vm.runInContext(fs.readFileSync(process.argv[2],"utf8
  assert.equal(context.isPersonalApplicationUrl("/api/my-apply/list"),true);
  assert.equal(context.isPersonalApplicationUrl("/api/jobs/recommend"),false);
  await context.injectAutoCaptureForNavigation(7);
- assert.equal(injected,1);
+ assert.equal(injected,2);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''', encoding="utf-8")
     result = subprocess.run([NODE, str(harness), str(worker)], capture_output=True, text=True, timeout=30)

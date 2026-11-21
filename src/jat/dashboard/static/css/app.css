@@ -987,6 +987,13 @@
     }
     .row-actions button:disabled { opacity: 0.65; cursor: wait; }
     .row-actions button:hover { background: #f3fafc; }
+    .row-actions button.integrate-company {
+      border-color: #d5e0e8;
+      background: #fff;
+      color: #155e75;
+      font-weight: 700;
+    }
+    .row-actions button.integrate-company:hover { border-color: #d5e0e8; background: #f3fafc; }
     .row-actions .delete-record {
       min-height: 32px;
       padding: 0 10px;

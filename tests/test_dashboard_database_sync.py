@@ -8,7 +8,8 @@ from openpyxl import load_workbook
 
 from jat.dashboard import data as dashboard_data
 from jat.dashboard.page import html_page
-from jat.storage import connect_database, database_session, list_applications
+from jat.core.models import RawApplication
+from jat.storage import connect_database, database_session, list_applications, upsert_capture_applications
 from jat.sync.workbook import SyncSummary, _query_status_for_issue
 from jat.progress.site_status import UI_STATUS
 
@@ -28,8 +29,32 @@ def test_query_failure_state_distinguishes_auth_from_unrecognized_responses() ->
 def test_manual_refresh_state_offers_browser_capture_in_dashboard() -> None:
     page = html_page()
     assert 'syncState === "认证失败" || syncState === "需手动更新" || !queryEnabled' in page
-    assert 'if (siteUrl && needsBrowserRefresh)' in page
+    assert 'const isNotIntegrated = syncState === "未接入"' in page
+    assert "const integrationSiteUrl = siteUrl || companyWebsiteFromLabel(companyLabel)" in page
+    assert "function companyWebsiteFromLabel(companyLabel)" in page
+    assert 'login.textContent = "接入"' in page
+    assert 'login.className = "integrate-company"' in page
+    assert 'integrateSavedCapture(companyKey, companyLabel, login)' in page
+    assert 'startLoginCapture(integrationSiteUrl, companyKey, login)' in page
+    assert 'tableIntegrate: "/api/table/integrate"' in page
+    assert ".row-actions button.integrate-company" in page
     assert '重新捕获当前官网响应并更新' in page
+
+
+def test_unregistered_captured_company_has_site_url_for_integration_action(tmp_path: Path) -> None:
+    database = tmp_path / "applications.sqlite3"
+    upsert_capture_applications(
+        database,
+        [RawApplication(company="campus-talent-alibaba-com", job_title="synthetic role", raw_status="官网查看",
+                        source_id="synthetic-application-id")],
+        company_label="Alibaba", capture_uuid="synthetic-capture", capture_host="campus-talent.alibaba.com",
+    )
+
+    table = dashboard_data.read_database_table(database, tmp_path / "sessions.toml")
+
+    assert table["rows"][0][4] == "未接入"
+    assert table["query_enabled"] == [False]
+    assert table["site_urls"] == ["https://campus-talent.alibaba.com/"]
 
 
 def test_dashboard_refreshes_progress_after_returning_to_tab() -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -45,7 +46,7 @@ def load_llm_config(config_path: Path | None = None) -> LlmConfig:
         "timeout_seconds",
         file_values,
         "JOB_APPLICATION_LLM_TIMEOUT_SECONDS",
-    ) or "60"
+    ) or "180"
     try:
         timeout_seconds = int(timeout_text)
     except ValueError as exc:
@@ -105,6 +106,7 @@ def complete_json(
     config_path: Path | None = None,
     diagnostic_operation: str | None = None,
     thinking_mode: str | None = None,
+    stream_response: bool = False,
     privacy_purpose: str = "resume",
 ) -> dict[str, object]:
     journal = LlmInteractionLog(diagnostic_operation) if diagnostic_operation else None
@@ -134,6 +136,8 @@ def complete_json(
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
         }
+        if stream_response:
+            payload["stream"] = True
         payload.update(_thinking_parameters(llm_config.base_url, thinking_mode))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
@@ -146,32 +150,51 @@ def complete_json(
             headers={
                 "Authorization": f"Bearer {llm_config.api_key}",
                 "Content-Type": "application/json",
+                **({"Accept": "text/event-stream"} if stream_response else {}),
             },
             method="POST",
         )
-        started_at = time.monotonic()
         http_status: int | None = None
-        try:
-            with request.urlopen(req, timeout=llm_config.timeout_seconds) as response:
-                getcode = getattr(response, "getcode", None)
-                http_status = getcode() if callable(getcode) else None
-                raw_bytes = response.read(MAX_MODEL_RESPONSE_BYTES + 1)
-                if len(raw_bytes) > MAX_MODEL_RESPONSE_BYTES:
-                    raise ResumeLlmError("大模型响应超过大小限制，请缩短输入或减少输出后重试。")
-                raw = raw_bytes.decode("utf-8")
-        except ResumeLlmError:
-            raise
-        except (error.URLError, OSError) as exc:
-            if journal:
-                journal.record(
-                    "request", attempt=attempt + 1, model=llm_config.model,
-                    endpoint_host=endpoint_host, endpoint_path=endpoint_path,
-                    request_bytes=len(body), http_status=getattr(exc, "code", None),
-                    elapsed_ms=round((time.monotonic() - started_at) * 1000),
-                    outcome="error", error_type=type(exc).__name__,
-                )
-            raise ResumeLlmError("大模型请求失败，请检查服务地址、网络和模型配置后重试。") from exc
+        for read_attempt in range(2):
+            started_at = time.monotonic()
+            try:
+                with request.urlopen(req, timeout=llm_config.timeout_seconds) as response:
+                    getcode = getattr(response, "getcode", None)
+                    http_status = getcode() if callable(getcode) else None
+                    if stream_response:
+                        raw = _read_streamed_chat_response(response)
+                    else:
+                        raw_bytes = response.read(MAX_MODEL_RESPONSE_BYTES + 1)
+                        if len(raw_bytes) > MAX_MODEL_RESPONSE_BYTES:
+                            raise ResumeLlmError("大模型响应超过大小限制，请缩短输入或减少输出后重试。")
+                        raw = raw_bytes.decode("utf-8")
+                break
+            except ResumeLlmError:
+                raise
+            except http.client.IncompleteRead as exc:
+                if journal:
+                    journal.record(
+                        "request", attempt=attempt * 2 + read_attempt + 1, model=llm_config.model,
+                        endpoint_host=endpoint_host, endpoint_path=endpoint_path,
+                        request_bytes=len(body), http_status=http_status,
+                        elapsed_ms=round((time.monotonic() - started_at) * 1000),
+                        outcome="incomplete_read", error_type=type(exc).__name__,
+                    )
+                if read_attempt == 0:
+                    continue
+                raise ResumeLlmError("模型服务提前中断了响应，自动重试后仍失败，请稍后重试。") from None
+            except (error.URLError, OSError) as exc:
+                if journal:
+                    journal.record(
+                        "request", attempt=attempt * 2 + read_attempt + 1, model=llm_config.model,
+                        endpoint_host=endpoint_host, endpoint_path=endpoint_path,
+                        request_bytes=len(body), http_status=getattr(exc, "code", None),
+                        elapsed_ms=round((time.monotonic() - started_at) * 1000),
+                        outcome="error", error_type=type(exc).__name__,
+                    )
+                raise ResumeLlmError("大模型请求失败，请检查服务地址、网络和模型配置后重试。") from exc
 
+        request_attempt = attempt * 2 + read_attempt + 1
         elapsed_ms = round((time.monotonic() - started_at) * 1000)
 
         try:
@@ -183,7 +206,7 @@ def complete_json(
         except (KeyError, IndexError, TypeError, AttributeError, json.JSONDecodeError) as exc:
             if journal:
                 journal.record(
-                    "response", attempt=attempt + 1, model=llm_config.model,
+                    "response", attempt=request_attempt, model=llm_config.model,
                     endpoint_host=endpoint_host, endpoint_path=endpoint_path,
                     request_bytes=len(body), response_bytes=len(raw.encode("utf-8")),
                     http_status=http_status, elapsed_ms=elapsed_ms, outcome="invalid_response",
@@ -195,7 +218,7 @@ def complete_json(
         if message.get("refusal"):
             if journal:
                 journal.record(
-                    "response", attempt=attempt + 1, model=llm_config.model,
+                    "response", attempt=request_attempt, model=llm_config.model,
                     endpoint_host=endpoint_host, endpoint_path=endpoint_path,
                     request_bytes=len(body), response_bytes=len(raw.encode("utf-8")),
                     http_status=http_status, finish_reason=finish_reason, elapsed_ms=elapsed_ms,
@@ -209,7 +232,7 @@ def complete_json(
         if not isinstance(content, str) or not content.strip():
             if journal:
                 journal.record(
-                    "response", attempt=attempt + 1, model=llm_config.model,
+                    "response", attempt=request_attempt, model=llm_config.model,
                     endpoint_host=endpoint_host, endpoint_path=endpoint_path,
                     request_bytes=len(body), response_bytes=len(raw.encode("utf-8")),
                     http_status=http_status, finish_reason=finish_reason, elapsed_ms=elapsed_ms,
@@ -222,7 +245,7 @@ def complete_json(
             parsed = parse_json_content(content)
             if journal:
                 journal.record(
-                    "response", attempt=attempt + 1, model=llm_config.model,
+                    "response", attempt=request_attempt, model=llm_config.model,
                     endpoint_host=endpoint_host, endpoint_path=endpoint_path,
                     request_bytes=len(body), response_bytes=len(raw.encode("utf-8")),
                     http_status=http_status, finish_reason=finish_reason, elapsed_ms=elapsed_ms,
@@ -232,7 +255,7 @@ def complete_json(
         except ResumeLlmError as exc:
             if journal:
                 journal.record(
-                    "response", attempt=attempt + 1, model=llm_config.model,
+                    "response", attempt=request_attempt, model=llm_config.model,
                     endpoint_host=endpoint_host, endpoint_path=endpoint_path,
                     request_bytes=len(body), response_bytes=len(raw.encode("utf-8")),
                     http_status=http_status, finish_reason=finish_reason, elapsed_ms=elapsed_ms,
@@ -245,6 +268,41 @@ def complete_json(
             raise ResumeLlmError("大模型连续两次未返回合法 JSON，请重试或检查模型配置。") from exc
 
     raise ResumeLlmError("大模型连续两次未返回合法 JSON，请重试或检查模型配置。")
+
+
+def _read_streamed_chat_response(response: object) -> str:
+    content: list[str] = []
+    finish_reason: object = None
+    received_terminal = False
+    content_bytes = 0
+    for raw_line in response:  # type: ignore[union-attr]
+        if not isinstance(raw_line, bytes):
+            continue
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            received_terminal = True
+            break
+        try:
+            packet = json.loads(data)
+            choice = packet["choices"][0]
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+            continue
+        delta = choice.get("delta") or {}
+        piece = delta.get("content")
+        if isinstance(piece, str) and piece:
+            content_bytes += len(piece.encode("utf-8"))
+            if content_bytes > MAX_MODEL_RESPONSE_BYTES:
+                raise ResumeLlmError("大模型响应超过大小限制，请缩短输入或减少输出后重试。")
+            content.append(piece)
+        if choice.get("finish_reason") is not None:
+            finish_reason = choice["finish_reason"]
+            received_terminal = True
+    if not received_terminal:
+        raise http.client.IncompleteRead(b"" )
+    return json.dumps({"choices": [{"message": {"content": "".join(content)}, "finish_reason": finish_reason}]}, ensure_ascii=False)
 
 
 def complete_json_stream(

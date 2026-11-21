@@ -6,7 +6,7 @@ from pathlib import Path
 
 from jat.capture.discovery import candidates_for_llm, discover_candidates
 from jat.capture import applications_from_capture
-from jat.capture.ingest import _process_rule_proposal, ingest_capture_payload
+from jat.capture.ingest import _process_rule_proposal, ingest_capture_payload, integrate_saved_capture
 from jat.capture.rules import CaptureRule, applications_from_rule, applications_from_rules, load_builtin_rules
 from jat.capture.session_import import import_session_payload_to_sessions
 from jat.core.config import load_session_configs
@@ -326,6 +326,7 @@ def test_unknown_parse_persists_record_then_enables_a_local_replayed_rule(tmp_pa
         AssertionError("isolated replay must not load builtin or active user rules")))
     _process_rule_proposal(database, task["proposal_id"], llm=_fixture_rule_proposal)
     assert get_capture_rule_proposal(database, task["proposal_id"])["status"] == "enabled"
+    assert load_user_capture_rules(database, "acmejobs")
     assert len(load_user_capture_rules(database, "acmejobs")) == 1
     assert not builtin_path.exists()
     session = load_session_configs(tmp_path / "sessions.toml")["acmejobs"]
@@ -803,7 +804,43 @@ def test_4399_incomplete_browser_headers_merge_and_restore_offline_json_query(tm
     assert queried[0].raw_status == "初筛"
 
 
-def test_paginated_capture_does_not_enable_a_single_page_query_rule(tmp_path: Path) -> None:
+def test_active_query_rejects_status_as_title_and_uses_valid_fallback(monkeypatch) -> None:
+    response_json = {"code": 0, "data": {"rows": [
+        {"applicationId": "apply-good", "applicationStatus": "已激活", "positionName": "后端工程师", "status": "初筛"},
+        {"applicationId": "apply-bad", "applicationStatus": "已激活", "status": "初筛"},
+    ]}}
+
+    class FakeResponse(io.BytesIO):
+        status = 200
+        headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    monkeypatch.setattr(
+        "jat.progress.rule_based.urllib.request.urlopen",
+        lambda *_args, **_kwargs: FakeResponse(json.dumps(response_json).encode("utf-8")),
+    )
+    session = SessionConfig(
+        company="acmejobs", enabled=True, base_url="https://jobs.example.test",
+        headers={"cookie": "fixture-cookie"},
+        applications=ApplicationEndpointConfig(
+            method="GET", url="/api/me/records", items_path="data.rows",
+            job_title_path="applicationStatus", job_title_paths=("positionName",),
+            status_path="status", id_path="applicationId",
+        ),
+    )
+
+    applications = fetch_rule_based_applications(session)
+    assert len(applications) == 1
+    assert applications[0].source_id == "apply-good"
+    assert applications[0].job_title == "后端工程师"
+
+
+def test_paginated_capture_enables_first_page_query_with_user_facing_limit(tmp_path: Path) -> None:
     request = {**UNKNOWN_CAPTURE["requests"][0], "requestBodyCaptured": True,
                "requestBody": {"page": 1, "pageSize": 20}}
     payload = {**UNKNOWN_CAPTURE, "requests": [request]}
@@ -816,10 +853,115 @@ def test_paginated_capture_does_not_enable_a_single_page_query_rule(tmp_path: Pa
     assert summary.status == "synced"
     assert summary.applications_found == 1
     assert summary.rule_status == "queued"
+    assert "仅支持首页记录" in summary.message
+    assert "后续分页暂不自动同步" in summary.message
+    task = pending_capture_rule_proposals(database)[0]
+    _process_rule_proposal(database, task["proposal_id"], llm=_fixture_rule_proposal)
+    assert get_capture_rule_proposal(database, task["proposal_id"])["status"] == "enabled"
+    assert len(load_user_capture_rules(database, "acmejobs")) == 1
+    session = load_session_configs(tmp_path / "sessions.toml")["acmejobs"]
+    assert session.enabled and session.applications is not None
+    assert session.applications.payload == {"page": 1, "pageSize": 20}
+    table = read_database_table(database, tmp_path / "sessions.toml")
+    assert table["rows"][0][4] == "可查询"
+
+
+def test_current_capture_integrates_rule_without_committing_its_session(tmp_path: Path) -> None:
+    import time
+
+    from jat.capture.ingest import ingest_capture_payload
+
+    payload = {**UNKNOWN_CAPTURE, "capture_uuid": "ephemeral-auth-rule-test"}
+    captures = tmp_path / "captures"
+    database = tmp_path / "applications.sqlite3"
+    sessions = tmp_path / "sessions.toml"
+    capture_path, summary = ingest_capture_payload(
+        payload=payload, captures_dir=captures, sessions_path=sessions,
+        database_path=database, llm=_fixture_rule_proposal,
+    )
+    assert summary.rule_status == "queued"
+    task = pending_capture_rule_proposals(database)[0]
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status = get_capture_rule_proposal(database, task["proposal_id"])["status"]
+        if status in {"enabled", "parsed", "rejected", "failed"}:
+            break
+        time.sleep(0.02)
+
+    assert status == "enabled"
+    session = load_session_configs(sessions)["acmejobs"]
+    assert session.enabled and session.headers.get("cookie")
+    latest_capture = json.loads(capture_path.read_text(encoding="utf-8"))
+    assert latest_capture["requests"][0].get("requestHeaders", {}).get("cookie")
+
+
+def test_paginated_capture_on_later_page_does_not_enable_query_rule(tmp_path: Path) -> None:
+    request = {**UNKNOWN_CAPTURE["requests"][0], "requestBodyCaptured": True,
+               "requestBody": {"page": 2, "pageSize": 20}}
+    payload = {**UNKNOWN_CAPTURE, "requests": [request]}
+    database = tmp_path / "applications.sqlite3"
+    _, summary = ingest_capture_payload(
+        payload=payload, captures_dir=tmp_path / "captures",
+        sessions_path=tmp_path / "sessions.toml", database_path=database,
+    )
+
+    assert summary.status == "synced"
+    assert summary.applications_found == 1
     task = pending_capture_rule_proposals(database)[0]
     _process_rule_proposal(database, task["proposal_id"], llm=_fixture_rule_proposal)
     assert get_capture_rule_proposal(database, task["proposal_id"])["status"] == "rejected"
+    assert get_capture_rule_proposal(database, task["proposal_id"])["detail"] == "first_page_not_captured"
     assert load_user_capture_rules(database, "acmejobs") == []
+    assert not (tmp_path / "sessions.toml").exists()
+    table = read_database_table(database, tmp_path / "sessions.toml")
+    assert table["rows"][0][4] == "未接入"
+
+
+def test_integrate_saved_capture_replays_local_capture_without_browser_recapture(tmp_path: Path, monkeypatch) -> None:
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    payload = {**UNKNOWN_CAPTURE, "capture_uuid": "saved-capture-for-integration"}
+    from jat.capture.importer import import_capture_payload
+    import_capture_payload(payload=payload, captures_dir=captures)
+    monkeypatch.setenv("JAT_DIAGNOSTICS_DIR", str(tmp_path / "diagnostics"))
+
+    result = integrate_saved_capture(
+        company_key="acmejobs", captures_dir=captures,
+        sessions_path=tmp_path / "sessions.toml", database_path=tmp_path / "applications.sqlite3",
+        llm=_fixture_rule_proposal, timeout_seconds=5,
+    )
+
+    assert result["ok"] is True
+    assert result["status"] == "enabled"
+    assert result["proposal_status"] == "enabled"
+    assert "仅覆盖捕获的首页记录" in result["message"]
+    table = read_database_table(tmp_path / "applications.sqlite3", tmp_path / "sessions.toml")
+    assert table["rows"][0][4] == "可查询"
+
+
+def test_integrate_saved_capture_reports_missing_auth_without_enabling_rule(tmp_path: Path, monkeypatch) -> None:
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    request = {**UNKNOWN_CAPTURE["requests"][0], "requestHeaders": {"accept": "application/json"}}
+    payload = {**UNKNOWN_CAPTURE, "capture_uuid": "saved-capture-without-auth", "requests": [request]}
+    (captures / "acmejobs-latest.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    database = tmp_path / "applications.sqlite3"
+    sessions = tmp_path / "sessions.toml"
+    monkeypatch.setenv("JAT_DIAGNOSTICS_DIR", str(tmp_path / "diagnostics"))
+
+    result = integrate_saved_capture(
+        company_key="acmejobs", captures_dir=captures, sessions_path=sessions,
+        database_path=database, llm=_fixture_rule_proposal, timeout_seconds=5,
+    )
+
+    assert result["ok"] is True
+    assert result["status"] == "parsed"
+    assert result["proposal_status"] == "parsed"
+    assert "记录已保存" in result["message"]
+    assert load_user_capture_rules(database, "acmejobs")
+    assert not sessions.exists()
+    table = read_database_table(database, sessions)
+    assert table["rows"][0][4] == "未接入"
 
 
 def test_mixed_application_rows_keep_optional_record_ids_without_using_job_id() -> None:

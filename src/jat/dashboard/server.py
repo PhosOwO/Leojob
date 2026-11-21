@@ -40,6 +40,7 @@ from jat.agent.sync_job_store import SyncJobActiveError, SyncJobStore
 from jat.agent import sync_tools
 from jat.agent.retry_policy import classify_error
 from jat.capture.preview import preview_capture_directory
+from jat.capture.ingest import integrate_saved_capture
 from jat.dashboard.page import STATIC_DIR, demo_home_page, index_page
 from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
 from jat.dashboard.settings import read_api_settings, save_api_settings, test_api_connection
@@ -52,10 +53,11 @@ from jat.resume.studio import render_paper
 from jat.resume.job_digest import read_job_digests
 from jat.resume.llm import ResumeLlmError
 from jat.resume.llm import load_llm_config
+from jat.resume.profile_parser import parse_resume_profile
 from jat.privacy import PrivacyError, anonymize_text, anonymize_user_input, assert_model_request_safe
 from jat.resume.documents import ResumeDocumentError, export_resume_document, import_resume_document_full
 from jat.resume.skills import delete_skill, list_skills, save_skill
-from jat.storage import application_change_event_cursor, application_change_events_after, applications_as_matches, archive_application, create_job_application_intent, job_application_companies, job_application_links, job_intent_states, link_job_application, list_applications, update_job_application_intent
+from jat.storage import application_change_event_cursor, application_change_events_after, applications_as_matches, archive_application, create_job_application_intent, get_active_resume_fill_profile, job_application_companies, job_application_links, job_intent_states, link_job_application, list_applications, migrate_legacy_internships, save_resume_fill_profile, update_job_application_intent
 from jat.sync.locking import SyncAlreadyRunning
 from jat.sync.cancellation import SyncCancellationToken
 
@@ -71,6 +73,134 @@ def _audit_length_bucket(length: int) -> str:
     if length <= 256:
         return "65-256"
     return ">256"
+
+
+def _validated_resume_fill_profile(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ValueError("资料格式无效。")
+    basic_value = value.get("basic")
+    if not isinstance(basic_value, dict):
+        raise ValueError("基本信息格式无效。")
+    basic_keys = (
+        "name", "pinyin_name", "former_name", "gender", "birth_date", "age", "ethnicity", "political_status",
+        "marital_status", "id_type", "id_number", "height_cm", "weight_kg", "health_status", "recent_company",
+        "major_illness_history", "special_skills", "email", "phone", "city", "website", "native_place", "native_province",
+        "native_city", "native_county", "hukou", "hukou_type", "registered_province", "registered_city",
+        "registered_county", "source_place", "exam_province", "exam_city", "family_address", "current_address",
+        "mailing_address", "emergency_name", "emergency_relation", "emergency_phone",
+    )
+    basic = {key: str(basic_value.get(key) or "").strip()[:300] for key in basic_keys}
+    intent_value = value.get("job_intent")
+    if intent_value is None:
+        intent_value = {}
+    if not isinstance(intent_value, dict):
+        raise ValueError("求职意向格式无效。")
+    job_intent_keys = ("target_role", "work_years", "employment_type", "current_salary", "expected_start_date", "preferred_location", "expected_salary", "relocation", "special_category")
+    job_intent = {key: str(intent_value.get(key) or "").strip()[:1000] for key in job_intent_keys}
+    list_shapes = {
+        "education": ("start_date", "end_date", "time_range", "education_level", "degree", "school", "college", "major", "study_form", "courses", "research_direction", "thesis", "gpa", "major_rank", "overseas", "minor", "advisor", "summary"),
+        "experience": ("start_date", "end_date", "time_range", "work_type", "company", "department", "salary", "role", "location", "summary", "achievements", "referee_name", "referee_role", "referee_contact", "leaving_reason", "subordinate_count"),
+        "internships": ("start_date", "end_date", "time_range", "work_type", "company", "department", "salary", "role", "location", "summary", "achievements", "referee_name", "referee_role", "referee_contact", "leaving_reason", "subordinate_count"),
+        "projects": ("start_date", "end_date", "time_range", "role", "name", "summary", "responsibility", "outcomes", "link", "bullets", "links"),
+        "campus_experience": ("start_date", "end_date", "experience_type", "role", "summary"),
+        "awards": ("date", "name", "level", "description"),
+        "language_skills": ("language", "certificate", "level", "score", "proficiency", "listening_speaking", "reading_writing"),
+        "computer_skills": ("skill_type", "proficiency", "details"),
+        "certificates": ("date", "name", "number", "description"),
+        "family_members": ("name", "relation", "birth_date", "phone", "company", "role", "political_status"),
+        "publications": ("date", "journal", "level", "title", "description", "author_role", "impact_factor", "link"),
+        "patents": ("date", "name", "number", "type", "outcome"),
+        "portfolio": ("name", "link", "description"),
+        "competitions": ("name", "time", "details"),
+        "skills": ("category", "text"),
+    }
+    clean: dict[str, object] = {"basic": basic, "job_intent": job_intent}
+    value = dict(value)
+    migrate_legacy_internships(value)
+    for section, keys in list_shapes.items():
+        rows = value.get(section, [])
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list):
+            raise ValueError(f"{section} 资料格式无效。")
+        if len(rows) > 30:
+            raise ValueError(f"{section} 条目不能超过 30 条。")
+        cleaned_rows = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError(f"{section} 条目格式无效。")
+            normalized = {}
+            for key in keys:
+                item = row.get(key)
+                if key in {"bullets", "links"}:
+                    if not isinstance(item, list):
+                        item = []
+                    normalized[key] = [str(part).strip()[:2000] for part in item[:30] if str(part).strip()]
+                else:
+                    normalized[key] = str(item or "").strip()[:8000]
+            cleaned_rows.append(normalized)
+        clean[section] = cleaned_rows
+    for key in ("self_evaluation", "hobbies"):
+        clean[key] = str(value.get(key) or "").strip()[:8000]
+    extra_value = value.get("application_extra", {})
+    if extra_value:
+        if not isinstance(extra_value, dict):
+            raise ValueError("网申补充资料格式无效。")
+        extra: dict[str, object] = {}
+        for key, item in list(extra_value.items())[:80]:
+            safe_key = str(key)[:80]
+            if safe_key == "family_members":
+                if not isinstance(item, list):
+                    raise ValueError("家庭成员格式无效。")
+                extra[safe_key] = [
+                    {str(name)[:40]: str(text or "").strip()[:1000] for name, text in member.items() if str(name) in {"name", "relation", "company", "occupation", "phone"}}
+                    for member in item[:30] if isinstance(member, dict)
+                ]
+            elif safe_key == "custom_fields":
+                if not isinstance(item, dict):
+                    raise ValueError("自定义字段格式无效。")
+                extra[safe_key] = {
+                    str(field_id)[:80]: {
+                        "label": str(field.get("label") or "").strip()[:100],
+                        "value": str(field.get("value") or "").strip()[:5000],
+                        "module": str(field.get("module") or "basic")[:80],
+                        "scope": "record" if field.get("scope") == "record" else "module",
+                        "record_index": max(0, min(29, int(field.get("record_index") or 0) if str(field.get("record_index") or "0").isdigit() else 0)),
+                        "values": {str(index)[:4]: str(text or "").strip()[:5000] for index, text in list((field.get("values") or {}).items())[:30]} if isinstance(field.get("values", {}), dict) else {},
+                        **({"source_host": str(field.get("source_host") or "").strip().lower()[:253]} if field.get("source_host") else {}),
+                        **({"source_section": str(field.get("source_section") or "").strip()[:100]} if field.get("source_section") else {}),
+                        **({"source_frame_host": str(field.get("source_frame_host") or "").strip().lower()[:253]} if field.get("source_frame_host") else {}),
+                        **({"collected_at": str(field.get("collected_at") or "")[:40]} if field.get("collected_at") else {}),
+                    }
+                    for field_id, field in list(item.items())[:80] if isinstance(field, dict)
+                }
+            else:
+                extra[safe_key] = str(item or "").strip()[:5000]
+        clean["application_extra"] = extra
+    source_updated_at = value.get("source_updated_at")
+    if isinstance(source_updated_at, str):
+        clean["source_updated_at"] = source_updated_at[:100]
+    active_modules = value.get("_activeModules")
+    if isinstance(active_modules, list):
+        allowed_modules = {"internships", "campus_experience", "computer_skills", "certificates", "family_members", "publications"}
+        clean["_activeModules"] = [str(module) for module in active_modules if str(module) in allowed_modules]
+    hidden_modules = value.get("_hiddenModules")
+    if isinstance(hidden_modules, list):
+        allowed_hidden_modules = {"basic", "job_intent", "education", "experience", "internships", "projects", "language_skills", "self_evaluation", "awards", "campus_experience", "computer_skills", "certificates", "family_members", "publications", "hobbies", "patents", "portfolio", "competitions", "skills"}
+        clean["_hiddenModules"] = [str(module) for module in hidden_modules if str(module) in allowed_hidden_modules]
+    extra_fields = value.get("_extraFields")
+    if isinstance(extra_fields, list):
+        clean["_extraFields"] = [str(path)[:200] for path in extra_fields[:100] if isinstance(path, str)]
+    module_fields = value.get("_moduleFields")
+    if isinstance(module_fields, list):
+        clean["_moduleFields"] = [str(path)[:200] for path in module_fields[:100] if isinstance(path, str)]
+    record_fields = value.get("_recordFields")
+    if isinstance(record_fields, list):
+        clean["_recordFields"] = [str(path)[:200] for path in record_fields[:300] if isinstance(path, str)]
+    hidden_fields = value.get("_hiddenFields")
+    if isinstance(hidden_fields, list):
+        clean["_hiddenFields"] = [str(path)[:200] for path in hidden_fields[:500] if isinstance(path, str)]
+    return clean
 
 
 def _audit_model_label(model_name: str) -> str:
@@ -107,10 +237,11 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
     server.daemon_threads = True
 
-    print("Dashboard running")
-    print(f"URL: http://{args.host}:{args.port}")
-    print("Mode: demo (in-memory sample data)" if getattr(args, "demo", False) else f"Database: {database_path}")
-    print("Press Ctrl+C to stop.")
+    if getattr(args, "command", None) != "start":
+        print("Dashboard running")
+        print(f"URL: http://{args.host}:{args.port}")
+        print("Mode: demo (in-memory sample data)" if getattr(args, "demo", False) else f"Database: {database_path}")
+        print("Press Ctrl+C to stop.")
 
     try:
         server.serve_forever()
@@ -134,6 +265,13 @@ def _build_handler(
     job_marks_path: Path,
     demo_mode: bool = False,
 ) -> type[BaseHTTPRequestHandler]:
+    def read_dashboard_table() -> dict[str, object]:
+        return read_database_table(
+            database_path, sessions_path,
+            opportunity_catalog_path=job_catalog_path,
+            llm_config_path=llm_config_path,
+        )
+
     sync_jobs: dict[str, dict[str, object]] = {}
     sync_jobs_lock = threading.Lock()
     sync_worker_cancellations: dict[str, SyncCancellationToken] = {}
@@ -249,6 +387,7 @@ def _build_handler(
             summary = sync_database(
                 database_path=database_path, sessions_path=sessions_path, captures_dir=captures_dir,
                 record_uuid=record_uuid,
+                opportunity_catalog_path=job_catalog_path, llm_config_path=llm_config_path,
                 progress_callback=update_progress,
                 cancellation_token=cancellation_token,
             )
@@ -277,7 +416,7 @@ def _build_handler(
             if dashboard_job_id is not None:
                 result = {
                     "summary": summary_to_payload(summary),
-                    "table": read_database_table(database_path, sessions_path),
+                    "table": read_dashboard_table(),
                     "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                 }
                 with sync_jobs_lock:
@@ -326,6 +465,16 @@ def _build_handler(
                 return
             if demo_mode:
                 self._get_demo_backend()
+
+            if route == "/api/resume/profile/active":
+                if not self._is_local_agent_request():
+                    self._send_json(403, {"ok": False, "error": "local requests only"})
+                    return
+                profile = get_active_resume_fill_profile(database_path)
+                if profile and isinstance(profile.get("profile"), dict) and migrate_legacy_internships(profile["profile"]):
+                    profile = save_resume_fill_profile(database_path, str(profile.get("source_resume_id") or ""), profile["profile"])
+                self._send_json(200, {"ok": True, "profile": profile})
+                return
 
             if demo_mode and route == "/":
                 self._send_html(200, demo_home_page())
@@ -459,7 +608,7 @@ def _build_handler(
                     200,
                     {
                         "ok": True,
-                        "table": read_database_table(database_path, sessions_path),
+                        "table": read_dashboard_table(),
                         "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     },
                 )
@@ -533,7 +682,7 @@ def _build_handler(
             if route == "/api/settings":
                 try:
                     settings = read_api_settings(llm_config_path, job_catalog_path.parent / "job_catalog.toml")
-                    table = read_database_table(database_path, sessions_path)
+                    table = read_dashboard_table()
                     settings["connections"] = {
                         "queryable_companies": sum(1 for enabled in table["query_enabled"] if enabled),
                         "tracked_companies": len(table["rows"]),
@@ -588,8 +737,46 @@ def _build_handler(
                 else:
                     self._send_json(status, result)
                 return
-            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/preview", "/api/resume/skills", "/api/resume/skills/delete", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update", "/api/agent/v2/chat", "/api/agent/v2/cancel", "/api/agent/v2/approval", "/api/agent/conversations", "/api/agent/sync-jobs/cancel"}:
+            if route not in {"/api/settings", "/api/settings/test", "/api/sync", "/api/table/company", "/api/table/query", "/api/table/integrate", "/api/table/delete", "/api/jd/categories/regenerate", "/api/jd/manual-upload", "/api/resume/import", "/api/resume/export", "/api/resume/export-docx", "/api/resume/category-advice", "/api/resume/preview", "/api/resume/skills", "/api/resume/skills/delete", "/api/resume/profile/parse", "/api/resume/profile/confirm", "/api/job-catalog/sync", "/api/job-catalog/import", "/api/job-catalog/mark", "/api/job-catalog/favorite", "/api/job-catalog/industry-mappings", "/api/job-catalog/applied", "/api/job-catalog/intents", "/api/job-catalog/intents/update", "/api/agent/v2/chat", "/api/agent/v2/cancel", "/api/agent/v2/approval", "/api/agent/conversations", "/api/agent/sync-jobs/cancel"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
+                return
+
+            if route in {"/api/resume/profile/parse", "/api/resume/profile/confirm"}:
+                if not self._is_local_agent_request(require_json=True):
+                    self.close_connection = True
+                    self._send_json(403, {"ok": False, "error": "local requests only"})
+                    return
+                try:
+                    payload = self._read_json_body(max_bytes=300_000)
+                    source_id = str(payload.get("source_id") or "").strip()[:200]
+                    if not source_id:
+                        raise ValueError("简历标识不能为空。")
+                    if route.endswith("/parse"):
+                        resume_text = payload.get("resume_text")
+                        if not isinstance(resume_text, str) or not resume_text.strip():
+                            raise ValueError("简历文本为空，请先在 Dashboard 中解析或导入简历内容。")
+                        parsed_profile = parse_resume_profile(resume_text, config_path=llm_config_path)
+                        segments = parsed_profile.pop("_segments", [])
+                        field_evidence = parsed_profile.pop("_field_evidence", [])
+                        unverified_fields = parsed_profile.pop("_unverified_fields", [])
+                        recovered_fields = parsed_profile.pop("_recovered_fields", [])
+                        profile = _validated_resume_fill_profile(parsed_profile)
+                        profile["_segments"] = segments
+                        profile["_field_evidence"] = field_evidence
+                        profile["_unverified_fields"] = unverified_fields
+                        profile["_recovered_fields"] = recovered_fields
+                        profile["source_id"] = source_id
+                        profile["source_name"] = str(payload.get("source_name") or "当前简历")[:200]
+                        profile["source_updated_at"] = str(payload.get("source_updated_at") or "")[:100]
+                        self._send_json(200, {"ok": True, "profile": profile})
+                        return
+                    profile = _validated_resume_fill_profile(payload.get("profile"))
+                    saved = save_resume_fill_profile(database_path, source_id, profile)
+                    self._send_json(200, {"ok": True, "profile": saved})
+                except (ValueError, json.JSONDecodeError) as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)[:240]})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)[:240]})
                 return
 
             if route == "/api/agent/conversations":
@@ -1832,7 +2019,7 @@ def _build_handler(
                     )
                     self._send_json(200, {
                         "ok": True, **result,
-                        "table": read_database_table(database_path, sessions_path),
+                        "table": read_dashboard_table(),
                         "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     })
                 except (ValueError, ResumeLlmError) as exc:
@@ -1907,9 +2094,9 @@ def _build_handler(
             if route == "/api/job-catalog/intents":
                 try:
                     payload = self._read_json_body()
-                    job_id, company, job = str(payload.get("job_id") or ""), str(payload.get("company") or ""), str(payload.get("job") or "")
+                    job_id, company = str(payload.get("job_id") or ""), str(payload.get("company") or "")
                     catalog_row = next((row for row in read_catalog(job_catalog_path, job_marks_path).get("rows", []) if str(row.get("id")) == job_id), None)
-                    if not catalog_row or catalog_row.get("company") != company or catalog_row.get("job") != job:
+                    if not catalog_row or catalog_row.get("company") != company:
                         raise ValueError("岗位机会已变化，请刷新后重试。")
                     apply_url = str(catalog_row.get("apply_url") or "")
                     try:
@@ -1924,7 +2111,7 @@ def _build_handler(
                         or parsed_apply_url.password is not None
                     ):
                         raise ValueError("该岗位没有可用的招聘链接。")
-                    result = create_job_application_intent(database_path, job_id, company, job)
+                    result = create_job_application_intent(database_path, job_id, company)
                     company_key = default_catalog().resolve_company_key(company) or normalize_company_key(company)
                     self._send_json(200, {
                         "ok": True, **result, "company_key": company_key,
@@ -1959,7 +2146,7 @@ def _build_handler(
                         200,
                         {
                             "ok": True,
-                            "table": read_database_table(database_path, sessions_path),
+                            "table": read_dashboard_table(),
                             "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                         },
                     )
@@ -1978,7 +2165,7 @@ def _build_handler(
                     archive_application(database_path, record_uuid)
                     self._send_json(200, {
                         "ok": True, "record_uuid": record_uuid,
-                        "table": read_database_table(database_path, sessions_path),
+                        "table": read_dashboard_table(),
                         "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                     })
                 except ValueError as exc:
@@ -1987,21 +2174,44 @@ def _build_handler(
                     self._send_json(500, {"ok": False, "error": "更新投递记录失败，请刷新后重试。"})
                 return
 
+            if route == "/api/table/integrate":
+                try:
+                    payload = self._read_json_body(max_bytes=2_000)
+                    result = integrate_saved_capture(
+                        company_key=str(payload.get("company_key") or ""),
+                        captures_dir=captures_dir,
+                        sessions_path=sessions_path,
+                        database_path=database_path,
+                        llm_config_path=llm_config_path,
+                    )
+                    self._send_json(
+                        200 if result.get("ok") else 422,
+                        {
+                            **result,
+                            "table": read_dashboard_table(),
+                            "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
+                        },
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    self._send_json(500, {"ok": False, "error": "无法解析本机已保存的捕获，请查看本地诊断日志。"})
+                return
+
             if route == "/api/table/query":
                 store_job_id = ""
                 try:
                     payload = self._read_json_body()
                     record_uuid = str(payload.get("record_uuid") or "").strip()
-                    table = read_database_table(database_path, sessions_path)
+                    table = read_dashboard_table()
                     try:
                         row_index = table["row_uuids"].index(record_uuid)
                     except (ValueError, AttributeError) as exc:
                         raise ValueError("找不到这条投递记录，请刷新页面后重试。") from exc
                     if not record_uuid or not table["query_enabled"][row_index]:
                         raise ValueError("该公司没有可用的主动查询配置。")
-                    preview = sync_tools.build_company_query_preview(
-                        database_path, sessions_path,
-                        str(table["rows"][row_index][0]), str(table["rows"][row_index][1]),
+                    preview = sync_tools.build_record_query_preview(
+                        database_path, sessions_path, record_uuid,
                     )
                     legacy_job = sync_job_store.create_job(
                         "dashboard_sync", uuid4().hex, uuid4().hex, uuid4().hex,
@@ -2017,6 +2227,8 @@ def _build_handler(
                         sessions_path=sessions_path,
                         captures_dir=captures_dir,
                         record_uuid=record_uuid,
+                        opportunity_catalog_path=job_catalog_path,
+                        llm_config_path=llm_config_path,
                     )
                     failure_count = len(summary.failure_details or []) + int(getattr(summary, "database_write_failures", 0) or 0)
                     sync_job_store.update_progress(
@@ -2033,7 +2245,7 @@ def _build_handler(
                         {
                             "ok": True,
                             "summary": summary_to_payload(summary),
-                            "table": read_database_table(database_path, sessions_path),
+                            "table": read_dashboard_table(),
                             "jd_matches": {"exists": True, "matches": applications_as_matches(database_path)},
                         },
                     )
@@ -2292,7 +2504,7 @@ def _build_handler(
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
-            if urlparse(self.path).path.startswith("/api/agent/"):
+            if urlparse(self.path).path.startswith(("/api/agent/", "/api/resume/profile/")):
                 self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self._send_demo_cookie()

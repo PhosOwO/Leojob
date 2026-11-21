@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 STATIC_DIR = Path(__file__).with_name("static")
@@ -29,9 +30,11 @@ def html_page() -> str:
         css_name = match.group("css")
         js_name = match.group("js")
         if css_name is not None:
-            stylesheet_text.append((STATIC_DIR / "css" / css_name).read_text(encoding="utf-8"))
+            asset_name = urlsplit(css_name).path
+            stylesheet_text.append((STATIC_DIR / "css" / asset_name).read_text(encoding="utf-8"))
         elif js_name is not None:
-            script_text.append((STATIC_DIR / "js" / js_name).read_text(encoding="utf-8"))
+            asset_name = urlsplit(js_name).path
+            script_text.append((STATIC_DIR / "js" / asset_name).read_text(encoding="utf-8"))
         return ""
 
     page = _LOCAL_ASSET_TAG.sub(collect_asset, page)

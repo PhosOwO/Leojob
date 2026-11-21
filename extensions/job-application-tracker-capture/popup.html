@@ -1,33 +1,33 @@
 <!doctype html>
 <html lang="zh-CN">
-
 <head>
   <meta charset="utf-8" />
-  <title>Job Application Tracker Capture</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>岗位捕获器</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
-
 <body>
-  <header>
-    <h1>Job Application Tracker</h1>
-    <p id="host">读取当前网址</p>
+  <header class="brand">
+    <span class="brand-mark"><img src="icons/little-fox-avatar.png" alt="" /></span>
+    <div><strong>LeoLeo</strong><span>岗位捕获器</span></div>
+    <span id="connection" class="connection"><i></i>检查连接</span>
   </header>
-
-  <section class="summary">
-    <div>
-      <span>页面</span>
-      <strong id="page-state">读取中</strong>
-    </div>
-    <div>
-      <span>请求</span>
-      <strong id="request-count">0</strong>
-    </div>
-  </section>
-
-  <button id="primary" class="primary">开始捕获</button>
-  <p id="status"></p>
-
+  <main>
+    <section class="site-card">
+      <strong id="company">正在识别…</strong>
+      <span id="host">读取当前网址</span>
+      <p id="recognition" role="status"></p>
+    </section>
+    <section class="capture-card">
+      <div class="capture-top"><span id="capture-state" class="status-pill">就绪</span></div>
+      <div id="job-summary" class="job-summary" hidden></div>
+      <div class="request-meta"><span>请求</span><strong id="request-count">0</strong></div>
+      <button id="primary" class="primary" type="button">捕获当前岗位</button>
+      <p id="status" role="status" aria-live="polite">进入投递记录页后回来保存</p>
+    </section>
+    <button id="open-helper" class="secondary" type="button">填写助手</button>
+    <a id="dashboard-link" href="#">Dashboard</a>
+  </main>
   <script src="popup.js"></script>
 </body>
-
 </html>

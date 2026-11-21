@@ -40,6 +40,10 @@ def main() -> None:
         run_dashboard_from_args(args)
         return
     if getattr(args, "command", None) == "start":
+        print(" /\\_/\\")
+        print("( o.o )")
+        print(" > ^ <")
+        print(f"start at  http://{args.host}:{args.port}", flush=True)
         helper_args = argparse.Namespace(
             host=args.helper_host,
             port=args.helper_port,
@@ -48,6 +52,7 @@ def main() -> None:
             no_auto_ingest=False,
             llm_config=args.llm_config,
             token=None,
+            quiet_startup=True,
         )
         helper_thread = threading.Thread(
             target=run_session_helper_from_args,
@@ -56,7 +61,6 @@ def main() -> None:
             daemon=True,
         )
         helper_thread.start()
-        print(f"Session helper starting at http://{args.helper_host}:{args.helper_port}")
         run_dashboard_from_args(args)
         return
     if getattr(args, "command", None) == "collect-jds":

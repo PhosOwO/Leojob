@@ -2,9 +2,18 @@ let currentTab = null;
 let captureState = { recording: false, requests: [] };
 let isProcessing = false;
 let isPageUnavailable = false;
+let isCaptureUnavailable = false;
 
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("primary").addEventListener("click", onPrimaryClick);
+  document.getElementById("open-helper").addEventListener("click", async () => {
+    try { await chrome.sidePanel.open({ windowId: currentTab?.windowId }); }
+    catch { setStatus("无法打开填写助手，请从扩展菜单中打开侧边栏。", true); }
+  });
+  document.getElementById("dashboard-link").addEventListener("click", async event => {
+    event.preventDefault();
+    await chrome.tabs.create({ url: "http://127.0.0.1:8770/" });
+  });
   render();
   await chrome.storage.local.remove(["helperUrl", "helperToken"]);
   await refresh();
@@ -16,6 +25,7 @@ async function refresh() {
   if (!currentTab?.url) {
     currentTab = null;
     isPageUnavailable = true;
+    isCaptureUnavailable = true;
     document.getElementById("host").textContent = "无法读取当前页面";
     setStatus("请切到其他页面后重试。", true);
     render();
@@ -24,8 +34,21 @@ async function refresh() {
 
   isPageUnavailable = false;
   const tabUrl = new URL(currentTab.url);
+  isCaptureUnavailable = !/^https?:$/i.test(tabUrl.protocol);
   document.getElementById("host").textContent = tabUrl.host;
-  document.getElementById("page-state").textContent = "就绪";
+  document.getElementById("host").hidden = isCaptureUnavailable;
+  const recognition = await chrome.runtime.sendMessage({ type: "recognizePage", url: currentTab.url }).catch(() => null);
+  document.getElementById("company").textContent = isCaptureUnavailable
+    ? "当前页面不可捕获"
+    : recognition?.recognized ? recognition.label : "未识别招聘平台";
+  document.getElementById("recognition").textContent = isCaptureUnavailable
+    ? "请切换到招聘网站页面。"
+    : recognition?.recognized ? "已识别，可开始捕获。" : "可在投递记录页尝试捕获。";
+  const connected = await chrome.runtime.sendMessage({ type: "checkDashboardConnection" }).catch(() => ({ ok: false }));
+  const connection = document.getElementById("connection");
+  connection.lastChild.textContent = connected?.ok ? "本地助手在线" : "本地助手离线";
+  connection.classList.toggle("offline", !connected?.ok);
+  document.getElementById("capture-state").textContent = "就绪";
 
   captureState = await readStoredCaptureState(currentTab.id);
   const importState = await readStoredImportState(currentTab.id);
@@ -38,13 +61,13 @@ async function onPrimaryClick() {
     return;
   }
 
-  if (!currentTab?.id) {
+  if (!currentTab?.id || isCaptureUnavailable) {
     return;
   }
 
   if (!captureState.recording) {
     captureState = { recording: true, requests: [] };
-    setStatus("捕获中，请进入投递进度页");
+    setStatus("正在捕获。进入投递记录页后，返回这里保存。");
     render();
     try {
       const result = await chrome.runtime.sendMessage({ type: "startCapture", tabId: currentTab.id });
@@ -158,29 +181,35 @@ function safeFailureMessage(value) {
 
 function render() {
   const count = (captureState.requests || []).length;
-  const pageState = document.getElementById("page-state");
   const primary = document.getElementById("primary");
   document.getElementById("request-count").textContent = String(count);
 
   if (isProcessing) {
-    pageState.textContent = "处理中";
+    document.getElementById("capture-state").textContent = "处理中";
     primary.textContent = "处理中";
     primary.disabled = true;
     return;
   }
 
   if (!currentTab?.id) {
-    pageState.textContent = isPageUnavailable ? "不可用" : "读取中";
-    primary.textContent = isPageUnavailable ? "不可用" : "读取中";
+    document.getElementById("capture-state").textContent = isPageUnavailable ? "不可用" : "读取中";
+    primary.textContent = isPageUnavailable ? "无法捕获此页" : "正在读取";
+    primary.disabled = true;
+    return;
+  }
+
+  if (isCaptureUnavailable) {
+    document.getElementById("capture-state").textContent = "不可用";
+    primary.textContent = "仅支持招聘网页";
     primary.disabled = true;
     return;
   }
 
   primary.disabled = false;
-  pageState.textContent = captureState.recording ? "捕获中" : "就绪";
+  document.getElementById("capture-state").textContent = captureState.recording ? "捕获中" : "就绪";
   primary.textContent = captureState.recording
-    ? "停止并保存"
-    : "开始捕获";
+    ? "完成并保存捕获"
+    : "捕获当前岗位";
 }
 
 function recordingKey(tabId) {

@@ -42,7 +42,7 @@ def test_verified_empty_attempt_preserves_existing_history(tmp_path: Path) -> No
     assert [row[0] for row in rows] == [record_uuid]
 
 
-def test_success_links_only_a_matching_database_record(tmp_path: Path) -> None:
+def test_success_does_not_link_opportunity_to_application_record(tmp_path: Path) -> None:
     database = tmp_path / "applications.sqlite3"
     intent = create_job_application_intent(database, "job-1", "Acme", "Software Engineer")
     update_job_application_intent(database, intent["intent_id"], "已记录", "written")
@@ -52,7 +52,7 @@ def test_success_links_only_a_matching_database_record(tmp_path: Path) -> None:
     result = update_job_application_intent(database, intent["intent_id"], "已记录", "written")
 
     assert result["status"] == "已记录"
-    assert job_application_links(database)["job-1"] == record_uuid
+    assert job_application_links(database) == {"existing-job": record_uuid}
 
 
 def test_dashboard_intent_routes_track_opportunity_and_refresh_link_state(tmp_path: Path) -> None:

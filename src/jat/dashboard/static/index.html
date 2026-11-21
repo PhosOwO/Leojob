@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/app.css">
-  <link rel="stylesheet" href="/static/css/workspace.css">
+  <link rel="stylesheet" href="/static/css/workspace.css?v=apply-module-actions-2">
 </head>
 
 <body data-theme="forest" data-active-tab="progress">
@@ -25,6 +25,8 @@
             aria-controls="progressPanel">投递进度</button>
           <button id="resumeWorkshopTab" class="view-tab" type="button" role="tab" aria-selected="false"
             aria-controls="resumeWorkshopPanel">简历工坊</button>
+          <button id="resumeAutofillTab" class="view-tab" type="button" role="tab" aria-selected="false"
+            aria-controls="resumeWorkshopPanel">网申资料</button>
           <button id="capturePreviewTab" class="view-tab" type="button" role="tab" aria-selected="false"
             aria-controls="capturePreviewPanel" hidden>抓包检查</button>
         </nav>
@@ -72,6 +74,9 @@
         </div>
       </aside>
       <div class="sidebar-settings">
+        <button id="helpGuideButton" class="help-guide-button" type="button" aria-label="操作指引" title="操作指引">
+          <span aria-hidden="true">?</span><span>操作指引</span>
+        </button>
         <button id="settingsButton" class="settings-button" type="button" aria-label="设置" title="设置">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -179,7 +184,7 @@
               <div id="opportunityList" class="opportunity-list"></div>
               <nav id="opportunityPagination" class="opportunity-pagination" aria-label="岗位分页" hidden>
                 <button id="opportunityPrevPage" type="button" title="上一页" aria-label="上一页">‹</button>
-                <span id="opportunityPageStatus" class="opportunity-page-status">1 / 1</span>
+                <label class="opportunity-page-status"><input id="opportunityPageInput" type="number" min="1" value="1" aria-label="跳转到第几页"> <span>/</span> <span id="opportunityPageTotal">1</span></label>
                 <button id="opportunityNextPage" type="button" title="下一页" aria-label="下一页">›</button>
               </nav>
             </div>
@@ -261,7 +266,7 @@
             </label>
             <details class="api-settings-advanced">
               <summary>高级设置</summary>
-              <label>超时（秒）<input id="llmTimeout" type="number" min="1" max="600" value="60"></label>
+              <label>超时（秒）<input id="llmTimeout" type="number" min="1" max="600" value="180"></label>
             </details>
             <div class="api-settings-actions"><span id="llmSettingsMessage" role="status"></span>
               <div class="api-settings-buttons"><button id="testLlmSettings" type="button">测试连接</button><button
@@ -409,6 +414,7 @@
 
       <section id="resumeWorkshopPanel" class="dashboard-panel tab-panel" aria-labelledby="resumeWorkshopTab"
         role="tabpanel" hidden>
+        <div id="resumeStudioWorkspace">
         <div class="rs-header">
           <div class="rs-doc-switch">
             <button id="studioDocToggle" class="rs-doc-toggle" aria-label="管理简历" aria-expanded="false">
@@ -607,10 +613,134 @@
         </div>
         <div id="studioModalRoot" class="rs-modal-root" hidden></div>
         <input id="studioImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+        <section id="oneClickApplyWorkspace" class="one-click-apply" aria-labelledby="oneClickApplyTitle" hidden>
+          <header class="one-click-apply-header">
+            <div>
+              <h2 id="oneClickApplyTitle">网申资料</h2>
+              <p>选择简历并识别，逐项核对网申资料</p>
+            </div>
+            <div class="one-click-apply-actions">
+              <label class="apply-resume-picker"><span>简历</span><select id="applyResumeSelect" aria-label="选择已上传简历"></select></label>
+              <span id="applyResumeStatus" class="apply-resume-status" role="status" aria-live="polite">选择简历开始</span>
+              <button id="applyUploadResume" type="button" class="apply-secondary-button">上传简历</button>
+              <button id="applyReloadResume" type="button" class="apply-secondary-button" disabled>识别简历</button>
+              <button id="applyConfirmResume" type="button" class="apply-primary-button" disabled>确认并保存</button>
+            </div>
+          </header>
+          <section id="applyStartState" class="apply-start-state" aria-live="polite">
+            <p>选择你的简历开始网申～</p>
+          </section>
+          <div id="applyProfileColumns" class="apply-profile-content" hidden>
+            <main class="apply-form-main">
+              <div class="apply-content-heading">
+                <div><span id="applyResumeSource" class="apply-source-name">未选择简历</span></div>
+              </div>
+              <div id="applyParsedFields" class="apply-field-groups"></div>
+              <div id="applyResumeEmpty" class="apply-empty-state" hidden><strong>暂无识别到的内容</strong></div>
+            </main>
+            <aside class="apply-module-navigation" aria-label="网申资料模块导航">
+              <nav id="applyModuleNavigation" class="apply-module-nav-list" aria-label="资料模块"></nav>
+              <section class="apply-module-shelf" aria-labelledby="applyModuleShelfTitle">
+                <h3 id="applyModuleShelfTitle">＋新增模块</h3>
+                <div id="applyModuleButtons" class="apply-module-buttons"></div>
+              </section>
+            </aside>
+          </div>
+        </section>
       </section>
     </div>
     </div>
   </main>
+  <dialog id="autofillDemoDialog" class="autofill-demo-dialog" aria-labelledby="autofillDemoTitle">
+    <div class="autofill-demo-shell">
+      <header class="autofill-demo-header">
+        <div>
+          <p class="autofill-demo-kicker">LOCAL PROFILE · BROWSER FILL</p>
+          <h2 id="autofillDemoTitle">简历填表体验</h2>
+          <p>先确认本机资料，再看看它如何对应到招聘表单。</p>
+        </div>
+        <button id="closeAutofillDemo" class="autofill-demo-close" type="button" aria-label="关闭填表体验">×</button>
+      </header>
+      <div class="autofill-demo-flow" aria-label="演示步骤">
+        <span class="is-current"><b>01</b> 资料确认</span><i></i><span><b>02</b> 页面识别</span><i></i><span><b>03</b> 填写结果</span>
+      </div>
+      <div class="autofill-demo-grid">
+        <section class="autofill-profile-pane" aria-labelledby="autofillProfileHeading">
+          <div class="autofill-pane-heading">
+            <div><span class="autofill-pane-label">DASHBOARD</span><h3 id="autofillProfileHeading">已解析资料</h3></div>
+            <span id="autofillProfileState" class="autofill-state is-pending">待确认</span>
+          </div>
+          <div class="autofill-source-row"><span class="autofill-file-icon" aria-hidden="true">CV</span><span><strong id="autofillResumeName">未上传简历</strong><small>没有简历时可手动填写资料</small></span><button id="uploadAutofillResume" type="button">上传简历</button></div>
+          <button id="changeAutofillResume" class="autofill-reload-source" type="button">重新读取当前简历</button>
+            <p class="autofill-edit-hint">上传后由模型解析；也可以不上传，直接手动填写。确认后，扩展会使用这份资料。</p>
+          <div class="autofill-fields">
+            <label>姓名<input data-profile-field="name" value=""></label>
+            <label>邮箱<input data-profile-field="email" type="email" value=""></label>
+            <label>联系电话<input data-profile-field="phone" value=""></label>
+            <label>所在城市<input data-profile-field="city" value=""></label>
+            <label>毕业院校<input data-profile-field="school" value=""></label>
+            <label>学历 / 专业<input data-profile-field="degreeMajor" value=""></label>
+          </div>
+          <div class="autofill-experience-heading"><strong>工作经历</strong><span>0 条已识别</span></div>
+          <article class="autofill-experience" data-profile-experience>
+            <span class="autofill-exp-dot"></span><div>
+              <input data-profile-exp-field="company" aria-label="第一段工作经历公司" value="">
+              <div class="autofill-exp-meta"><input data-profile-exp-field="role" aria-label="第一段工作经历职位" value=""><input data-profile-exp-field="time" aria-label="第一段工作经历时间" value=""></div>
+              <textarea data-profile-exp-field="summary" aria-label="第一段工作经历内容" rows="2"></textarea>
+            </div>
+          </article>
+          <article class="autofill-experience" data-profile-experience>
+            <span class="autofill-exp-dot"></span><div>
+              <input data-profile-exp-field="company" aria-label="第二段工作经历公司" value="">
+              <div class="autofill-exp-meta"><input data-profile-exp-field="role" aria-label="第二段工作经历职位" value=""><input data-profile-exp-field="time" aria-label="第二段工作经历时间" value=""></div>
+              <textarea data-profile-exp-field="summary" aria-label="第二段工作经历内容" rows="2"></textarea>
+            </div>
+          </article>
+          <div class="autofill-profile-footer"><span><i></i> 数据只保存在本机</span><button id="confirmAutofillProfile" class="autofill-primary" type="button">确认并保存资料</button></div>
+        </section>
+
+        <section class="autofill-page-pane" aria-labelledby="autofillPageHeading">
+          <div class="autofill-browser-bar"><span class="autofill-browser-lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="autofill-url">careers.example.cn / apply</span><span class="autofill-browser-lock" aria-hidden="true">⌑</span></div>
+          <div class="autofill-page-content">
+            <div class="autofill-page-topline"><span>示例招聘页面</span><span class="autofill-demo-only">演示</span></div>
+            <h3 id="autofillPageHeading">产品运营专员</h3>
+            <p class="autofill-company-line">星河科技 <span>·</span> 上海 <span>·</span> 校园招聘</p>
+            <div class="autofill-extension-chip"><span class="autofill-extension-mark">校</span><span><strong>校招进度</strong><small>已连接本机资料</small></span><b class="autofill-connected-dot" aria-label="已连接"></b></div>
+            <div class="autofill-form-heading"><strong>个人信息</strong><span>PROFILE</span></div>
+            <div class="autofill-form-grid">
+              <label>姓名 <em>必填</em><input data-target-field="name" value=""></label>
+              <label>邮箱 <em>必填</em><input data-target-field="email" value="lzx@oldmail.com"></label>
+              <label>联系电话 <em>必填</em><input data-target-field="phone" value=""></label>
+              <label>所在城市<input data-target-field="city" value=""></label>
+              <label class="autofill-wide">毕业院校 <em>必填</em><input data-target-field="school" value=""></label>
+              <label>学历<input data-target-field="degree" value=""></label>
+              <label>专业<input data-target-field="major" value=""></label>
+            </div>
+            <div class="autofill-form-heading autofill-exp-form-heading"><strong>工作经历 <small>1 / 2</small></strong><button type="button" id="demoAddExperience">＋ 添加经历</button></div>
+            <div id="demoExperienceRows">
+              <div class="autofill-form-grid autofill-experience-grid" data-experience-row="0">
+                <label>公司<input data-target-field="company" value=""></label>
+                <label>职位<input data-target-field="role" value=""></label>
+                <label class="autofill-wide">工作内容<textarea data-target-field="summary" rows="2"></textarea></label>
+              </div>
+            </div>
+            <div class="autofill-form-heading autofill-extra-heading"><strong>补充问题</strong></div>
+            <label class="autofill-extra-field">期望薪资 <span>资料中没有，保持空白</span><input data-target-field="salary" value="" placeholder="请填写"></label>
+            <div id="autofillOverwriteChoice" class="autofill-overwrite-choice" hidden>
+              <p>页面已有内容。是否用 Dashboard 资料覆盖？</p>
+              <div><button id="demoKeepExisting" type="button">保留已有内容</button><button id="demoOverwrite" type="button" class="autofill-primary">覆盖并填写</button></div>
+            </div>
+            <div class="autofill-demo-actions">
+              <span id="autofillDemoStatus" role="status" aria-live="polite">确认资料后即可开始</span>
+              <button id="scanAutofillPage" type="button" disabled>扫描并填写 <span aria-hidden="true">→</span></button>
+            </div>
+            <p class="autofill-manual-note"><span aria-hidden="true">↳</span> 附件上传与最终提交由你完成</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
   <details id="agentChat" class="agent-chat">
     <summary aria-label="打开小狸求职助手"><img class="agent-chat-launcher-image" src="/static/images/little-fox.png"
         alt=""><span id="agentChatPendingBadge" class="agent-chat-pending-badge" hidden>待处理</span></summary>
@@ -669,6 +799,21 @@
       </div>
     </section>
   </details>
+  <dialog id="helpGuideDialog" class="help-guide-dialog" aria-labelledby="helpGuideTitle" aria-describedby="helpGuideDescription">
+    <article>
+      <header class="help-guide-header">
+        <div><p id="helpGuideEyebrow" class="help-guide-eyebrow"></p><h2 id="helpGuideTitle"></h2></div>
+        <button id="helpGuideClose" class="help-guide-close" type="button" aria-label="关闭操作指引">×</button>
+      </header>
+      <div class="help-guide-progress" aria-hidden="true"><span id="helpGuideProgress"></span></div>
+      <p id="helpGuideDescription" class="help-guide-description"></p>
+      <div id="helpGuideContent" class="help-guide-content"></div>
+      <footer class="help-guide-footer">
+        <button id="helpGuideSkip" class="secondary" type="button">稍后再看</button>
+        <div><button id="helpGuidePrev" class="secondary" type="button">上一步</button><button id="helpGuideNext" type="button">下一步</button></div>
+      </footer>
+    </article>
+  </dialog>
   <dialog id="agentChatActionDialog" class="agent-confirm-dialog" aria-labelledby="agentChatActionTitle"
     aria-describedby="agentChatActionDescription">
     <form method="dialog" class="agent-confirm-form">
@@ -687,7 +832,9 @@
   <script src="/static/js/views/resume-studio.js" defer></script>
   <script src="/static/js/views/opportunities.js" defer></script>
   <script src="/static/js/views/applications.js" defer></script>
+  <script src="/static/js/views/one-click-apply.js" defer></script>
   <script src="/static/js/shared/feedback.js" defer></script>
+  <script src="/static/js/help-guide.js" defer></script>
   <script src="/static/js/app.js" defer></script>
   <script src="/static/js/agent-chat.js" defer></script>
 </body>

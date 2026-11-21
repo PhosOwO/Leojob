@@ -1,5 +1,21 @@
 {
   "explorer.excludeGitIgnore": true,
+  "python.analysis.exclude": [
+    "**/.venv/**",
+    "**/venv/**",
+    "**/node_modules/**",
+    "**/.git/**",
+    "**/build/**",
+    "**/dist/**",
+    "**/src-tauri/target/**",
+    "**/.pytest/**",
+    "**/.logs/**",
+    "**/reports/**",
+    "**/assets/**",
+    "**/config/captures/**",
+    "**/config/diagnostics/**",
+    "**/config/resume_skills/**"
+  ],
   "files.exclude": {
     "**/node_modules": true
   }

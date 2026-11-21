@@ -6,6 +6,7 @@ window.DashboardApiRoutes = Object.freeze({
   table: "/api/table",
   tableCompany: "/api/table/company",
   tableDelete: "/api/table/delete",
+  tableIntegrate: "/api/table/integrate",
   tableQuery: "/api/table/query",
   opportunities: "/api/opportunities",
   jobCatalog: "/api/job-catalog",

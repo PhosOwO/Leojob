@@ -163,6 +163,53 @@ def build_company_query_preview(
     )
 
 
+def build_record_query_preview(
+    database_path: Path,
+    sessions_path: Path,
+    record_uuid: str,
+) -> SyncPreview:
+    """Build a query preview for one explicitly selected local record."""
+    selected_id = str(record_uuid or "").strip()
+    selected = next((row for row in _target_rows(database_path)
+                     if str(row.get("record_uuid") or "") == selected_id), None)
+    if selected is None:
+        raise ValueError("找不到这条投递记录，请刷新页面后重试。")
+
+    from jat.dashboard.data import read_database_table
+
+    table = read_database_table(database_path, sessions_path)
+    row_ids = table.get("row_uuids")
+    query_enabled = table.get("query_enabled")
+    if not isinstance(row_ids, list) or not isinstance(query_enabled, list):
+        raise ValueError("找不到可查询的投递记录，请刷新后重试。")
+    try:
+        row_index = row_ids.index(selected_id)
+    except ValueError as exc:
+        raise ValueError("找不到可查询的投递记录，请刷新后重试。") from exc
+    if row_index >= len(query_enabled) or not bool(query_enabled[row_index]):
+        raise ValueError("该公司没有可用的主动查询配置。")
+
+    identity = (
+        selected_id,
+        str(selected.get("company_uuid") or ""),
+        str(selected.get("company_key") or ""),
+        str(selected.get("job_title") or ""),
+        str(selected.get("updated_at") or ""),
+    )
+    company = str(selected.get("company") or selected.get("company_key") or "")
+    title = str(selected.get("job_title") or "")
+    return SyncPreview(
+        operation="company_status_query",
+        display_target=f"{company} · {title}",
+        display_change="将访问该公司的已配置招聘网站，并仅更新这条投递记录。",
+        target_digest=_digest({"operation": "company_status_query", "record": identity}),
+        total_records=1,
+        total_companies=1,
+        record_uuids=[selected_id],
+        record_uuid=selected_id,
+    )
+
+
 def project_sync_result(
     job_id: str,
     state: str,

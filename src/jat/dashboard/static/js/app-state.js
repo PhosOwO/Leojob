@@ -13,6 +13,7 @@
     const resumeTab = document.querySelector("#resumeTab");
     const resumeWorkshopTab = document.querySelector("#resumeWorkshopTab");
     const resumeStudioTab = document.querySelector("#resumeStudioTab");
+    const resumeAutofillTab = document.querySelector("#resumeAutofillTab");
     const resumeWorkshopSidebar = document.querySelector("#resumeWorkshopSidebar");
     const capturePreviewTab = document.querySelector("#capturePreviewTab");
     const progressPanel = document.querySelector("#progressPanel");
@@ -54,7 +55,8 @@
     const opportunityPagination = document.querySelector("#opportunityPagination");
     const opportunityPrevPage = document.querySelector("#opportunityPrevPage");
     const opportunityNextPage = document.querySelector("#opportunityNextPage");
-    const opportunityPageStatus = document.querySelector("#opportunityPageStatus");
+    const opportunityPageInput = document.querySelector("#opportunityPageInput");
+    const opportunityPageTotal = document.querySelector("#opportunityPageTotal");
     const tableCount = document.querySelector("#tableCount");
     const tableHead = document.querySelector("#tableHead");
     const tableBody = document.querySelector("#tableBody");
@@ -173,7 +175,7 @@
       if (showingResume) refreshSavedResumeOptions();
       progressPanel.hidden = !showingProgress;
       resumePanel.hidden = !showingResume;
-      resumeWorkshopPanel.hidden = name !== "resume-workshop";
+      resumeWorkshopPanel.hidden = name !== "resume-workshop" && name !== "apply";
       capturePreviewPanel.hidden = !showingCapturePreview;
       const progressSidebar = document.querySelector(".progress-sidebar:not(.resume-workshop-sidebar)");
       if (progressSidebar) progressSidebar.hidden = !showingProgress;
@@ -185,6 +187,10 @@
       progressTab.setAttribute("aria-selected", String(showingProgress));
       resumeTab.removeAttribute("aria-selected");
       resumeStudioTab.setAttribute("aria-current", name === "resume-workshop" ? "page" : "false");
+      if (resumeAutofillTab) {
+        resumeAutofillTab.setAttribute("aria-current", "false");
+        resumeAutofillTab.setAttribute("aria-selected", "false");
+      }
       resumeTab.setAttribute("aria-current", showingResume ? "page" : "false");
       resumeWorkshopTab.setAttribute("aria-selected", String(showingResume || name === "resume-workshop"));
       capturePreviewTab.setAttribute("aria-selected", String(showingCapturePreview));
@@ -445,7 +451,7 @@
         if (catalogRefreshTimer) window.clearTimeout(catalogRefreshTimer);
         catalogRefreshTimer = window.setTimeout(() => {
           catalogRefreshTimer = 0;
-          loadOpportunities();
+          Promise.allSettled([loadOpportunities(), loadProgressTable()]);
         }, 120);
       });
     }

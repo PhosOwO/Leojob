@@ -11,8 +11,14 @@ from urllib.parse import urlparse
 from openpyxl import load_workbook
 
 from jat.company import default_catalog, normalize_company_key
+from jat.company.display_name import (
+    company_display_context_hash,
+    opportunity_company_names,
+    suggest_company_display_names,
+)
 from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
+from jat.resume.llm import load_llm_config
 from jat.sync import SyncSummary, sync_workbook
 from jat.sync.cancellation import SyncCancellationToken
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
@@ -20,9 +26,23 @@ from jat.jd.categories import category_payload, read_jd_categories
 from jat.core.models import ExcelColumns
 from jat.progress import build_default_registry
 from jat.resume.job_digest import read_job_digests
-from jat.storage import company_uuid_for_key, database_session, export_workbook, list_applications
+from jat.storage import (
+    company_uuid_for_key, database_session, export_workbook, list_applications,
+    reconcile_invalid_capture_titles,
+)
+from jat.capture.title_validation import is_valid_job_title
 
-def read_database_table(database_path: Path, sessions_path: Path | None = None) -> dict[str, object]:
+def read_database_table(
+    database_path: Path,
+    sessions_path: Path | None = None,
+    *,
+    opportunity_catalog_path: Path | None = None,
+    llm_config_path: Path | None = None,
+) -> dict[str, object]:
+    reconcile_invalid_capture_titles(database_path)
+    _resolve_company_display_names(
+        database_path, opportunity_catalog_path=opportunity_catalog_path, llm_config_path=llm_config_path,
+    )
     all_records = list_applications(database_path)
     records = _latest_application_per_company(all_records)
     headers = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
@@ -67,14 +87,17 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         else:
             sync_status = stored_status or "not_integrated"
         rows.append([
-            company, str(record.get("job_title") or ""), _display_official_progress(record.get("official_progress")),
+            company, _display_job_title(record), _display_official_progress(record.get("official_progress")),
             str(record.get("last_queried_at") or ""), UI_STATUS.get(sync_status, sync_status),
         ])
         company_keys.append(company_key)
         company_uuids.append(str(record.get("company_uuid") or ""))
         row_uuids.append(str(record.get("record_uuid") or ""))
         applied_dates.append(str(record.get("applied_at") or "NONE"))
-        site_urls.append(_session_login_url(session) or _site_url(company_key, "", company))
+        site_url = _session_login_url(session) or _site_url(
+            company_key, str(record.get("source_system") or ""), company
+        )
+        site_urls.append(site_url)
         query_enabled.append(configured)
         history_key = str(record.get("company_uuid") or "") or normalize_company_key(company_key) or f"record:{record.get('record_uuid')}"
         history_counts.append(counts.get(history_key, 1))
@@ -85,7 +108,7 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
         key = key or f"record:{item.get('record_uuid')}"
         histories.setdefault(key, []).append({
             "company": str(item.get("company") or ""),
-            "job_title": str(item.get("job_title") or ""),
+            "job_title": _display_job_title(item),
             "official_progress": _display_official_progress(item.get("official_progress")),
             "applied_at": str(item.get("applied_at") or "NONE"),
             "record_uuid": str(item.get("record_uuid") or ""),
@@ -99,6 +122,84 @@ def read_database_table(database_path: Path, sessions_path: Path | None = None) 
     }
 
 
+def _display_job_title(record: dict[str, object]) -> str:
+    title = str(record.get("job_title") or "")
+    extra = record.get("extra_data")
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except (TypeError, ValueError):
+            extra = {}
+    evidence = extra.get("_capture_evidence") if isinstance(extra, dict) else None
+    evidence = evidence if isinstance(evidence, dict) else {}
+    return title if is_valid_job_title(
+        title, field_path=str(evidence.get("job_title_path") or ""),
+        raw_status=str(record.get("official_progress") or record.get("application_status") or ""),
+    ) else "岗位名未识别"
+
+
+def _resolve_company_display_names(
+    database_path: Path,
+    *,
+    opportunity_catalog_path: Path | None,
+    llm_config_path: Path | None,
+) -> None:
+    names = opportunity_company_names(opportunity_catalog_path)
+    try:
+        llm_config = load_llm_config(llm_config_path)
+        model_key = f"{llm_config.base_url}/{llm_config.model}"
+    except Exception:
+        model_key = "unconfigured"
+
+    from jat.storage import database_session
+
+    pending: list[dict[str, str]] = []
+    hashes: dict[str, str] = {}
+    with database_session(database_path) as connection:
+        companies = connection.execute(
+            "SELECT company_uuid,display_name,user_display_name,display_name_context_hash "
+            "FROM companies WHERE is_archived=0 ORDER BY company_uuid"
+        ).fetchall()
+        for row in companies:
+            if row["user_display_name"]:
+                continue
+            source_rows = connection.execute(
+                "SELECT source_system,company_key FROM applications WHERE company_uuid=? "
+                "ORDER BY updated_at DESC,rowid DESC LIMIT 20", (row["company_uuid"],),
+            ).fetchall()
+            host = next((str(item[0] or "").strip().lower() for item in source_rows
+                         if "." in str(item[0] or "") and not str(item[0] or "").startswith("legacy:")), "")
+            if not host:
+                host = next((str(item[1] or "").strip().lower() for item in source_rows
+                             if "." in str(item[1] or "")), "")
+            context_hash = company_display_context_hash(host, names, model_key)
+            # Resolve system names once. A catalog/model change must not rename
+            # an existing company behind the user's back; explicit user names
+            # are already excluded above.
+            if not host or str(row["display_name_context_hash"] or ""):
+                continue
+            company_uuid = str(row["company_uuid"])
+            pending.append({"company_uuid": company_uuid, "host": host})
+            hashes[company_uuid] = context_hash
+
+    if not pending:
+        return
+    suggestions = suggest_company_display_names(pending, names, config_path=llm_config_path)
+    with database_session(database_path) as connection:
+        now = datetime.now().isoformat(timespec="seconds")
+        for company in pending:
+            company_uuid = company["company_uuid"]
+            label, source = suggestions.get(company_uuid, ("", "domain"))
+            if not label:
+                continue
+            connection.execute(
+                "UPDATE companies SET display_name=?,display_name_source=?,display_name_context_hash=?,updated_at=? "
+                "WHERE company_uuid=? AND user_display_name IS NULL",
+                (label, source, hashes[company_uuid], now, company_uuid),
+            )
+            connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (label, company_uuid))
+
+
 def _display_official_progress(value: object) -> str:
     text = str(value or "").strip()
     if text.upper() == "UNKNOWN" or re.fullmatch(r"\d+", text):
@@ -109,6 +210,7 @@ def _display_official_progress(value: object) -> str:
 def _sync_database_unlocked(
     *, database_path: Path, sessions_path: Path, captures_dir: Path,
     record_uuid: str | None = None, dry_run: bool = False,
+    opportunity_catalog_path: Path | None = None, llm_config_path: Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancellation_token: SyncCancellationToken | None = None,
 ) -> SyncSummary:
@@ -116,6 +218,9 @@ def _sync_database_unlocked(
     from dataclasses import replace
     from jat.executor import operation, record_exception, record_step, stage
     from jat.executor.diagnostics.store import default_directory
+    _resolve_company_display_names(
+        database_path, opportunity_catalog_path=opportunity_catalog_path, llm_config_path=llm_config_path,
+    )
     with operation(feature="sync", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
         with TemporaryDirectory(prefix="jat-db-sync-") as temp:
             temporary_workbook = Path(temp) / "applications.xlsx"
@@ -175,12 +280,15 @@ def _sync_database_unlocked(
                                 ).fetchone()
                                 if company_row and company_row[0]:
                                     connection.execute(
-                                        "UPDATE companies SET display_name=?,updated_at=datetime('now') WHERE company_uuid=?",
+                                        "UPDATE companies SET display_name=CASE WHEN user_display_name IS NOT NULL THEN user_display_name ELSE ? END,updated_at=datetime('now') WHERE company_uuid=?",
                                         (company, company_row[0]),
                                     )
+                                    company_display = connection.execute(
+                                        "SELECT display_name FROM companies WHERE company_uuid=?", (company_row[0],),
+                                    ).fetchone()
                                     connection.execute(
                                         "UPDATE applications SET company=? WHERE company_uuid=?",
-                                        (company, company_row[0]),
+                                        (str(company_display[0]) if company_display else company, company_row[0]),
                                     )
                                 database_rows_written += cursor.rowcount
                                 connection.execute("RELEASE SAVEPOINT jat_record_write")
@@ -234,6 +342,7 @@ def _sync_database_unlocked(
 def sync_database(
     *, database_path: Path, sessions_path: Path, captures_dir: Path,
     record_uuid: str | None = None, dry_run: bool = False,
+    opportunity_catalog_path: Path | None = None, llm_config_path: Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancellation_token: SyncCancellationToken | None = None,
 ) -> SyncSummary:
@@ -249,6 +358,8 @@ def sync_database(
             captures_dir=captures_dir,
             record_uuid=record_uuid,
             dry_run=dry_run,
+            opportunity_catalog_path=opportunity_catalog_path,
+            llm_config_path=llm_config_path,
             progress_callback=progress_callback,
             cancellation_token=cancellation_token,
         )
@@ -274,7 +385,10 @@ def update_database_company_label(
         if not company_uuid:
             raise ValueError("公司身份尚未完成映射，请刷新后重试")
         now = datetime.now().isoformat(timespec="seconds")
-        connection.execute("UPDATE companies SET display_name=?,updated_at=? WHERE company_uuid=?", (label, now, company_uuid))
+        connection.execute(
+            "UPDATE companies SET display_name=?,user_display_name=?,display_name_source='user',display_name_context_hash=NULL,updated_at=? WHERE company_uuid=?",
+            (label, label, now, company_uuid),
+        )
         connection.execute("UPDATE applications SET company=?,updated_at=? WHERE company_uuid=?", (label, now, company_uuid))
 
 
@@ -424,6 +538,17 @@ def read_categories(jd_matches_path: Path, jd_categories_path: Path) -> list[dic
 
 
 def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
+    failures = summary.failure_details or []
+    failed_companies = {str(item.get("company") or "") for item in failures if item.get("company")}
+    user_failures = [
+        {
+            "company": str(item.get("company") or "未识别公司"),
+            "card_status": UI_STATUS.get(str(item.get("status") or ""), str(item.get("status") or "")),
+            "user_reason": str(item.get("user_reason") or "暂时无法查询官网进度"),
+            "user_suggestion": str(item.get("user_suggestion") or "稍后重试；如果继续失败，请查看本地诊断日志。"),
+        }
+        for item in failures
+    ]
     return {
         "database_path": str(summary.workbook_path),
         "sheet_name": summary.sheet_name,
@@ -434,8 +559,10 @@ def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
         "diagnostics_id": summary.diagnostics_id,
         "diagnostics_saved": summary.diagnostics_saved,
         "result_status": summary.diagnostics_status or "success",
-        "messages": summary.messages,
-        "failure_details": summary.failure_details or [],
+        "messages": [],
+        "total_companies": len(summary.site_statuses or {}),
+        "failed_companies": max(len(failed_companies), 1 if summary.database_write_failures else 0),
+        "failure_details": user_failures,
     }
 
 

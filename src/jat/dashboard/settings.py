@@ -20,7 +20,7 @@ def read_api_settings(llm_config_path: Path, tencent_config_path: Path) -> dict[
         "llm": {
             "base_url": _env("JOB_APPLICATION_LLM_BASE_URL") or _text(llm_file.get("base_url")) or "https://api.openai.com/v1",
             "model": _env("JOB_APPLICATION_LLM_MODEL") or _text(llm_file.get("model")) or "gpt-4.1-mini",
-            "timeout_seconds": _env("JOB_APPLICATION_LLM_TIMEOUT_SECONDS") or _text(llm_file.get("timeout_seconds")) or "60",
+            "timeout_seconds": _env("JOB_APPLICATION_LLM_TIMEOUT_SECONDS") or _text(llm_file.get("timeout_seconds")) or "180",
             "api_key_configured": bool(llm_key_source),
             "api_key_source": llm_key_source,
             "environment_override": any(_env(name) for name in (
@@ -45,7 +45,7 @@ def save_api_settings(
         base_url = str(payload.get("base_url") or "").strip().rstrip("/")
         model = str(payload.get("model") or "").strip()
         api_key = str(payload.get("api_key") or "").strip()
-        timeout = str(payload.get("timeout_seconds") or "60").strip()
+        timeout = str(payload.get("timeout_seconds") or "180").strip()
         if not _valid_base_url(base_url):
             raise ValueError("请输入有效的 HTTP(S) 服务地址。")
         if not model or len(model) > 200:
@@ -94,7 +94,7 @@ def test_api_connection(
         base_url = str(payload.get("base_url") or "").strip().rstrip("/")
         model = str(payload.get("model") or "").strip()
         api_key = str(payload.get("api_key") or "").strip()
-        timeout = str(payload.get("timeout_seconds") or (existing.timeout_seconds if existing else 60)).strip()
+        timeout = str(payload.get("timeout_seconds") or (existing.timeout_seconds if existing else 180)).strip()
         try:
             timeout_seconds = int(timeout)
         except ValueError as exc:
