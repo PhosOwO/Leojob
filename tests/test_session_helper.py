@@ -508,3 +508,49 @@ def test_session_helper_rejects_bad_token(tmp_path: Path) -> None:
         server.server_close()
 
 
+def test_session_helper_resume_profile_collect_returns_per_field_results(tmp_path: Path) -> None:
+    from jat.storage import save_resume_fill_profile
+
+    database_path = tmp_path / "applications.sqlite"
+    save_resume_fill_profile(database_path, "resume-1", {
+        "basic": {"name": "Test Candidate"}, "job_intent": {},
+        "application_extra": {"custom_fields": {}},
+    })
+    handler = _build_handler(
+        sessions_path=tmp_path / "sessions.toml", token="secret", database_path=database_path,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/resume-profile/collect",
+            data=json.dumps({
+                "source_host": "jobs.example.test",
+                "fields": [
+                    {"label": "学校", "value": "示例大学", "module": "education", "scope": "record", "recordIndex": 0, "section": "教育经历"},
+                    {"label": "未知", "value": "值", "module": "unknown", "section": "其他"},
+                ],
+            }, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Job-Application-Tracker-Token": "secret",
+                "X-JAT-Protocol-Version": str(HELPER_PROTOCOL_VERSION),
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        assert result["ok"] is True
+        assert result["saved"] == 1
+        assert result["skipped"] == 0
+        assert [item["status"] for item in result["results"]] == ["saved", "error"]
+        assert result["results"][1]["reason"] == "资料模块不受支持"
+        assert result["profile"]["profile"]["application_extra"]["custom_fields"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+

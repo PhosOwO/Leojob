@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import urllib.request
+from urllib.parse import urlsplit
 from http.cookiejar import CookieJar
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -78,7 +79,7 @@ def test_index_is_the_single_source_for_inline_asset_order() -> None:
     assert assets
     assert not re.search(r'(?:href|src)="/static/(?:css|js)/', bundled)
     for _attribute, asset_kind, asset_name in assets:
-        asset_text = (static_dir / asset_kind / asset_name).read_text(encoding="utf-8")
+        asset_text = (static_dir / asset_kind / urlsplit(asset_name).path).read_text(encoding="utf-8")
         assert asset_text in bundled
     assert bundled.index("--page-bg: #e8efe9") < bundled.index(".app-shell")
     assert bundled.index("window.DashboardApiRoutes") < bundled.index("function renderResumeReadyView")

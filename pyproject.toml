@@ -13,6 +13,9 @@ dependencies = [
     "pywin32>=306; platform_system == 'Windows'",
 ]
 
+[project.optional-dependencies]
+browser-test = ["playwright>=1.50,<2"]
+
 [project.scripts]
 job-application-tracker = "jat.cli:main"
 
@@ -29,6 +32,7 @@ where = ["src"]
 "jat.dashboard" = ["static/*.html", "static/assets/*.jpg", "static/images/*.png", "static/css/*.css", "static/js/*.js", "static/js/views/*.js", "static/js/shared/*.js"]
 
 [tool.pytest.ini_options]
-addopts = "--basetemp=.pytest/tmp"
+addopts = "--basetemp=.pytest/tmp -m 'not browser'"
 cache_dir = ".pytest/cache"
+markers = ["browser: local Chrome extension end-to-end test"]
 

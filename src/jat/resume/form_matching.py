@@ -15,8 +15,9 @@ MAX_INPUT_BYTES = 100_000
 _FIELD_ID = re.compile(r"^f\d{1,4}$")
 _CANDIDATE_ID = re.compile(r"^r\d{1,5}$")
 _MODULES = {
-    "basic", "job_intent", "education", "experience", "campus_experience", "projects",
-    "language_skills", "awards", "self_evaluation", "application_extra", "other",
+    "basic", "job_intent", "education", "experience", "internships", "campus_experience", "projects",
+    "language_skills", "awards", "computer_skills", "certificates", "family_members", "publications",
+    "patents", "portfolio", "competitions", "skills", "self_evaluation", "application_extra", "other",
 }
 
 MAX_MATCHES_PER_FIELD = 3

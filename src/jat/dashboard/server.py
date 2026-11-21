@@ -57,7 +57,7 @@ from jat.resume.profile_parser import parse_resume_profile
 from jat.privacy import PrivacyError, anonymize_text, anonymize_user_input, assert_model_request_safe
 from jat.resume.documents import ResumeDocumentError, export_resume_document, import_resume_document_full
 from jat.resume.skills import delete_skill, list_skills, save_skill
-from jat.storage import application_change_event_cursor, application_change_events_after, applications_as_matches, archive_application, create_job_application_intent, get_active_resume_fill_profile, job_application_companies, job_application_links, job_intent_states, link_job_application, list_applications, save_resume_fill_profile, update_job_application_intent
+from jat.storage import application_change_event_cursor, application_change_events_after, applications_as_matches, archive_application, create_job_application_intent, get_active_resume_fill_profile, job_application_companies, job_application_links, job_intent_states, link_job_application, list_applications, migrate_legacy_internships, save_resume_fill_profile, update_job_application_intent
 from jat.sync.locking import SyncAlreadyRunning
 from jat.sync.cancellation import SyncCancellationToken
 
@@ -73,29 +73,6 @@ def _audit_length_bucket(length: int) -> str:
     if length <= 256:
         return "65-256"
     return ">256"
-
-
-def _migrate_legacy_internships(value: dict[str, object]) -> bool:
-    legacy = value.get("experience")
-    if not isinstance(legacy, list):
-        return False
-    def explicitly_internship(row: object) -> bool:
-        if not isinstance(row, dict):
-            return False
-        marker = str(row.get("work_type") or "").strip().casefold()
-        if any(negation in marker for negation in ("非实习", "非 internship", "not intern", "non-intern")):
-            return False
-        return "实习" in marker or "intern" in marker
-    moved = [row for row in legacy if explicitly_internship(row)]
-    if not moved:
-        return False
-    current = value.get("internships")
-    if current is not None and not isinstance(current, list):
-        return False
-    existing = current if isinstance(current, list) else []
-    value["internships"] = [*existing, *moved]
-    value["experience"] = [row for row in legacy if not explicitly_internship(row)]
-    return True
 
 
 def _validated_resume_fill_profile(value: object) -> dict[str, object]:
@@ -139,7 +116,7 @@ def _validated_resume_fill_profile(value: object) -> dict[str, object]:
     }
     clean: dict[str, object] = {"basic": basic, "job_intent": job_intent}
     value = dict(value)
-    _migrate_legacy_internships(value)
+    migrate_legacy_internships(value)
     for section, keys in list_shapes.items():
         rows = value.get(section, [])
         if rows is None:
@@ -190,6 +167,10 @@ def _validated_resume_fill_profile(value: object) -> dict[str, object]:
                         "scope": "record" if field.get("scope") == "record" else "module",
                         "record_index": max(0, min(29, int(field.get("record_index") or 0) if str(field.get("record_index") or "0").isdigit() else 0)),
                         "values": {str(index)[:4]: str(text or "").strip()[:5000] for index, text in list((field.get("values") or {}).items())[:30]} if isinstance(field.get("values", {}), dict) else {},
+                        **({"source_host": str(field.get("source_host") or "").strip().lower()[:253]} if field.get("source_host") else {}),
+                        **({"source_section": str(field.get("source_section") or "").strip()[:100]} if field.get("source_section") else {}),
+                        **({"source_frame_host": str(field.get("source_frame_host") or "").strip().lower()[:253]} if field.get("source_frame_host") else {}),
+                        **({"collected_at": str(field.get("collected_at") or "")[:40]} if field.get("collected_at") else {}),
                     }
                     for field_id, field in list(item.items())[:80] if isinstance(field, dict)
                 }
@@ -490,7 +471,7 @@ def _build_handler(
                     self._send_json(403, {"ok": False, "error": "local requests only"})
                     return
                 profile = get_active_resume_fill_profile(database_path)
-                if profile and isinstance(profile.get("profile"), dict) and _migrate_legacy_internships(profile["profile"]):
+                if profile and isinstance(profile.get("profile"), dict) and migrate_legacy_internships(profile["profile"]):
                     profile = save_resume_fill_profile(database_path, str(profile.get("source_resume_id") or ""), profile["profile"])
                 self._send_json(200, {"ok": True, "profile": profile})
                 return

@@ -194,6 +194,20 @@ async function updateCapturedRequest(tabId, requestId, updates) {
   if (entry) await upsertCapturedRequest(tabId, { ...entry, ...updates });
 }
 
+function respondToAsync(sendResponse, operation, onError) {
+  let responded = false;
+  const reply = value => {
+    if (responded) return;
+    responded = true;
+    try { sendResponse(value); } catch { /* The sender may have closed its message port. */ }
+  };
+  Promise.resolve().then(operation).then(reply, error => {
+    try { reply(onError(error)); }
+    catch { reply({ ok: false, message: safeExtensionError(error) }); }
+  });
+  return true;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "jatManualTargetFocused") {
     const tabId = sender.tab?.id;
@@ -202,74 +216,61 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
   if (message?.type === "syncTencentJobCatalog") {
-    openTencentJobCatalog(sender.tab?.id).then(sendResponse).catch(error => sendResponse({ ok: false, error: error?.message || "无法打开腾讯文档页面" }));
-    return true;
+    return respondToAsync(sendResponse, () => openTencentJobCatalog(sender.tab?.id), error => ({ ok: false, error: error?.message || "无法打开腾讯文档页面" }));
   }
   if (message?.type === "openSiteAndCapture") {
-    openSiteAndCapture(message, sender).then(sendResponse).catch(error => {
-      sendResponse({ ok: false, error: error?.message || "无法启动自动采集" });
-    });
-    return true;
+    return respondToAsync(sendResponse, () => openSiteAndCapture(message, sender), error => ({ ok: false, error: error?.message || "无法启动自动采集" }));
   }
 
   if (message?.type === "startCapture") {
-    startCapture(message.tabId).then(() => sendResponse({ ok: true }));
-    return true;
+    return respondToAsync(sendResponse, async () => { await startCapture(message.tabId); return { ok: true }; }, error => ({ ok: false, message: safeExtensionError(error) }));
   }
 
   if (message?.type === "stopCapture") {
-    stopCapture(message.tabId).then(requests => sendResponse({ ok: true, requests }));
-    return true;
+    return respondToAsync(sendResponse, async () => ({ ok: true, requests: await stopCapture(message.tabId) }), error => ({ ok: false, message: safeExtensionError(error) }));
   }
 
   if (message?.type === "getCaptureState") {
-    getCaptureState(message.tabId).then(state => sendResponse(state));
-    return true;
+    return respondToAsync(sendResponse, () => getCaptureState(message.tabId), error => ({ ok: false, message: safeExtensionError(error) }));
   }
 
   if (message?.type === "clearCapture") {
-    clearCapture(message.tabId).then(() => sendResponse({ ok: true }));
-    return true;
+    return respondToAsync(sendResponse, async () => { await clearCapture(message.tabId); return { ok: true }; }, error => ({ ok: false, message: safeExtensionError(error) }));
   }
 
   if (message?.type === "importCapture") {
-    importCapture(message).then(result => sendResponse(result));
-    return true;
+    return respondToAsync(sendResponse, () => importCapture(message), error => ({ ok: false, message: safeExtensionError(error) }));
   }
   if (message?.type === "autofillCurrentPage") {
-    autofillCurrentPage(message.tabId, message.overwrite).then(sendResponse)
-      .catch(error => sendResponse({ ok: false, message: error?.message || "自动填写失败" }));
-    return true;
+    return respondToAsync(sendResponse, () => autofillCurrentPage(message.tabId, message.overwrite), error => ({ ok: false, message: error?.message || "自动填写失败" }));
   }
   if (message?.type === "getResumeProfile") {
-    getResumeProfile().then(sendResponse)
-      .catch(error => sendResponse({ ok: false, message: safeExtensionError(error) }));
-    return true;
+    return respondToAsync(sendResponse, () => getResumeProfile(), error => ({ ok: false,
+      code: error?.code || (/Failed to fetch|Local helper/i.test(error?.message || "") ? "DASHBOARD_UNAVAILABLE" : "PROFILE_READ_FAILED"),
+      message: safeExtensionError(error) }));
   }
   if (message?.type === "checkDashboardConnection") {
-    checkDashboardConnection().then(sendResponse).catch(() => sendResponse({ ok: false }));
-    return true;
+    return respondToAsync(sendResponse, () => checkDashboardConnection(), () => ({ ok: false }));
   }
   if (message?.type === "recognizePage") {
-    recognizePage(message.url).then(sendResponse)
-      .catch(() => sendResponse({ recognized: false, label: "无法识别当前网页" }));
-    return true;
+    return respondToAsync(sendResponse, () => recognizePage(message.url), () => ({ recognized: false, label: "无法识别当前网页" }));
   }
   if (message?.type === "fillProfileValues") {
-    fillProfileValues(message.tabId, message.values, message.overwrite).then(sendResponse)
-      .catch(error => sendResponse({ ok: false, message: safeExtensionError(error) }));
-    return true;
+    return respondToAsync(sendResponse, () => fillProfileValues(message.tabId, message.values, message.overwrite), error => ({ ok: false, message: safeExtensionError(error) }));
+  }
+  if (message?.type === "collectPageProfileFields") {
+    return respondToAsync(sendResponse, () => collectPageProfileFields(message.tabId), error => ({ ok: false, message: safeExtensionError(error) }));
+  }
+  if (message?.type === "saveCollectedProfileFields") {
+    return respondToAsync(sendResponse, () => saveCollectedProfileFields(message.tabId, message.fields), error => ({ ok: false, message: safeExtensionError(error) }));
   }
   if (message?.type === "jatSemanticFieldMatch") {
-    semanticFieldMatch(message, sender).then(sendResponse)
-      .catch(() => sendResponse({ ok: false, matches: [] }));
-    return true;
+    return respondToAsync(sendResponse, () => semanticFieldMatch(message, sender), () => ({ ok: false, matches: [] }));
   }
 
   if (message?.type === "pageCapturedRequest") {
     const tabId = sender.tab?.id;
-    handlePageCapturedRequest(tabId, message.payload).then(() => sendResponse({ ok: true }));
-    return true;
+    return respondToAsync(sendResponse, async () => { await handlePageCapturedRequest(tabId, message.payload); return { ok: true }; }, error => ({ ok: false, message: safeExtensionError(error) }));
   }
 
   if (message?.type === "getRecentRequests") {
@@ -1076,6 +1077,35 @@ async function autofillCurrentPage(tabId, overwrite) {
   return filled;
 }
 
+async function collectPageProfileFields(tabId) {
+  const tab = await getFillableTab(tabId);
+  const result = await getResumeProfile();
+  const collected = await sendAutofill(tabId, { type: "jatCollectProfileFields", profile: result.profile.profile });
+  // Preserve repeated candidates for review. Backend storage applies the
+  // section-aware identity rule; dropping rows here hides what was found.
+  const fields = (collected.fields || []).map(field => ({ ...field, frameHost: field.frameHost || "" }));
+  return { ok: true, fields, missingCount: Number(collected.missingCount) || 0,
+    scanCounts: collected.scanCounts || null, frameFailures: collected.frameFailures || [], host: new URL(tab.url).hostname };
+}
+
+async function saveCollectedProfileFields(tabId, fields) {
+  const tab = await getFillableTab(tabId);
+  if (!Array.isArray(fields) || !fields.length || fields.length > 200) throw new Error("没有可保存的字段，或字段数量过多。");
+  const token = await requestHelperToken(DEFAULT_HELPER_URL);
+  const response = await fetch(`${DEFAULT_HELPER_URL}/resume-profile/collect`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Job-Application-Tracker-Token": token,
+      "X-JAT-Protocol-Version": "2"
+    },
+    body: JSON.stringify({ source_host: new URL(tab.url).hostname, fields })
+  });
+  const result = await readJsonResponse(response);
+  if (!response.ok || !result.ok) throw new Error(result.error || "本机资料保存失败");
+  return result;
+}
+
 async function getFillableTab(tabId) {
   let tab;
   try { tab = await chrome.tabs.get(tabId); }
@@ -1096,7 +1126,19 @@ async function getResumeProfile() {
     headers: { "X-Job-Application-Tracker-Token": token, "X-JAT-Protocol-Version": "2" }
   });
   const result = await readJsonResponse(response);
-  if (!response.ok || !result.profile?.profile) throw new Error("请先在 Dashboard 导入、确认并保存简历资料");
+  if (!response.ok) {
+    const error = new Error(response.status === 426
+      ? (result.error || "插件版本过旧或协议不兼容，请升级并重新加载扩展。")
+      : (result.error || "读取 Dashboard 资料失败"));
+    error.code = response.status === 426 ? "PROTOCOL_INCOMPATIBLE"
+      : response.status === 401 ? "HELPER_AUTH_FAILED" : "PROFILE_READ_FAILED";
+    throw error;
+  }
+  if (!result.profile?.profile) {
+    const error = new Error("请先在 Dashboard 导入、确认并保存简历资料");
+    error.code = "PROFILE_NOT_CONFIRMED";
+    throw error;
+  }
   return { ok: true, profile: result.profile };
 }
 
@@ -1116,37 +1158,69 @@ async function sendAutofill(tabId, message, targetFrameId = undefined) {
     } catch { targets = []; }
     if (!targets.length) targets = [{ frameId: undefined }];
   }
+  const probe = () => {
+    const controls = [...document.querySelectorAll("input, textarea, select")];
+    const visibleControls = controls.filter(element => {
+      const type = String(element.getAttribute("type") || "text").toLowerCase();
+      if (["hidden", "button", "submit", "reset", "image"].includes(type) || element.disabled
+        || element.getAttribute("aria-disabled") === "true" || !element.getClientRects().length) return false;
+      const style = element.ownerDocument.defaultView.getComputedStyle(element);
+      return style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse";
+    });
+    return { host: location.hostname, controls: visibleControls.length, rawControls: controls.length,
+      formRoot: Boolean(document.querySelector(".form-root")) };
+  };
+  const prepareTarget = async target => {
+    const probeRows = await chrome.scripting.executeScript({ target, func: probe });
+    await chrome.scripting.executeScript({ target, files: ["lib/profile_taxonomy.js", "autofill_content.js"] });
+    return new Map((probeRows || []).map(row => [row.frameId, row.result]).filter(([frameId]) => Number.isInteger(frameId)));
+  };
+  let preparedFrames;
+  if (targetFrameId !== undefined) {
+    try { preparedFrames = await prepareTarget({ tabId, frameIds: [targetFrameId] }); }
+    catch { preparedFrames = null; }
+  } else {
+    try { preparedFrames = await prepareTarget({ tabId, allFrames: true }); }
+    catch { preparedFrames = null; }
+  }
   const results = await Promise.all(targets.map(async ({ frameId, url }) => {
     try {
       const target = frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
-      const probeRows = await chrome.scripting.executeScript({
-        target,
-        func: () => {
-          const controls = [...document.querySelectorAll("input, textarea, select")];
-          const visibleControls = controls.filter(element => {
-            const type = String(element.getAttribute("type") || "text").toLowerCase();
-            if (["hidden", "button", "submit", "reset", "image"].includes(type) || element.disabled
-              || element.getAttribute("aria-disabled") === "true" || !element.getClientRects().length) return false;
-            const style = element.ownerDocument.defaultView.getComputedStyle(element);
-            return style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse";
-          });
-          return { host: location.hostname, controls: visibleControls.length, rawControls: controls.length,
-            formRoot: Boolean(document.querySelector(".form-root")) };
-        }
-      });
-      const probe = probeRows?.[0]?.result || null;
-      await chrome.scripting.executeScript({ target, files: ["autofill_content.js"] });
+      let frameProbes = preparedFrames;
+      if (!frameProbes) frameProbes = await prepareTarget(target);
       const result = await chrome.tabs.sendMessage(tabId, message, frameId === undefined ? undefined : { frameId });
-      if (message.scanOnly && result && probe) result.domProbe = probe;
+      const frameProbe = frameProbes.get(frameId ?? 0);
+      if (message.scanOnly && result && frameProbe) result.domProbe = frameProbe;
       if (message.scanOnly && result && !result.frameHost && url) {
         try { result.frameHost = new URL(url).hostname; } catch {}
       }
       return result;
-    } catch { return null; }
+    } catch {
+      let frameHost = "";
+      try { frameHost = url ? new URL(url).hostname : ""; } catch {}
+      return { ok: false, frameFailure: true, frameId: Number.isInteger(frameId) ? frameId : null, frameHost,
+        message: "此页面区域未响应或扩展没有访问权限" };
+    }
   }));
-  const available = results.filter(result => result && typeof result === "object");
+  const frameFailures = results.filter(result => result?.frameFailure).map(({ frameId, frameHost, message }) => ({ frameId, frameHost, message }));
+  const available = results.filter(result => result && typeof result === "object" && !result.frameFailure);
   if (!available.length) throw new Error("页面脚本未返回响应。请刷新招聘页面后重试；如果仍失败，请重新加载扩展。");
-  if (targetFrameId !== undefined) return available[0];
+  if (targetFrameId !== undefined) return { ...available[0], frameFailures };
+  if (message.type === "jatCollectProfileFields") {
+    return {
+      ok: true,
+      fields: available.flatMap(result => (result.fields || []).map(field => ({ ...field, frameHost: field.frameHost || result.frameHost || "" }))),
+      missingCount: available.reduce((total, result) => total + (Number(result.missingCount) || 0), 0),
+      scanCounts: available.reduce((total, result) => {
+        for (const key of ["candidateCount", "knownCount", "unreadableCount", "unlabeledCount"]) {
+          total[key] += Number(result.scanCounts?.[key]) || 0;
+        }
+        return total;
+      }, { candidateCount: 0, knownCount: 0, unreadableCount: 0, unlabeledCount: 0 }),
+      frameHosts: [...new Set(available.map(result => result.frameHost).filter(Boolean))],
+      frameFailures
+    };
+  }
   if (message.scanOnly) {
     const scan = available.reduce((total, result) => {
       const item = result.scan || result;
@@ -1170,10 +1244,11 @@ async function sendAutofill(tabId, message, targetFrameId = undefined) {
     }, { total: 0, rawControls: 0, contentDocumentControls: 0, contentScriptRevisions: [],
       probeControls: 0, probeRawControls: 0, formRoot: false, iframeCount: 0, matched: 0, unmatched: 0,
       manual: 0, alreadyFilled: 0, frames: 0, frameHosts: [], fields: [] });
-    return { ok: true, scan, ...scan };
+    return { ok: true, scan: { ...scan, frameFailures }, ...scan, frameFailures };
   }
   const combined = available.reduce((total, result) => {
     for (const key of ["filled", "alreadyFilled", "skipped", "failed"]) total[key] += result[key] || 0;
+    if (!total.targetLabel && result.targetLabel) total.targetLabel = result.targetLabel;
     total.semanticMatched += result.semanticMatched || 0;
     total.localMatched += result.localMatched || 0;
     total.semanticCandidateCount += result.semanticCandidateCount || 0;
@@ -1182,9 +1257,10 @@ async function sendAutofill(tabId, message, targetFrameId = undefined) {
     if (result.semanticWarning && !total.semanticWarning) total.semanticWarning = result.semanticWarning;
     if (result.message && !total.message) total.message = result.message;
     total.diagnostics.push(...(result.diagnostics || []));
+    total.recordDiagnostics.push(...(result.recordDiagnostics || []));
     return total;
-  }, { ok: true, filled: 0, alreadyFilled: 0, skipped: 0, failed: 0, semanticMatched: 0, localMatched: 0,
-    semanticCandidateCount: 0, semanticValidCandidateCount: 0, semanticRequested: false, semanticWarning: "", message: "", diagnostics: [] });
+  }, { ok: true, filled: 0, alreadyFilled: 0, skipped: 0, failed: 0, targetLabel: "", semanticMatched: 0, localMatched: 0,
+    semanticCandidateCount: 0, semanticValidCandidateCount: 0, semanticRequested: false, semanticWarning: "", message: "", diagnostics: [], recordDiagnostics: [], frameFailures });
   combined.ok = combined.filled > 0 || combined.skipped > 0;
   return combined;
 }

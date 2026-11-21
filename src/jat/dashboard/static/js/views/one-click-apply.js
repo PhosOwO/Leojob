@@ -14,9 +14,39 @@
 
   let profile = null;
   let sourceId = "manual-profile";
+  let profileSavedAt = "";
   let profileSaveTimer = 0;
   let textareaResizeFrame = 0;
+  let emptyRecognitionPending = false;
+  let emptyRecognitionHadExisting = false;
   const candidateModules = new Set(["internships", "campus_experience", "computer_skills", "certificates", "family_members", "publications"]);
+
+  leftHost.addEventListener("input", updateEmptyRecognitionConfirmation);
+  leftHost.addEventListener("change", updateEmptyRecognitionConfirmation);
+
+  function profileHasUserContent(value) {
+    const ignoredKeys = new Set(["source_id", "source_name", "source_updated_at", "label", "module", "scope",
+      "record_index", "source_host", "source_section", "collected_at", "id", "profile_id", "confirmed_at", "updated_at"]);
+    const visit = (item, key = "") => {
+      if (key.startsWith("_") || ignoredKeys.has(key)) return false;
+      if (Array.isArray(item)) return item.some(child => visit(child));
+      if (item && typeof item === "object") return Object.entries(item).some(([childKey, child]) => visit(child, childKey));
+      return typeof item === "string" ? Boolean(item.trim()) : typeof item === "number" && Number.isFinite(item);
+    };
+    return visit(value);
+  }
+
+  function updateEmptyRecognitionConfirmation() {
+    if (!emptyRecognitionPending) return;
+    const hasContent = profileHasUserContent(profile);
+    confirmButton.disabled = !hasContent;
+    confirmButton.textContent = hasContent
+      ? (emptyRecognitionHadExisting ? "确认并保存已有资料" : "确认并保存手动补充资料")
+      : "确认并保存";
+    setResumeStatus(hasContent
+      ? "本次未识别到新字段；当前资料可保存，也可重新识别"
+      : "本次未识别到字段；请重试识别或手动补充资料", "pending");
+  }
   function normalizeProfileText(value) {
     const decoder = document.createElement("textarea");
     decoder.innerHTML = String(value ?? "");
@@ -238,12 +268,12 @@
   }
 
   function extraStorageKey() { return `jat.applicationSupplement.v1:${sourceId}`; }
-  function profileStorageKey() { return `jat.oneClickApply.profile.v1:${sourceId}`; }
+  function profileStorageKey() { return `jat.oneClickApply.profile.v2:${sourceId}`; }
 
-  function readProfileCache(doc) {
+  function readProfileCacheEntry(doc) {
     try {
       const cached = JSON.parse(localStorage.getItem(profileStorageKey()) || "null");
-      return cached?.source_updated_at === String(doc.updatedAt || "") ? cached.profile : null;
+      return cached?.source_updated_at === String(doc.updatedAt || "") ? cached : null;
     } catch (_) { return null; }
   }
 
@@ -254,8 +284,9 @@
   function persistProfileCacheFor(value, targetSourceId) {
     if (!value || !targetSourceId || targetSourceId === "manual-profile") return false;
     try {
-      localStorage.setItem(`jat.oneClickApply.profile.v1:${targetSourceId}`, JSON.stringify({
+      localStorage.setItem(`jat.oneClickApply.profile.v2:${targetSourceId}`, JSON.stringify({
         source_updated_at: String(value.source_updated_at || ""),
+        saved_at: profileSavedAt,
         profile: value,
       }));
       return true;
@@ -682,8 +713,13 @@
       || groups.find(item => item.title === section.title);
     const rowsValue = parsed[section.key];
     const records = Array.isArray(rowsValue) ? rowsValue : [rowsValue && typeof rowsValue === "object" ? rowsValue : {}];
+    const collectedCustomFields = Object.values(parsed.application_extra?.custom_fields || {})
+      .filter(item => (!item?.module || item.module === section.key || (section.key === "basic" && item.module === "other")) && item?.label)
+      .map(item => normalizeProfileText(item.label).normalize("NFKC").toLocaleLowerCase().replace(/[\s\u3000\p{P}\p{S}]/gu, ""));
     const known = (group?.fields || []).filter(field => {
       if (!field[4]) return false;
+      const normalizedPresetLabel = normalizeProfileText(field[1]).normalize("NFKC").toLocaleLowerCase().replace(/[\s\u3000\p{P}\p{S}]/gu, "");
+      if (collectedCustomFields.includes(normalizedPresetLabel)) return false;
       const key = field[4].split(".").at(-1);
       const moduleField = `${section.key}.${key}`;
       const moduleAdded = (parsed._moduleFields || []).includes(moduleField)
@@ -821,7 +857,7 @@
 
   function renderCustomFields(parsed, section, recordIndex, grid) {
     const custom = parsed.application_extra?.custom_fields || {};
-    const entries = Object.entries(custom).filter(([, item]) => (!item?.module || item.module === section.key)
+    const entries = Object.entries(custom).filter(([, item]) => (!item?.module || item.module === section.key || (section.key === "basic" && item.module === "other"))
       && (item?.scope !== "record" || Number(item.record_index) === recordIndex));
     entries.forEach(([id, item]) => {
       const labelWrap = el("div", "apply-field apply-custom-field");
@@ -1046,6 +1082,8 @@
 
   async function loadOneClickApplyProfile(recognize = false) {
     try {
+      emptyRecognitionPending = false;
+      emptyRecognitionHadExisting = false;
       const docs = JSON.parse(localStorage.getItem(docsKey) || "{}");
       if (!recognize) renderRecognitionChanges(null);
       const selectedId = populateResumeSelect(docs);
@@ -1080,6 +1118,21 @@
       source.textContent = doc.name || "当前简历";
       recognizeButton.textContent = recognize ? "识别中…" : "识别简历";
 
+      let saved = null;
+      let savedRequestSucceeded = false;
+      try {
+        const savedResponse = await fetch("/api/resume/profile/active", { cache: "no-store" });
+        const savedResult = await savedResponse.json();
+        saved = savedResult.profile;
+        savedRequestSucceeded = savedResponse.ok && savedResult.ok;
+      } catch (_) { }
+      const sameResumeRevision = saved?.profile?.source_updated_at === String(doc.updatedAt || "");
+      const savedMatchesDocument = saved?.source_resume_id === doc.id && saved.confirmed && sameResumeRevision;
+      profileSavedAt = savedMatchesDocument ? String(saved.updated_at || "") : "";
+      const cachedEntry = readProfileCacheEntry(doc);
+      const cachedProfile = cachedEntry && (!savedRequestSucceeded || cachedEntry.saved_at === profileSavedAt)
+        ? cachedEntry.profile : null;
+
       if (recognize) {
         confirmButton.disabled = true;
         setResumeStatus("正在解析简历…", "pending");
@@ -1090,7 +1143,10 @@
           });
           const result = await response.json();
           if (!response.ok || !result.ok) throw new Error(result.error || "简历解析失败");
-          const existingProfile = readProfileCache(doc) || (sourceId === doc.id ? profile : null);
+          const existingProfile = cachedProfile || (savedMatchesDocument ? saved.profile : null);
+          const recognizedHasContent = profileHasUserContent(result.profile);
+          emptyRecognitionPending = !recognizedHasContent;
+          emptyRecognitionHadExisting = profileHasUserContent(existingProfile);
           const mergeResult = mergeRecognizedProfile(existingProfile, result.profile);
           mergeResult.unverifiedFields = result.profile._unverified_fields || [];
           mergeResult.recoveredFields = result.profile._recovered_fields || [];
@@ -1106,9 +1162,16 @@
           const extra = loadExtra();
           renderExtra(extra, profile);
           setWorkspaceMode(true);
-          confirmButton.disabled = false;
-          confirmButton.textContent = "确认并保存本次变更";
-          setResumeStatus(cached ? (mergeResult.unverifiedFields.length ? `有 ${mergeResult.unverifiedFields.length} 个字段无法核验，已跳过；其余变更待确认` : mergeResult.recoveredFields.length ? `有 ${mergeResult.recoveredFields.length} 个长文本使用原文记录填充；请检查后确认` : parsedFieldCount ? "识别变更待确认：检查内容后点击确认并保存" : "识别完成，未识别到简历字段") : "识别完成，但本机暂存失败", cached ? "ready" : "error");
+          confirmButton.disabled = emptyRecognitionPending && !profileHasUserContent(profile);
+          confirmButton.textContent = emptyRecognitionPending
+            ? (emptyRecognitionHadExisting ? "确认并保存已有资料" : "确认并保存手动补充资料")
+            : "确认并保存本次变更";
+          const recognitionStatus = emptyRecognitionPending
+            ? (emptyRecognitionHadExisting ? "本次未识别到新字段；已有资料未变，可确认保存或重新识别" : "本次未识别到字段；请重试识别或手动补充资料")
+            : mergeResult.unverifiedFields.length ? `有 ${mergeResult.unverifiedFields.length} 个字段无法核验，已跳过；其余变更待确认`
+              : mergeResult.recoveredFields.length ? "有长文本按原文记录填充；请检查后确认"
+                : parsedFieldCount ? "识别变更待确认：检查内容后点击确认并保存" : "识别完成";
+          setResumeStatus(cached ? recognitionStatus : "识别完成，但本机暂存失败", cached ? (emptyRecognitionPending ? "pending" : "ready") : "error");
         } finally {
           recognizeButton.disabled = false;
           recognizeButton.textContent = "重新识别";
@@ -1116,7 +1179,6 @@
         return;
       }
 
-      const cachedProfile = readProfileCache(doc);
       if (cachedProfile) {
         profile = cachedProfile;
         const count = renderParsed(profile);
@@ -1129,11 +1191,7 @@
         return;
       }
 
-      const savedResponse = await fetch("/api/resume/profile/active", { cache: "no-store" });
-      const savedResult = await savedResponse.json();
-      const saved = savedResult.profile;
-      const sameResumeRevision = saved?.profile?.source_updated_at === String(doc.updatedAt || "");
-      if (saved?.source_resume_id === doc.id && saved.confirmed && sameResumeRevision) {
+      if (savedMatchesDocument) {
         profile = saved.profile;
         persistProfileCache();
         const count = renderParsed(profile);
@@ -1200,6 +1258,10 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || "资料保存失败");
       profile = updated;
+      emptyRecognitionPending = false;
+      emptyRecognitionHadExisting = false;
+      profileSavedAt = String(result.profile?.updated_at || profileSavedAt);
+      persistProfileCache();
       localStorage.setItem(extraStorageKey(), JSON.stringify(updated.application_extra));
       renderRecognitionChanges(null);
       setResumeStatus("资料已确认并保存，可供浏览器扩展读取", "ready");

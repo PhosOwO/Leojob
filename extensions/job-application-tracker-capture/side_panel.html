@@ -19,7 +19,14 @@
         <p id="form-summary" class="muted">正在检查可填写表单…</p>
       </section>
       <button id="smart-fill" class="primary" type="button">✦ 一键智能填写</button>
+      <button id="collect-page" class="secondary" type="button">↓ 收集本页资料</button>
       <p id="fill-feedback" class="feedback" role="status" aria-live="polite">AI 仅接收页面字段信息，不接收简历内容。</p>
+      <section id="collect-preview" class="collect-preview" hidden aria-labelledby="collect-title">
+        <div class="collect-heading"><strong id="collect-title">确认要保存的资料</strong><span id="collect-count" class="muted"></span></div>
+        <p id="collect-note" class="muted">仅保存到本机 Dashboard。已保存的资料不会被覆盖。</p>
+        <div id="collect-fields" class="collect-fields"></div>
+        <div class="collect-actions"><button id="cancel-collect" class="secondary" type="button">取消</button><button id="save-collect" class="primary" type="button">保存所选资料</button></div>
+      </section>
       <details id="fill-diagnostics" class="diagnostics" hidden>
         <summary>查看本次字段诊断</summary>
         <div id="diagnostic-fields" class="diagnostic-fields"></div>
@@ -28,7 +35,7 @@
       <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索字段或资料内容" autocomplete="off" /></label>
       <p class="muted fields-hint">先选中网页输入框，再点资料填写或替换。</p>
       <div id="field-groups" class="field-groups"></div>
-      <div id="profile-empty" class="empty" hidden>尚未读取到已保存的简历资料。<a href="http://127.0.0.1:8770/" target="_blank">前往 Dashboard 补充</a></div>
+      <div id="profile-empty" class="empty" hidden><span id="profile-empty-message">尚未读取到已保存的简历资料。</span> <a href="http://127.0.0.1:8770/" target="_blank">前往 Dashboard</a></div>
     </section>
   </main>
   <script src="side_panel.js"></script>

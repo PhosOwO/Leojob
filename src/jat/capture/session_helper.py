@@ -16,7 +16,9 @@ from jat.capture.ingest import (
     resume_pending_capture_rule_proposals,
 )
 from jat.capture.session_import import SessionImportError, import_session_payload_to_sessions
-from jat.storage import company_uuid_for_key, database_session, get_active_resume_fill_profile, update_job_application_intent
+from jat.storage import (collect_resume_fill_fields, company_uuid_for_key, database_session,
+                         get_active_resume_fill_profile, migrate_legacy_internships,
+                         save_resume_fill_profile, update_job_application_intent)
 from jat.executor import operation, record_exception, stage
 from jat.executor.diagnostics.store import default_directory
 from jat.capture.diagnostics import ISSUES
@@ -108,14 +110,17 @@ def _build_handler(
                 if self.headers.get("X-JAT-Protocol-Version") != str(HELPER_PROTOCOL_VERSION):
                     self._send_json(426, {"ok": False, "error": "插件版本过旧或协议不兼容。", "protocol_version": HELPER_PROTOCOL_VERSION})
                     return
-                self._send_json(200, {"ok": True, "profile": get_active_resume_fill_profile(application_database)})
+                profile = get_active_resume_fill_profile(application_database)
+                if profile and isinstance(profile.get("profile"), dict) and migrate_legacy_internships(profile["profile"]):
+                    profile = save_resume_fill_profile(application_database, str(profile.get("source_resume_id") or ""), profile["profile"])
+                self._send_json(200, {"ok": True, "profile": profile})
                 return
             self._send_json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
             # Requests are confined to loopback and state-changing endpoints still
             # require the random token created for this helper process.
-            if self.path not in {"/import-session", "/import-capture", "/semantic-field-match"}:
+            if self.path not in {"/import-session", "/import-capture", "/semantic-field-match", "/resume-profile/collect"}:
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
 
@@ -124,8 +129,8 @@ def _build_handler(
                 return
 
             content_length = int(self.headers.get("Content-Length", "0"))
-            if self.path == "/semantic-field-match" and not 0 < content_length <= 150_000:
-                self._send_json(413, {"ok": False, "error": "待匹配字段过多或请求格式无效。"})
+            if self.path in {"/semantic-field-match", "/resume-profile/collect"} and not 0 < content_length <= 150_000:
+                self._send_json(413, {"ok": False, "error": "请求内容过大或格式无效。"})
                 return
             body = self.rfile.read(content_length)
 
@@ -145,7 +150,22 @@ def _build_handler(
                 if not isinstance(payload, dict):
                     raise ValueError("payload must be an object")
 
-                if self.path == "/semantic-field-match":
+                if self.path == "/resume-profile/collect":
+                    source_host = payload.get("source_host")
+                    fields = payload.get("fields")
+                    if not isinstance(source_host, str) or not isinstance(fields, list):
+                        self._send_json(400, {"ok": False, "error": "来源网站或字段列表格式无效。"})
+                        return
+                    try:
+                        result = collect_resume_fill_fields(application_database, source_host=source_host, fields=fields)
+                    except ValueError as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)[:200]})
+                        return
+                    except Exception:
+                        self._send_json(500, {"ok": False, "error": "资料保存失败，请稍后重试。"})
+                        return
+                    self._send_json(200, {"ok": True, **result})
+                elif self.path == "/semantic-field-match":
                     from jat.resume.form_matching import match_form_fields
 
                     try:
