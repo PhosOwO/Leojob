@@ -1116,6 +1116,7 @@
       const response = await fetch("/api/agent/v2/chat", {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
         body: JSON.stringify({ conversation_id: activeConversationId, message,
+          target_category_id: document.querySelector("#resumeCategorySelect")?.value || "",
           ...(resume ? { resume_task_id: resume.task_id, question_id: resume.question_id } : {}) }), cache: "no-store",
         signal: activeController.signal,
       });

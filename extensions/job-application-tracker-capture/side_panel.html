@@ -22,10 +22,15 @@
       <button id="collect-page" class="secondary" type="button">↓ 收集本页资料</button>
       <p id="fill-feedback" class="feedback" role="status" aria-live="polite">AI 仅接收页面字段信息，不接收简历内容。</p>
       <section id="collect-preview" class="collect-preview" hidden aria-labelledby="collect-title">
-        <div class="collect-heading"><strong id="collect-title">确认要保存的资料</strong><span id="collect-count" class="muted"></span></div>
-        <p id="collect-note" class="muted">仅保存到本机 Dashboard。已保存的资料不会被覆盖。</p>
-        <div id="collect-fields" class="collect-fields"></div>
-        <div class="collect-actions"><button id="cancel-collect" class="secondary" type="button">取消</button><button id="save-collect" class="primary" type="button">保存所选资料</button></div>
+        <div class="collect-heading">
+          <div class="collect-heading-copy"><strong id="collect-title">确认要保存的资料</strong><span id="collect-count" class="muted"></span><span id="collect-completion" hidden>保存完成</span></div>
+          <button id="toggle-collect-preview" class="collect-toggle" type="button" aria-controls="collect-preview-body" aria-expanded="true">收起</button>
+        </div>
+        <div id="collect-preview-body">
+          <p id="collect-note" class="muted">仅保存到本机 Dashboard。已保存的资料不会被覆盖。</p>
+          <div id="collect-fields" class="collect-fields"></div>
+          <div class="collect-actions"><button id="cancel-collect" class="secondary" type="button">取消</button><button id="save-collect" class="primary" type="button">保存所选资料</button></div>
+        </div>
       </section>
       <details id="fill-diagnostics" class="diagnostics" hidden>
         <summary>查看本次字段诊断</summary>

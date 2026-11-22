@@ -29,6 +29,7 @@ let profile = null;
 let currentTab = null;
 let collectFields = [];
 let collectMissingCount = 0;
+let collectPreviewExpanded = true;
 let profileUpdatedAt = "";
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -37,6 +38,9 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("collect-page").addEventListener("click", collectPage);
   document.getElementById("cancel-collect").addEventListener("click", closeCollectPreview);
   document.getElementById("save-collect").addEventListener("click", saveCollected);
+  document.getElementById("toggle-collect-preview").addEventListener("click", () => {
+    setCollectPreviewExpanded(!collectPreviewExpanded);
+  });
   document.getElementById("search").addEventListener("input", renderFieldGroups);
   load();
 });
@@ -105,6 +109,7 @@ async function collectPage() {
     if (!result?.ok) throw new Error(result?.message || "页面资料读取失败");
     collectFields = (result.fields || []).map(field => ({ ...field, selected: true, saveStatus: "" }));
     collectMissingCount = Number(result.missingCount) || 0;
+    collectPreviewExpanded = true;
     const frameWarning = result.frameFailures?.length
       ? `有 ${result.frameFailures.length} 个页面区域未能读取，部分字段可能缺失。` : "";
     if (!collectFields.length) {
@@ -187,6 +192,8 @@ function renderCollectPreview() {
     container.append(row);
   });
   updateCollectSaveButton();
+  updateCollectCompletion();
+  setCollectPreviewExpanded(collectPreviewExpanded);
   preview.hidden = false;
   preview.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -199,10 +206,28 @@ function updateCollectSaveButton() {
   saveButton.textContent = pending
     ? (collectFields.some(field => field.saveStatus === "error") ? "重试未保存项目" : "保存所选资料")
     : (collectFields.some(field => ["saved", "skipped"].includes(field.saveStatus)) ? "保存完成" : "保存所选资料");
+  updateCollectCompletion();
+}
+
+function updateCollectCompletion() {
+  const hasSaved = collectFields.some(field => ["saved", "skipped"].includes(field.saveStatus));
+  const hasPending = collectFields.some(field => field.selected && String(field.value || "").trim()
+    && !["saved", "skipped"].includes(field.saveStatus));
+  document.getElementById("collect-completion").hidden = !hasSaved || hasPending
+    || collectFields.some(field => field.saveStatus === "error");
+}
+
+function setCollectPreviewExpanded(expanded) {
+  collectPreviewExpanded = Boolean(expanded);
+  document.getElementById("collect-preview-body").hidden = !collectPreviewExpanded;
+  const toggle = document.getElementById("toggle-collect-preview");
+  toggle.setAttribute("aria-expanded", String(collectPreviewExpanded));
+  toggle.textContent = collectPreviewExpanded ? "收起" : "展开";
 }
 
 function closeCollectPreview() {
   document.getElementById("collect-preview").hidden = true;
+  collectPreviewExpanded = true;
   collectFields = [];
   collectMissingCount = 0;
 }
@@ -243,6 +268,7 @@ async function saveCollected() {
         errors += 1;
       });
       renderCollectPreview();
+      if (errors === 0) setCollectPreviewExpanded(false);
       feedback(`收集结果：保存 ${saved} 项，已有资料保留 ${skipped} 项${errors ? `，失败 ${errors} 项` : ""}。已保存内容作为自定义资料，可在 Dashboard 中查看。`, errors > 0);
     } else {
       closeCollectPreview();

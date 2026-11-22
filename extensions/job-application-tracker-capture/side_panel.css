@@ -27,7 +27,10 @@ h1 { margin: 1px 0 0; overflow-wrap: anywhere; font-size: 14px; }
 .secondary { width: 100%; min-height: 38px; margin-top: 7px; border: 1px solid var(--line); border-radius: 9px; color: var(--forest); background: #fff; font-weight: 650; cursor: pointer; }
 .collect-preview { margin: 9px 0 12px; padding: 11px; border: 1px solid #bfd8c3; border-radius: 11px; background: #f7fbf7; }
 .collect-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.collect-heading-copy { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
 .collect-heading .muted { font-size: 10px; }
+.collect-heading #collect-completion { color: var(--forest); font-size: 10px; font-weight: 650; }
+.collect-toggle { flex: 0 0 auto; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--forest); background: #fff; font-size: 10px; cursor: pointer; }
 .collect-preview > p { margin: 5px 0 9px; font-size: 10px; }
 .collect-fields { display: grid; gap: 7px; max-height: 390px; overflow: auto; }
 .collect-field { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }

@@ -86,6 +86,20 @@ def catalog_mutation_lock(*paths: Path):
 
 _COMPANY_CAMPAIGN_MARKERS = ("秋季校招", "秋招", "春季校招", "春招", "校园招聘", "校招", "提前批", "北斗计划", "暑期实习", "实习招聘")
 _COMPANY_SUFFIXES = ("股份有限公司", "有限责任公司", "集团有限公司", "有限公司", "集团", "控股", "招聘", "公司", "incorporated", "corporation", "limited", "ltd", "inc", "group", "holdings")
+_NON_OPPORTUNITY_TEXT_PREFIXES = ("以下为", "以下是", "如下为", "如下是", "具体如下", "招聘信息如下", "岗位信息如下")
+
+
+def _is_opportunity_record(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    company = _clean(row.get("company"))
+    job = _clean(row.get("job"))
+    if not company or not job:
+        return False
+    return not any(
+        unicodedata.normalize("NFKC", value).lstrip().startswith(_NON_OPPORTUNITY_TEXT_PREFIXES)
+        for value in (company, job)
+    )
 
 
 def company_group_key(value: Any) -> str:
@@ -335,7 +349,7 @@ def read_catalog(
     active_company_keys = {
         key
         for row in snapshot.get("rows", [])
-        if isinstance(row, dict) and row.get("active") is not False
+        if _is_opportunity_record(row) and row.get("active") is not False
         if (key := company_group_key(row.get("company")))
     }
     company_matches = _application_company_matches(applied_companies, active_company_keys)
@@ -343,7 +357,7 @@ def read_catalog(
     # individual job IDs are intentionally ignored by the company-level model.
     legacy_company_marks: dict[str, str] = {}
     for old_row in snapshot.get("rows", []):
-        if not isinstance(old_row, dict) or old_row.get("active") is not False:
+        if not _is_opportunity_record(old_row) or old_row.get("active") is not False:
             continue
         old_mark = marks.get(old_row.get("id"))
         if old_mark in {"收藏", "不投"} and len(_split_jobs(str(old_row.get("job") or ""))) > 1:
@@ -352,6 +366,8 @@ def read_catalog(
                 legacy_company_marks[old_company_key] = old_mark
     rows = []
     for row in snapshot.get("rows", []):
+        if not _is_opportunity_record(row):
+            continue
         item = dict(row)
         normalized_name = _split_jobs(str(item.get("job") or ""))
         if len(normalized_name) == 1:
@@ -489,7 +505,7 @@ def import_capture(payload: dict[str, Any], snapshot_path: Path) -> dict[str, An
         source_values = record if isinstance(record, dict) else {}
         raw = {str(field): _raw_text(value) for field, value in source_values.items()}
         company, jobs = _clean(raw.get("公司名称", "")), raw.get("招聘岗位", "")
-        if not company:
+        if not company or not _is_opportunity_record({"company": company, "job": jobs or "岗位"}):
             continue
         stable = next((str(record[k]) for k in ("recordId", "record_id", "rowId", "row_id", "id") if record.get(k) not in (None, "")), "")
         source_updated_at = next((
@@ -506,6 +522,8 @@ def import_capture(payload: dict[str, Any], snapshot_path: Path) -> dict[str, An
             ), "")
         unique_jobs: dict[str, str] = {}
         for job in _split_jobs(jobs):
+            if not _is_opportunity_record({"company": company, "job": job}):
+                continue
             unique_jobs.setdefault(_norm(job), job)
         job_names = list(unique_jobs.values())
         for offset, job in enumerate(job_names):

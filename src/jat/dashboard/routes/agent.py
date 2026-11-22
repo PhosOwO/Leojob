@@ -981,6 +981,22 @@ def handle_agent_post(self, route: str, context: DashboardRequestContext) -> boo
             from jat.agent.jd_import_tools import execute_jd_import
             from jat.agent.job_mark_tools import execute_job_mark_update
             from jat.executor.diagnostics.store import default_directory
+            recommendation_target_label = ""
+            recommendation_target_job_titles: tuple[str, ...] = ()
+            target_category_id = payload.get("target_category_id")
+            if isinstance(target_category_id, str) and target_category_id:
+                categories = context.resolve('read_categories')(database_path, jd_categories_path)
+                target_category = next((item for item in categories
+                                        if item.get("id") == target_category_id), None)
+                if target_category is not None:
+                    recommendation_target_label = str(target_category.get("label") or "")[:100]
+                    all_jds = target_category.get("all_jds")
+                    if isinstance(all_jds, list):
+                        recommendation_target_job_titles = tuple(dict.fromkeys(
+                            str(item.get("job_title") or "")[:200]
+                            for item in all_jds
+                            if isinstance(item, dict) and item.get("job_title")
+                        ))[:50]
             deps = ApplicationSearchDeps(
                 database_path=database_path,
                 job_catalog_path=job_catalog_path,
@@ -991,6 +1007,8 @@ def handle_agent_post(self, route: str, context: DashboardRequestContext) -> boo
                 jd_sources=jd_sources,
                 jd_import_allowed=jd_import_allowed,
                 current_user_request=current_text,
+                recommendation_target_label=recommendation_target_label,
+                recommendation_target_job_titles=recommendation_target_job_titles,
                 resume_categories_path=jd_categories_path,
                 resume_llm_config_path=llm_config_path,
                 tool_context=approved_tool_context,
