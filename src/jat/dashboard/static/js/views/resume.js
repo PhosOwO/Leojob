@@ -2,10 +2,10 @@ const resumeEmptyState = document.querySelector("#resumeEmptyState");
 const resumeReadyView = document.querySelector("#resumeReadyView");
 
 function renderResumeReadyView() {
-  adviceOutput.replaceChildren();
-  adviceOutput.hidden = true;
   resumeReadyView.replaceChildren();
   if (!currentResumeMarkdown.trim()) {
+    adviceOutput.replaceChildren();
+    adviceOutput.hidden = true;
     resumeReadyView.hidden = true;
     resumeSourceEditor.hidden = true;
     resumeSourceTextarea.disabled = false;
@@ -14,11 +14,36 @@ function renderResumeReadyView() {
   }
   resumeEmptyState.hidden = true;
   resumeReadyView.hidden = true;
+  resumeSourceEditor.hidden = true;
   resumeSourceTextarea.value = currentResumeMarkdown;
   resumeSourceTextarea.disabled = false;
-  resumeSourceEditor.hidden = false;
   saveResumeMarkdownButton.disabled = true;
   cancelResumeMarkdownButton.disabled = true;
+  renderUnreviewedResumePanel(currentResumeMarkdown);
+}
+
+function renderUnreviewedResumePanel(markdown) {
+  adviceOutput.replaceChildren();
+  adviceOutput.hidden = false;
+  const workspace = document.createElement("section");
+  workspace.className = "resume-review-workspace";
+  const documentView = document.createElement("div");
+  documentView.className = "resume-review-document";
+  const documentSection = document.createElement("article");
+  documentSection.className = "resume-review-section";
+  documentSection.id = "resume-markdown-document";
+  const content = renderResumeMarkdown(markdown, [], null);
+  content.classList.add("resume-section-content");
+  documentSection.appendChild(content);
+  documentView.appendChild(documentSection);
+  const proposals = document.createElement("div");
+  proposals.className = "comment-list";
+  const placeholder = document.createElement("article");
+  placeholder.className = "comment-card streaming-placeholder";
+  placeholder.textContent = "开始分析后，这里会显示岗位匹配批注。";
+  proposals.appendChild(placeholder);
+  workspace.append(documentView, proposals);
+  adviceOutput.appendChild(workspace);
 }
 
 async function generateAdvice() {
