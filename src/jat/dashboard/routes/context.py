@@ -11,7 +11,7 @@ from jat.agent.file_store import ConversationFileStore
 from jat.agent.state_store import AgentStateStore
 from jat.agent.sync_job_store import SyncJobStore
 from jat.sync.cancellation import SyncCancellationToken
-from jat.sync.workbook import SyncSummary
+from jat.sync import SyncSummary
 
 if TYPE_CHECKING:
     from pydantic_ai import Agent

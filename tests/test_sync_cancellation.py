@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import threading
 
-from openpyxl import Workbook
-
 from jat.core.models import ApplicationEndpointConfig, SessionConfig
 from jat.sync.cancellation import SyncCancellationToken, SyncRequestCancelled
-from jat.sync import workbook as sync_workbook_module
+from jat.sync import core as sync_workbook_module
+from jat.sync import SyncRecord
 
 
 class _Catalog:
@@ -34,21 +33,21 @@ class _AdapterRegistry:
 
 
 def _workbook(companies):
-    sheet = Workbook().active
-    sheet.append(["公司", "公司键", "行标识"])
-    for index, company in enumerate(companies):
-        sheet.append([company, company, f"record-{index}"])
+    records = [
+        SyncRecord(company=company, company_key=company, record_uuid=f"record-{index}")
+        for index, company in enumerate(companies)
+    ]
     endpoint = ApplicationEndpointConfig(method="GET", url="https://example.invalid")
     sessions = {
         company: SessionConfig(company, True, "https://example.invalid", {}, applications=endpoint)
         for company in companies
     }
-    return sheet, sessions
+    return records, sessions
 
 
 def test_query_prefetch_stops_submitting_new_sites_after_cancel(monkeypatch):
     companies = [f"company-{index}" for index in range(5)]
-    sheet, sessions = _workbook(companies)
+    records, sessions = _workbook(companies)
     cancel = SyncCancellationToken()
     release = threading.Event()
     started: list[str] = []
@@ -73,10 +72,7 @@ def test_query_prefetch_stops_submitting_new_sites_after_cancel(monkeypatch):
             release.set()
 
     sync_workbook_module._prefetch_active_queries(
-        sheet=sheet,
-        company_col=1,
-        company_key_col=2,
-        row_uuid_col=3,
+        records=records,
         record_uuid=None,
         sessions=sessions,
         sessions_by_label={},
@@ -98,7 +94,7 @@ def test_query_prefetch_stops_submitting_new_sites_after_cancel(monkeypatch):
 
 def test_cancel_blocks_running_future_before_adapter_entry(monkeypatch):
     companies = [f"company-{index}" for index in range(4)]
-    sheet, sessions = _workbook(companies)
+    records, sessions = _workbook(companies)
     token = SyncCancellationToken()
     worker_before_begin = threading.Event()
     release_worker = threading.Event()
@@ -129,10 +125,7 @@ def test_cancel_blocks_running_future_before_adapter_entry(monkeypatch):
     worker = threading.Thread(
         target=sync_workbook_module._prefetch_active_queries,
         kwargs={
-            "sheet": sheet,
-            "company_col": 1,
-            "company_key_col": 2,
-            "row_uuid_col": 3,
+            "records": records,
             "record_uuid": None,
             "sessions": sessions,
             "sessions_by_label": {},

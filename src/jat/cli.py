@@ -91,8 +91,8 @@ def main() -> None:
         "partial": "PARTIAL",
         "failed": "FAILED",
     }.get(summary.diagnostics_status, "UPDATED")
-    print(f"{mode}: {summary.workbook_path}")
-    print(f"Sheet: applications")
+    print(f"{mode}: {summary.database_path}")
+    print(f"Table: {summary.table_name}")
     print(f"Rows seen: {summary.rows_seen}")
     print(f"Rows updated in database: {summary.rows_updated}")
     for message in summary.messages:

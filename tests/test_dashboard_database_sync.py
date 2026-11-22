@@ -8,10 +8,62 @@ from jat.dashboard import data as dashboard_data
 from jat.dashboard.page import html_page
 from jat.core.models import RawApplication
 from jat.storage import company_uuid_for_key, connect_database, database_session, list_applications, upsert_capture_applications
-from jat.sync.workbook import SyncSummary, _query_status_for_issue
+from jat.sync.core import SyncSummary, _query_status_for_issue
 from jat.sync import records as sync_records_module
-from jat.sync import workbook as sync_workbook_module
+from jat.sync import core as sync_workbook_module
+from jat.sync import SyncRecord, sync_records
+from jat.sync.records import records_from_database
+from jat.progress import build_default_registry
+from jat.core.models import ApplicationEndpointConfig, SessionConfig
 from jat.progress.site_status import UI_STATUS
+
+
+def test_sync_records_matches_each_company_result_by_source_application_id(monkeypatch) -> None:
+    sessions = {
+        "kuaishou": SessionConfig(
+            company="kuaishou", enabled=True, base_url="https://jobs.example.test", headers={},
+            company_label="快手", applications=ApplicationEndpointConfig(method="GET", url="/applications"),
+        ),
+    }
+    applications = [
+        RawApplication("kuaishou", "AI应用服务端开发工程师", "HR初筛", source_id="apply-1"),
+        RawApplication("kuaishou", "AI应用开发工程师", "用人部门筛选", source_id="apply-2"),
+    ]
+    monkeypatch.setattr(sync_workbook_module, "_fetch_company_applications", lambda *_args, **_kwargs: applications)
+    records = [
+        SyncRecord(record_uuid=f"row-{n}", company="快手", job_title="AI全栈开发工程师",
+                   official_progress="旧状态", sync_status="queryable", company_key="kuaishou",
+                   source_application_id=f"apply-{n}")
+        for n in (1, 2)
+    ]
+
+    summary, updated = sync_records(
+        records, registry=build_default_registry(), sessions=sessions, active_query=True,
+    )
+
+    assert summary.rows_updated == 2
+    assert [(row.record_uuid, row.job_title, row.official_progress) for row in updated] == [
+        ("row-1", "AI应用服务端开发工程师", "HR初筛"),
+        ("row-2", "AI应用开发工程师", "用人部门筛选"),
+    ]
+
+
+def test_database_rows_map_to_explicit_sync_record_fields() -> None:
+    record = records_from_database([{
+        "record_uuid": "row-1", "company": "快手", "job_title": "工程师",
+        "application_status": "已投递", "official_progress": "HR初筛",
+        "sync_status": "已同步", "last_queried_at": "2026-11-22 10:00:00",
+        "company_key": "kuaishou", "source_application_id": "apply-1",
+        "extra_data": '{"capture_uuid":"capture-1","capture_host":"jobs.example.test"}',
+    }])[0]
+
+    assert record == SyncRecord(
+        record_uuid="row-1", company="快手", job_title="工程师",
+        application_status="已投递", official_progress="HR初筛", sync_status="已同步",
+        last_queried_at="2026-11-22 10:00:00", company_key="kuaishou",
+        capture_uuid="capture-1", capture_host="jobs.example.test",
+        source_application_id="apply-1",
+    )
 
 
 def test_query_failure_state_distinguishes_auth_from_unrecognized_responses() -> None:
@@ -92,15 +144,15 @@ def test_sync_database_records_original_row_write_error_and_continues(tmp_path: 
         connection.close()
 
     def fake_sync_records(records, **_kwargs):
-        records[0].set("公司", "更新后展示甲")
-        records[0].set("岗位", "更新后岗位甲")
-        records[0].set("官网进度", "新进度甲")
-        records[0].set("同步状态", "已同步")
-        records[1].set("公司", "更新后展示乙")
-        records[1].set("岗位", "更新后岗位乙")
-        records[1].set("官网进度", "新进度乙")
-        records[1].set("同步状态", "已同步")
-        return SyncSummary(Path(), "投递进度", 2, 2, [], False), records
+        records[0].company = "更新后展示甲"
+        records[0].job_title = "更新后岗位甲"
+        records[0].official_progress = "新进度甲"
+        records[0].sync_status = "已同步"
+        records[1].company = "更新后展示乙"
+        records[1].job_title = "更新后岗位乙"
+        records[1].official_progress = "新进度乙"
+        records[1].sync_status = "已同步"
+        return SyncSummary(Path(), "applications", 2, 2, [], False), records
 
     monkeypatch.setattr(sync_records_module, "sync_records", fake_sync_records)
     diagnostics_dir = tmp_path / "diagnostics"

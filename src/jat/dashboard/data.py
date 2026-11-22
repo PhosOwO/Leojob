@@ -23,7 +23,6 @@ from jat.sync import SyncSummary
 from jat.sync.cancellation import SyncCancellationToken
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.jd.categories import category_payload, read_jd_categories
-from jat.core.models import ExcelColumns
 from jat.progress import build_default_registry
 from jat.resume.job_digest import read_job_digests
 from jat.storage import (
@@ -238,16 +237,15 @@ def _sync_database_unlocked(
             sessions = load_session_configs(sessions_path)
         source_records = list_applications(database_path)
         records = records_from_database(source_records)
-        sync_columns = ExcelColumns()
         summary, records = sync_records(
             records, registry=build_default_registry(), sessions=sessions,
-            columns=ExcelColumns(), captures_dir=captures_dir, active_query=True,
+            captures_dir=captures_dir, active_query=True,
             record_uuid=record_uuid, dry_run=dry_run, progress_callback=progress_callback,
             cancellation_token=cancellation_token,
         )
         if summary.cancelled or dry_run:
             return replace(
-                summary, workbook_path=database_path, diagnostics_id=run.id,
+                summary, database_path=database_path, diagnostics_id=run.id,
                 diagnostics_status=run.status, diagnostics_saved=run.saved,
             )
 
@@ -262,15 +260,15 @@ def _sync_database_unlocked(
             with stage("database_write"):
                 with database_session(database_path) as connection:
                     for record in records:
-                        row_id = str(record.get("__row_uuid") or "")
+                        row_id = str(record.record_uuid or "")
                         if not row_id:
                             continue
-                        company = str(record.get(sync_columns.company) or "")
-                        company_key = str(record.get("__company_key") or "")
-                        title = str(record.get(sync_columns.job_title) or "")
-                        raw_status = record.get(sync_columns.raw_status)
-                        synced_at = record.get(sync_columns.last_synced_at)
-                        status = record.get(sync_columns.sync_status)
+                        company = str(record.company or "")
+                        company_key = str(record.company_key or "")
+                        title = str(record.job_title or "")
+                        raw_status = record.official_progress
+                        synced_at = record.last_queried_at
+                        status = record.sync_status
                         try:
                             connection.execute("SAVEPOINT jat_record_write")
                             cursor = connection.execute(
@@ -334,7 +332,7 @@ def _sync_database_unlocked(
             raise
         run.completed = database_rows_written
     return replace(
-        summary, workbook_path=database_path,
+        summary, database_path=database_path,
         rows_updated=max(summary.rows_updated - database_row_failures, 0),
         database_write_failures=summary.database_write_failures + database_write_failures,
         diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved,
@@ -549,8 +547,8 @@ def summary_to_payload(summary: SyncSummary) -> dict[str, object]:
         for item in failures
     ]
     return {
-        "database_path": str(summary.workbook_path),
-        "sheet_name": summary.sheet_name,
+        "database_path": str(summary.database_path),
+        "table_name": summary.table_name,
         "rows_seen": summary.rows_seen,
         "rows_updated": summary.rows_updated,
         "database_write_failures": summary.database_write_failures,

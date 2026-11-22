@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,8 +8,6 @@ from collections.abc import Callable
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.worksheet.worksheet import Worksheet
 
 from jat.company import default_catalog, normalize_company_key, validate_company_key
 from jat.progress.base import AdapterNotImplementedError, AdapterSessionError
@@ -19,27 +16,22 @@ from jat.progress.rule_based import fetch_rule_based_applications
 from jat.capture import applications_from_capture, capture_path, load_capture
 from jat.capture.importer import normalize_capture_payload
 from jat.capture.rules import CaptureRule, applications_from_rules, load_all_rules
-from jat.core.models import ExcelColumns, RawApplication, SessionConfig
-from jat.executor import DiagnosticError, current_operation, diagnosed, record_exception, record_issue, record_stage, record_step, recover_issues, stage
+from jat.core.models import RawApplication, SessionConfig
+from jat.executor import current_operation, record_exception, record_issue, record_stage, record_step, recover_issues, stage
 from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES, display_status
 from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, query_exception
-from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.sync.cancellation import SyncCancellationToken, SyncRequestCancelled
-from jat.sync.records import RecordTable, SyncRecord
+from jat.sync.records import SyncRecord
 
 
-ROW_UUID_COLUMN = "__row_uuid"
-CAPTURE_UUID_COLUMN = "__capture_uuid"
-COMPANY_KEY_COLUMN = "__company_key"
-CAPTURE_HOST_COLUMN = "__capture_host"
-SOURCE_APPLICATION_ID_COLUMN = "__source_application_id"
+
 SYNC_QUERY_CONCURRENCY = 3
 
 
 @dataclass(frozen=True)
 class SyncSummary:
-    workbook_path: Path
-    sheet_name: str
+    database_path: Path
+    table_name: str
     rows_seen: int
     rows_updated: int
     messages: list[str]
@@ -72,101 +64,16 @@ class ApplicationMatch:
         return self.selected.raw_status
 
 
-@diagnosed("sync", "official_sync")
-def sync_workbook(
-    workbook_path: Path,
-    *,
-    sheet_name: str | None,
-    registry: AdapterRegistry,
-    sessions: dict[str, SessionConfig],
-    columns: ExcelColumns,
-    captures_dir: Path | None = None,
-    builtin_rules_path: Path | None = None,
-    dry_run: bool = False,
-    active_query: bool = False,
-    record_uuid: str | None = None,
-    progress_callback: Callable[[int, int, str], None] | None = None,
-    cancellation_token: SyncCancellationToken | None = None,
-) -> SyncSummary:
-    with stage("workbook_read"):
-        try:
-            workbook = _load_or_create_workbook(workbook_path, sheet_name, columns)
-            sheet = workbook[sheet_name] if sheet_name else workbook.active
-        except Exception as exc:
-            raise DiagnosticError(SYNC_ISSUES["WORKBOOK_INVALID"], {"exception_type": type(exc).__name__}) from exc
-    return _sync_sheet(
-        workbook_path=workbook_path, workbook=workbook, sheet=sheet,
-        registry=registry, sessions=sessions, columns=columns, captures_dir=captures_dir,
-        builtin_rules_path=builtin_rules_path, dry_run=dry_run, active_query=active_query,
-        record_uuid=record_uuid, progress_callback=progress_callback,
-        cancellation_token=cancellation_token, save_workbook=True,
-    )
-
-
-def _sync_sheet(
-    *, workbook_path: Path, workbook: Workbook, sheet: Worksheet, registry: AdapterRegistry,
-    sessions: dict[str, SessionConfig], columns: ExcelColumns, captures_dir: Path | None,
-    builtin_rules_path: Path | None, dry_run: bool, active_query: bool,
-    record_uuid: str | None, progress_callback: Callable[[int, int, str], None] | None,
-    cancellation_token: SyncCancellationToken | None, save_workbook: bool,
-) -> SyncSummary:
-    header = _read_header(sheet)
-    _remove_column_if_present(sheet, header, "当前进度")
-    header = _read_header(sheet)
-    _ensure_columns(sheet, header, columns)
-    header = _read_header(sheet)
-    # The Excel adapter owns conversion in and out. The shared algorithm below
-    # receives mutable records and has no openpyxl file operations.
-    records = [
-        SyncRecord({name: sheet.cell(row=row, column=column).value for name, column in header.items()})
-        for row in range(2, sheet.max_row + 1)
-    ]
-    table_headers = [sheet.cell(row=1, column=column).value for column in range(1, sheet.max_column + 1)]
-    table = RecordTable(records, table_headers)
-    summary = _sync_record_items(
-        table=table, workbook_path=workbook_path, registry=registry, sessions=sessions,
-        columns=columns, captures_dir=captures_dir, builtin_rules_path=builtin_rules_path,
-        dry_run=dry_run, active_query=active_query, record_uuid=record_uuid,
-        progress_callback=progress_callback, cancellation_token=cancellation_token,
-    )
-    if summary.cancelled:
-        return summary
-    for row, record in enumerate(records, start=2):
-        for name, column in header.items():
-            sheet.cell(row=row, column=column).value = record.get(name)
-    if not dry_run and save_workbook:
-        workbook_path.parent.mkdir(parents=True, exist_ok=True)
-        with stage("workbook_write"):
-            try:
-                workbook.save(workbook_path)
-            except OSError as exc:
-                raise DiagnosticError(SYNC_ISSUES["FILE_ACCESS_DENIED" if isinstance(exc, PermissionError) else "WRITE_FAILED"]) from exc
-            record_step("台账保存完成", evidence={"rows_updated": summary.rows_updated})
-    else:
-        record_stage("workbook_write", "skipped")
-    return summary
-
-
-def _sync_record_items(
-    *, table: RecordTable, workbook_path: Path | None, registry: AdapterRegistry,
-    sessions: dict[str, SessionConfig], columns: ExcelColumns, captures_dir: Path | None,
+def sync_record_items(
+    *, records: list[SyncRecord], registry: AdapterRegistry,
+    sessions: dict[str, SessionConfig], captures_dir: Path | None,
     builtin_rules_path: Path | None, dry_run: bool, active_query: bool,
     record_uuid: str | None, progress_callback: Callable[[int, int, str], None] | None,
     cancellation_token: SyncCancellationToken | None,
 ) -> SyncSummary:
-    sheet = table
-    header = _read_header(sheet)
-    company_col = _require_column(header, columns.company)
-    job_col = header.get(columns.job_title)
-    raw_col = _require_column(header, columns.raw_status)
-    synced_col = _require_column(header, columns.last_synced_at)
-    sync_status_col = _require_column(header, columns.sync_status)
-    row_uuid_col = _require_column(header, ROW_UUID_COLUMN)
-    capture_uuid_col = _require_column(header, CAPTURE_UUID_COLUMN)
-    company_key_col = _require_column(header, COMPANY_KEY_COLUMN)
-    capture_host_col = _require_column(header, CAPTURE_HOST_COLUMN)
-    source_application_id_col = header.get(SOURCE_APPLICATION_ID_COLUMN)
-    _repair_row_uuids(sheet, row_uuid_col)
+    for record in records:
+        if not record.record_uuid:
+            record.record_uuid = str(uuid4())
 
     now = datetime.now().replace(microsecond=0).isoformat(sep=" ")
     messages: list[str] = []
@@ -187,8 +94,7 @@ def _sync_record_items(
 
     if active_query:
         _prefetch_active_queries(
-            sheet=sheet, company_col=company_col, company_key_col=company_key_col,
-            row_uuid_col=row_uuid_col, record_uuid=record_uuid, sessions=sessions,
+            records=records, record_uuid=record_uuid, sessions=sessions,
             sessions_by_label=sessions_by_label, catalog=catalog, registry=registry,
             applications_cache=applications_cache, adapter_errors=adapter_errors,
             site_statuses=site_statuses, queried_at=now,
@@ -197,8 +103,8 @@ def _sync_record_items(
         )
         if cancellation_token and cancellation_token.is_cancelled():
             return SyncSummary(
-                workbook_path=workbook_path or Path(), sheet_name=sheet.title,
-                rows_seen=max(sheet.max_row - 1, 0), rows_updated=0,
+                database_path=Path(), table_name="applications",
+                rows_seen=len(records), rows_updated=0,
                 messages=[], dry_run=dry_run, site_statuses=site_statuses,
                 failure_details=failure_details, cancelled=True,
             )
@@ -206,16 +112,16 @@ def _sync_record_items(
     if not active_query:
         record_stage("official_query", "skipped")
 
-    for row in range(2, sheet.max_row + 1):
-        current_record_uuid = _cell_text(sheet, row, row_uuid_col) or ""
+    for record in records:
+        current_record_uuid = _text(record.record_uuid) or ""
         if record_uuid and current_record_uuid != record_uuid:
             continue
-        company_name = _cell_text(sheet, row, company_col)
+        company_name = _text(record.company)
         if not company_name:
             continue
-        bound_capture_uuid = _cell_text(sheet, row, capture_uuid_col)
-        bound_company = _cell_text(sheet, row, company_key_col)
-        bound_host = _cell_text(sheet, row, capture_host_col)
+        bound_capture_uuid = _text(record.capture_uuid)
+        bound_company = _text(record.company_key)
+        bound_host = _text(record.capture_host)
 
         resolved_company = (
             bound_company
@@ -230,8 +136,8 @@ def _sync_record_items(
         )
         if resolved_company is None and capture_file is not None:
             resolved_company = _capture_key(load_capture(capture_file), capture_file)
-            _write(sheet, row, company_key_col, resolved_company)
-            _write_capture_host(sheet, row, capture_host_col, capture_file)
+            record.company_key = resolved_company
+            _write_capture_host(record, capture_file)
         if resolved_company is None:
             capture_match = _capture_file_for_unresolved_label(
                 captures_dir or Path("config") / "captures",
@@ -241,15 +147,15 @@ def _sync_record_items(
             )
             if capture_match is not None:
                 resolved_company, capture_file = capture_match
-                _write_capture_uuid(sheet, row, capture_uuid_col, capture_file)
-                _write(sheet, row, company_key_col, resolved_company)
-                _write_capture_host(sheet, row, capture_host_col, capture_file)
+                _write_capture_uuid(record, capture_file)
+                record.company_key = resolved_company
+                _write_capture_host(record, capture_file)
 
         if resolved_company is None:
             try:
                 resolved_company = resolved_by_label.get(company_name) or validate_company_key(company_name)
             except ValueError:
-                record_issue(CAPTURE_ISSUES["COMPANY_UNCERTAIN"], record_uuid=_cell_text(sheet, row, row_uuid_col), action="保留旧数据")
+                record_issue(CAPTURE_ISSUES["COMPANY_UNCERTAIN"], record_uuid=_text(record.record_uuid), action="保留旧数据")
                 run = current_operation()
                 if run:
                     run.failed += 1
@@ -258,7 +164,7 @@ def _sync_record_items(
         # Persist the canonical identity after resolving a row's current label.
         # Future label edits must not change which company this record syncs against.
         if not bound_company:
-            _write(sheet, row, company_key_col, resolved_company)
+            record.company_key = resolved_company
 
         session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
         if resolved_company not in applications_cache and resolved_company not in adapter_errors:
@@ -273,17 +179,17 @@ def _sync_record_items(
                 )
             if capture_file is not None:
                 resolved_company = resolved_by_label.get(company_name, resolved_company)
-                _write_capture_uuid(sheet, row, capture_uuid_col, capture_file)
-                _write(sheet, row, company_key_col, resolved_company)
-                _write_capture_host(sheet, row, capture_host_col, capture_file)
+                _write_capture_uuid(record, capture_file)
+                record.company_key = resolved_company
+                _write_capture_host(record, capture_file)
                 session = _session_for_company(resolved_company, sessions=sessions, catalog=catalog)
 
             if active_query and session is not None and session.mode == "manual_query":
-                with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+                with stage("official_query", company=resolved_company, record_uuid=_text(record.record_uuid)):
                     record_step("该公司需要在招聘官网完成短信验证后手动更新；本次跳过主动接口请求")
                 applications_cache[resolved_company] = []
             elif active_query:
-                with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+                with stage("official_query", company=resolved_company, record_uuid=_text(record.record_uuid)):
                     if session is not None and session.enabled and session.applications is not None:
                         if registry.resolve(resolved_company) is not None:
                             _load_from_adapter(
@@ -397,7 +303,7 @@ def _sync_record_items(
 
         if resolved_company in adapter_errors:
             issue = adapter_errors[resolved_company]
-            _write(sheet, row, sync_status_col, issue.message)
+            record.sync_status = issue.message
             messages.append(issue.message)
             failure = {
                 "company": company_name,
@@ -415,52 +321,52 @@ def _sync_record_items(
                 run.failed += 1
             if not issue.code.startswith(("progress.", "capture.", "executor.")):
                 record_issue(CAPTURE_ISSUES["APPLICATION_ENDPOINT_NOT_FOUND"], company=resolved_company,
-                             record_uuid=_cell_text(sheet, row, row_uuid_col), action="保留旧进度和旧更新时间")
+                             record_uuid=_text(record.record_uuid), action="保留旧进度和旧更新时间")
             continue
 
         match = _match_applications(
             applications_cache[resolved_company],
-            source_id=_cell_text(sheet, row, source_application_id_col),
-            job_title=_cell_text(sheet, row, job_col),
+            source_id=_text(record.source_application_id),
+            job_title=_text(record.job_title),
         )
         if match is None:
             if applications_cache[resolved_company]:
-                _write(sheet, row, sync_status_col, "官网有记录，但无法唯一匹配此投递；已保留原值")
+                record.sync_status = "官网有记录，但无法唯一匹配此投递；已保留原值"
                 with stage("official_query", company=resolved_company, record_uuid=current_record_uuid):
                     record_step("查询结果未能唯一对应此投递，保留岗位名称和进度")
                 continue
             if session is not None and session.mode == "manual_query":
-                _write(sheet, row, sync_status_col, "需要在官网手动更新")
+                record.sync_status = "需要在官网手动更新"
             elif resolved_company in capture_backed_companies:
-                _write(sheet, row, sync_status_col, "已保存捕获数据没有匹配到该岗位（非实时结果）")
+                record.sync_status = "已保存捕获数据没有匹配到该岗位（非实时结果）"
             elif resolved_company in applications_cache:
-                _write(sheet, row, sync_status_col, "已查询，官网暂无投递记录")
-                _write(sheet, row, synced_col, now)
-            with stage("official_query", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+                record.sync_status = "已查询，官网暂无投递记录"
+                record.last_queried_at = now
+            with stage("official_query", company=resolved_company, record_uuid=_text(record.record_uuid)):
                 if session is not None and session.mode == "manual_query":
                     record_step("等待用户完成短信验证并在官网手动更新；保留现有进度")
                 else:
                     record_step("官网暂无投递记录，保留历史进度")
             continue
 
-        if job_col is not None and match.selected.job_title:
-            _write(sheet, row, job_col, match.selected.job_title)
-        with stage("field_validation", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
-            _write(sheet, row, raw_col, display_status(match.raw_status))
+        if match.selected.job_title:
+            record.job_title = match.selected.job_title
+        with stage("field_validation", company=resolved_company, record_uuid=_text(record.record_uuid)):
+            record.official_progress = display_status(match.raw_status)
         if resolved_company in capture_backed_companies:
-            _write(sheet, row, sync_status_col, "使用已保存捕获数据（非实时结果）")
+            record.sync_status = "使用已保存捕获数据（非实时结果）"
         else:
-            _write(sheet, row, sync_status_col, "已同步")
-            _write(sheet, row, synced_col, now)
+            record.sync_status = "已同步"
+            record.last_queried_at = now
         rows_updated += 1
-        with stage("workbook_update", company=resolved_company, record_uuid=_cell_text(sheet, row, row_uuid_col)):
+        with stage("record_update", company=resolved_company, record_uuid=_text(record.record_uuid)):
             source = "capture_fallback" if resolved_company in capture_backed_companies else "official" if active_query else "configured"
             record_step("记录已更新", evidence={"source": source})
 
     return SyncSummary(
-        workbook_path=workbook_path or Path(),
-        sheet_name=sheet.title,
-        rows_seen=max(sheet.max_row - 1, 0),
+        database_path=Path(),
+        table_name="applications",
+        rows_seen=len(records),
         rows_updated=rows_updated,
         messages=_unique(messages),
         dry_run=dry_run,
@@ -470,7 +376,7 @@ def _sync_record_items(
 
 
 def _prefetch_active_queries(
-    *, sheet: Worksheet, company_col: int, company_key_col: int, row_uuid_col: int,
+    *, records: list[SyncRecord],
     record_uuid: str | None, sessions: dict[str, SessionConfig],
     sessions_by_label: dict[str, str], catalog: object, registry: AdapterRegistry,
     applications_cache: dict[str, list[RawApplication]], adapter_errors: dict[str, SyncIssue],
@@ -481,15 +387,15 @@ def _prefetch_active_queries(
     plans: dict[str, tuple[SessionConfig, bool]] = {}
     companies: set[str] = set()
     company_labels: dict[str, str] = {}
-    for row in range(2, sheet.max_row + 1):
-        current_uuid = _cell_text(sheet, row, row_uuid_col) or ""
+    for record in records:
+        current_uuid = _text(record.record_uuid) or ""
         if record_uuid and current_uuid != record_uuid:
             continue
-        company_name = _cell_text(sheet, row, company_col)
+        company_name = _text(record.company)
         if not company_name:
             continue
         key = (
-            _cell_text(sheet, row, company_key_col)
+            _text(record.company_key)
             or catalog.resolve_company_key(company_name)
             or sessions_by_label.get(normalize_company_key(company_name))
             or registry.resolve(company_name)
@@ -1004,66 +910,6 @@ def _load_from_adapter(
         )
 
 
-def _load_or_create_workbook(workbook_path: Path, sheet_name: str | None, columns: ExcelColumns) -> Workbook:
-    if workbook_path.exists():
-        return load_workbook(workbook_path)
-
-    workbook = Workbook()
-    sheet = workbook.active
-    if sheet_name:
-        sheet.title = sheet_name
-    sheet.append(
-        [
-            columns.company,
-            columns.job_title,
-            columns.raw_status,
-            columns.last_synced_at,
-            columns.sync_status,
-        ]
-    )
-    return workbook
-
-
-def _read_header(sheet: Worksheet) -> dict[str, int]:
-    header: dict[str, int] = {}
-    for col in range(1, sheet.max_column + 1):
-        value = sheet.cell(row=1, column=col).value
-        if value is not None and str(value).strip():
-            header[str(value).strip()] = col
-    return header
-
-
-def _ensure_columns(sheet: Worksheet, header: dict[str, int], columns: ExcelColumns) -> None:
-    required = [
-        columns.raw_status,
-        columns.last_synced_at,
-        columns.sync_status,
-        ROW_UUID_COLUMN,
-        CAPTURE_UUID_COLUMN,
-        COMPANY_KEY_COLUMN,
-        CAPTURE_HOST_COLUMN,
-    ]
-    next_col = sheet.max_column + 1
-    for name in required:
-        if name not in header:
-            sheet.cell(row=1, column=next_col).value = name
-            header[name] = next_col
-            next_col += 1
-    _hide_internal_columns(sheet, header)
-
-
-def _require_column(header: dict[str, int], name: str) -> int:
-    if name not in header:
-        raise ValueError(f"Excel is missing required column: {name}")
-    return header[name]
-
-
-def _remove_column_if_present(sheet: Worksheet, header: dict[str, int], name: str) -> None:
-    col = header.get(name)
-    if col is not None:
-        sheet.delete_cols(col)
-
-
 def _match_applications(
     applications: list[RawApplication], *, source_id: str | None = None,
     job_title: str | None = None,
@@ -1105,40 +951,6 @@ def _application_sort_key(application: RawApplication) -> tuple[str, str]:
     return (timestamp, application.source_id or "")
 
 
-def _cell_text(sheet: Worksheet, row: int, col: int | None) -> str | None:
-    if col is None:
-        return None
-    value = sheet.cell(row=row, column=col).value
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
-
-
-def _write(sheet: Worksheet, row: int, col: int, value: str) -> None:
-    sheet.cell(row=row, column=col).value = value
-
-
-def _write_capture_host(sheet: Worksheet, row: int, col: int, capture_file: Path) -> None:
-    try:
-        capture = load_capture(capture_file)
-    except Exception:
-        return
-    host = _capture_host(capture)
-    if host:
-        _write(sheet, row, col, host)
-
-
-def _write_capture_uuid(sheet: Worksheet, row: int, col: int, capture_file: Path) -> None:
-    try:
-        capture = load_capture(capture_file)
-    except Exception:
-        return
-    value = capture.get("capture_uuid") or capture.get("captureUuid")
-    if isinstance(value, str) and value.strip():
-        _write(sheet, row, col, value.strip())
-
-
 def _capture_host(capture: dict[str, object]) -> str:
     urls = [str(capture.get("pageUrl") or "")]
     requests = capture.get("requests")
@@ -1149,23 +961,6 @@ def _capture_host(capture: dict[str, object]) -> str:
         if host:
             return host
     return ""
-
-
-def _repair_row_uuids(sheet: Worksheet, row_uuid_col: int) -> None:
-    seen: set[str] = set()
-    for row in range(2, sheet.max_row + 1):
-        existing = _cell_text(sheet, row, row_uuid_col)
-        if not existing or existing in seen:
-            existing = str(uuid4())
-            _write(sheet, row, row_uuid_col, existing)
-        seen.add(existing)
-
-
-def _hide_internal_columns(sheet: Worksheet, header: dict[str, int]) -> None:
-    for name in [ROW_UUID_COLUMN, CAPTURE_UUID_COLUMN, COMPANY_KEY_COLUMN, CAPTURE_HOST_COLUMN]:
-        col = header.get(name)
-        if col is not None:
-            sheet.column_dimensions[sheet.cell(row=1, column=col).column_letter].hidden = True
 
 
 def _unique(values: list[str]) -> list[str]:
@@ -1179,3 +974,29 @@ def _unique(values: list[str]) -> list[str]:
 
 
 
+
+def _text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _write_capture_host(record: SyncRecord, capture_file: Path) -> None:
+    try:
+        capture = load_capture(capture_file)
+    except Exception:
+        return
+    host = _capture_host(capture)
+    if host:
+        record.capture_host = host
+
+
+def _write_capture_uuid(record: SyncRecord, capture_file: Path) -> None:
+    try:
+        capture = load_capture(capture_file)
+    except Exception:
+        return
+    value = capture.get("capture_uuid") or capture.get("captureUuid")
+    if isinstance(value, str) and value.strip():
+        record.capture_uuid = value.strip()
