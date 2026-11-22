@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 from urllib.parse import urlparse
 
-from . import agent, applications, catalog, jd, resume, settings
-from .agent import handle_agent_post
+from . import applications, catalog, jd, resume, settings
+from .agent_post import POST_ROUTES, handle_agent_post
 from .context import DashboardRequestContext
 
 def handle_post(self, context: DashboardRequestContext) -> None:
@@ -32,7 +32,7 @@ def handle_post(self, context: DashboardRequestContext) -> None:
 
     allowed_routes = frozenset().union(
         settings.ROUTES, jd.ROUTES, catalog.ROUTES, applications.ROUTES,
-        resume.ROUTES, agent.POST_ROUTES,
+        resume.ROUTES, POST_ROUTES,
         {"/api/settings/test", "/api/sync"},
     )
     if route not in allowed_routes:
