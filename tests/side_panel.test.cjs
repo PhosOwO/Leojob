@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
 
-const sourcePath = path.join(__dirname, "..", "extensions", "job-application-tracker-capture", "side_panel.js");
+const sourcePath = path.join(__dirname, "..", "extensions", "job-application-tracker-capture", "ui", "side_panel.js");
 const context = {
   document: { addEventListener() {} },
   Intl,

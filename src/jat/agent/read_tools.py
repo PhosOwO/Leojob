@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from jat.dashboard.job_catalog import read_catalog
+from jat.dashboard.job_catalog import company_group_key, read_catalog
 from jat.metrics import collect_metrics
 from jat.storage import job_application_companies, job_application_links, job_intent_states, list_applications
 
@@ -83,6 +83,8 @@ class JobSummary(_StrictModel):
 class JobsSearchResult(_StrictModel):
     total: int = Field(ge=0)
     jobs: list[JobSummary] = Field(max_length=50)
+    target_label: ShortText = ""
+    total_companies: int = Field(default=0, ge=0)
 
 
 class JobDetail(_StrictModel):
@@ -322,6 +324,8 @@ def jobs_recommend(
     catalog_path: Path,
     marks_path: Path,
     privacy_checker: PrivacyChecker,
+    target_label: str = "",
+    target_job_titles: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     rows = _catalog_rows(database_path, catalog_path, marks_path)
     candidates = [row for row in rows if row.get("active") is not False
@@ -329,8 +333,30 @@ def jobs_recommend(
     selected = [row for row in candidates if _matches_job(
         row, query=args.query.casefold(), industry=args.industry.casefold(), location=args.location.casefold()
     )]
-    result = JobsSearchResult(total=len(selected), jobs=[_safe_job_data(row) for row in selected[:args.limit]])
+    if target_label:
+        target_terms = tuple(dict.fromkeys((target_label, *target_job_titles)))
+        normalized_terms = tuple(_normalize_role_text(term) for term in target_terms)
+        normalized_terms = tuple(term for term in normalized_terms if len(term) >= 4)
+        selected = [row for row in selected if any(
+            _role_text_matches(str(row.get("job") or ""), term) for term in normalized_terms
+        )]
+    companies = {company_group_key(row.get("company")) for row in selected if row.get("company")}
+    result = JobsSearchResult(
+        total=len(selected), jobs=[_safe_job_data(row) for row in selected[:args.limit]],
+        target_label=target_label, total_companies=len(companies),
+    )
     return _serialize_checked(result, privacy_checker)
+
+
+def _normalize_role_text(value: str) -> str:
+    import unicodedata
+
+    return re.sub(r"[^a-z0-9\u3400-\u9fff]+", "", unicodedata.normalize("NFKC", value).casefold())
+
+
+def _role_text_matches(job_title: str, target_term: str) -> bool:
+    title = _normalize_role_text(job_title)
+    return len(title) >= 4 and (target_term in title or title in target_term)
 
 
 def job_detail(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import importlib.util
 from pathlib import Path
 
 import pytest
@@ -10,8 +10,11 @@ from jat.company.identity import capture_filename, company_key_from_host, valida
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
+GENERATOR_PATH = REPO_ROOT / "scripts" / "generate_company_catalog.py"
+GENERATOR_SPEC = importlib.util.spec_from_file_location("generate_company_catalog", GENERATOR_PATH)
+assert GENERATOR_SPEC is not None and GENERATOR_SPEC.loader is not None
+GENERATOR = importlib.util.module_from_spec(GENERATOR_SPEC)
+GENERATOR_SPEC.loader.exec_module(GENERATOR)
 def test_catalog_resolves_known_company_domains_and_aliases() -> None:
     catalog = default_catalog()
 
@@ -51,13 +54,17 @@ def test_company_key_from_host_prefers_company_like_segment() -> None:
     assert company_key_from_host("apply.careers.dji.com") == "dji"
 
 
-def test_extension_catalog_matches_backend_catalog() -> None:
-    backend = json.loads((REPO_ROOT / "src" / "jat" / "company" / "catalog.json").read_text(encoding="utf-8"))
-    extension = json.loads(
-        (REPO_ROOT / "extensions" / "job-application-tracker-capture" / "data" / "catalog.generated.json").read_text(
-            encoding="utf-8"
-        )
-    )
+def test_extension_catalog_generator_is_deterministic_and_check_detects_stale_output(tmp_path: Path) -> None:
+    source = REPO_ROOT / "src" / "jat" / "company" / "catalog.json"
+    generated = REPO_ROOT / "extensions" / "job-application-tracker-capture" / "data" / "catalog.generated.json"
+    temporary_output = tmp_path / "catalog.generated.json"
 
-    assert extension == backend
+    assert GENERATOR.is_catalog_current(source, generated)
+    GENERATOR.generate_catalog(source, temporary_output)
+    assert temporary_output.read_text(encoding="utf-8") == generated.read_text(encoding="utf-8")
+    assert GENERATOR.is_catalog_current(source, temporary_output)
+
+    temporary_output.write_text('{"companies": [], "providers": []}\n', encoding="utf-8")
+    assert not GENERATOR.is_catalog_current(source, temporary_output)
+    assert GENERATOR.main(["--check", "--source", str(source), "--output", str(temporary_output)]) == 1
 

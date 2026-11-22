@@ -10,7 +10,7 @@ from jat.dashboard import run_dashboard_from_args
 from jat.jd.collect import run_collect_jds_from_args
 from jat.capture.ingest import ingest_capture_payload
 from jat.capture.session_helper import run_session_helper_from_args
-from jat.dashboard.data import sync_database
+from jat.dashboard.data import maintain_application_data, sync_database
 from jat.storage import export_workbook
 from jat.metrics import collect_metrics, format_metrics
 
@@ -35,6 +35,15 @@ def main() -> None:
     if getattr(args, "command", None) == "export-excel":
         export_workbook(args.database, args.output)
         print(f"Exported: {args.output}")
+        return
+    if getattr(args, "command", None) == "maintain-database":
+        result = maintain_application_data(
+            args.database,
+            opportunity_catalog_path=args.job_catalog_snapshot,
+            llm_config_path=args.llm_config,
+        )
+        print(f"归档无效岗位名记录: {result['invalid_titles_reconciled']}")
+        print(f"更新公司显示名: {result['company_names_resolved']}")
         return
     if getattr(args, "command", None) == "dashboard":
         run_dashboard_from_args(args)
@@ -82,8 +91,8 @@ def main() -> None:
         "partial": "PARTIAL",
         "failed": "FAILED",
     }.get(summary.diagnostics_status, "UPDATED")
-    print(f"{mode}: {summary.workbook_path}")
-    print(f"Sheet: applications")
+    print(f"{mode}: {summary.database_path}")
+    print(f"Table: {summary.table_name}")
     print(f"Rows seen: {summary.rows_seen}")
     print(f"Rows updated in database: {summary.rows_updated}")
     for message in summary.messages:
@@ -223,6 +232,24 @@ def parse_args() -> argparse.Namespace:
     export_excel = subparsers.add_parser("export-excel", help="Export database records to an Excel file.")
     export_excel.add_argument("--database", type=Path, default=DEFAULT_DATABASE_PATH, help="Unified application database path.")
     export_excel.add_argument("--output", type=Path, default=Path("assets") / "applications-export.xlsx", help="Export destination.")
+
+    maintain = subparsers.add_parser(
+        "maintain-database",
+        help="Reconcile invalid capture titles and infer company display names.",
+    )
+    maintain.add_argument("--database", type=Path, default=DEFAULT_DATABASE_PATH, help="Unified application database path.")
+    maintain.add_argument(
+        "--job-catalog-snapshot",
+        type=Path,
+        default=Path("config") / "job_catalog_snapshot.json",
+        help="Local job catalog snapshot used as context for company-name inference.",
+    )
+    maintain.add_argument(
+        "--llm-config",
+        type=Path,
+        default=Path("config") / "llm.toml",
+        help="Path to local LLM config; environment variables override this file.",
+    )
 
     ingest_capture = subparsers.add_parser(
         "ingest-capture",

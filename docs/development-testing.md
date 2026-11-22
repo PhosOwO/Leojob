@@ -23,7 +23,7 @@
 运行相关 Python 回归测试：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_form_matching.py tests/test_extension_diagnostics.py tests/test_resume_profile_collection.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_resume_form_matching.py tests/test_extension_diagnostics.py tests/test_resume_profile_collection.py -q
 ```
 
 ## 使用本机资料

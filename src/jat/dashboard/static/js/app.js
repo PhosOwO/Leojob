@@ -402,8 +402,7 @@
       generateAdviceButton.disabled = changed || !currentResumeMarkdown.trim() || Boolean(activeResumeAnalysisController);
       exportResumeButton.disabled = changed || !currentResumeMarkdown.trim();
       if (changed) {
-        adviceOutput.replaceChildren();
-        adviceOutput.hidden = true;
+        renderUnreviewedResumePanel(resumeSourceTextarea.value);
       }
     });
     saveResumeMarkdownButton.addEventListener("click", () => {

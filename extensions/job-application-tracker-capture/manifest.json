@@ -34,20 +34,20 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["lib/profile_taxonomy.js", "autofill_content.js"],
+      "js": ["lib/profile_taxonomy.js", "content/autofill_content.js"],
       "run_at": "document_idle",
       "all_frames": true,
       "match_origin_as_fallback": true
     },
     {
       "matches": ["http://127.0.0.1/*", "http://localhost/*"],
-      "js": ["dashboard_bridge.js"],
+      "js": ["content/dashboard_bridge.js"],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["page_hook.js"],
+      "resources": ["content/page_hook.js"],
       "matches": [
         "http://*/*",
         "https://*/*"
@@ -60,9 +60,9 @@
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
     },
-    "default_popup": "popup.html"
+    "default_popup": "ui/popup.html"
   },
   "side_panel": {
-    "default_path": "side_panel.html"
+    "default_path": "ui/side_panel.html"
   }
 }

@@ -7,6 +7,10 @@
       return "other";
     }
 
+    function applicationFeedNeedsAttention(progress, syncStatus) {
+      return /未能解析|认证失败|需手动更新|暂不可查询|不可查询/.test(`${String(progress || "")} ${String(syncStatus || "")}`);
+    }
+
     function applicationFeedProgressTone(progress) {
       const status = String(progress || "");
       if (/未能解析|认证失败|需手动更新|暂不可查询|不可查询/.test(status)) return "attention";
@@ -65,6 +69,7 @@
           progress: progress || "暂无官网进度",
           active: applicationFeedIsActive(progress),
           syncStatus,
+          needsAttention: applicationFeedNeedsAttention(progress, syncStatus),
           lastQuery,
           date: applicationDate(lastQuery),
           category: applicationFeedCategory(progress, syncStatus),
@@ -87,7 +92,7 @@
       for (const entry of entries) {
         if (entry.category === "interview") counts.interview++;
         if (entry.category === "exam") counts.exam++;
-        if (entry.category === "needs-attention") counts.attention++;
+        if (entry.needsAttention) counts.attention++;
         if (entry.active) counts.active++;
         else counts.closed++;
         if (entry.date && now - entry.date.getTime() > 7 * 86400000) counts.stale++;
@@ -105,7 +110,7 @@
       document.querySelector("#feedAsideAttentionCount").textContent = counts.attention;
       const attentionList = document.querySelector("#feedAttentionList");
       attentionList.replaceChildren();
-      const attentionEntries = entries.filter(entry => entry.category === "needs-attention").slice(0, 2);
+      const attentionEntries = entries.filter(entry => entry.needsAttention);
       if (attentionEntries.length) {
         for (const entry of attentionEntries) {
           const item = document.createElement("div");
@@ -135,7 +140,9 @@
       const filtered = entries.filter(entry => {
         const searchable = `${entry.company} ${entry.role} ${entry.progress} ${entry.syncStatus}`.toLocaleLowerCase();
         const matchesFilter = activeFeedFilter === "all"
-          || (activeFeedFilter === "active" ? entry.active : entry.category === activeFeedFilter);
+          || (activeFeedFilter === "active" ? entry.active
+            : activeFeedFilter === "needs-attention" ? entry.needsAttention
+              : entry.category === activeFeedFilter);
         return (!term || searchable.includes(term)) && matchesFilter && (!focusedApplicationCompany || entry.company === focusedApplicationCompany);
       });
       document.querySelector("#applicationFeedCount").textContent = String(filtered.length);

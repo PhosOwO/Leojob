@@ -38,7 +38,7 @@ let mode = "offline", lastUpload, beforeSendHeaders;
 const context = {
       URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout,
   crypto: require("node:crypto").webcrypto,
-  importScripts() {},
+  importScripts(...scripts) { for (const script of scripts) if (script.startsWith("service_worker/")) vm.runInContext(fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]), script), "utf8"), context, {filename: script}); },
   JobApplicationTrackerCompanyDetection: { detectCompany: () => null },
   chrome: {
     webRequest: { onBeforeSendHeaders: { addListener(listener) { beforeSendHeaders = listener; } }, onBeforeRequest: { addListener() {} }, onCompleted: { addListener() {} }, onErrorOccurred: { addListener() {} } },
@@ -226,7 +226,7 @@ const noOpEvent = { addListener() {} };
 const context = {
   URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout, clearTimeout,
   crypto: require("node:crypto").webcrypto,
-  importScripts() {},
+  importScripts(...scripts) { for (const script of scripts) if (script.startsWith("service_worker/")) vm.runInContext(fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]), script), "utf8"), context, {filename: script}); },
   JobApplicationTrackerCompanyDetection: { detectCompany: () => null },
   chrome: {
     runtime: { onMessage: { addListener(listener) { onMessage = listener; } }, getURL: () => "extension://test" },
@@ -268,7 +268,7 @@ let executeCalls = 0, messageCalls = 0;
 const context = {
   URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout, clearTimeout,
   crypto: require("node:crypto").webcrypto,
-  importScripts() {},
+  importScripts(...scripts) { for (const script of scripts) if (script.startsWith("service_worker/")) vm.runInContext(fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]), script), "utf8"), context, {filename: script}); },
   JobApplicationTrackerCompanyDetection: { detectCompany: () => null },
   chrome: {
     runtime: { onMessage: noOpEvent, getURL: () => "extension://test" },
@@ -288,7 +288,7 @@ const context = {
       executeCalls += 1;
       assert.equal(JSON.stringify(target), JSON.stringify({ tabId: 7, allFrames: true }));
       if (func) return [0, 1, 2].map(frameId => ({ frameId, result: { host: `frame-${frameId}.test`, controls: 1, rawControls: 1, formRoot: true } }));
-      assert.equal(JSON.stringify(files), JSON.stringify(["lib/profile_taxonomy.js", "autofill_content.js"]));
+      assert.equal(JSON.stringify(files), JSON.stringify(["lib/profile_taxonomy.js", "content/autofill_content.js"]));
       return [];
     } },
     alarms: { onAlarm: noOpEvent, create() {}, clear: async () => {} },
@@ -312,7 +312,7 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
 
 
 def test_popup_shows_import_failure_and_keeps_captured_requests(tmp_path: Path):
-    popup = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/popup.js"
+    popup = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/ui/popup.js"
     harness = tmp_path / "popup-check.cjs"
     harness.write_text(r'''
 const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
@@ -365,7 +365,7 @@ const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:a
 const session = {"autoCapture:7": true, "autoSession:7": {company:"acme", siteUrl:"https://jobs.acme.test"}};
 function storage(values) { return {async get(keys) { const result={}; for(const key of (Array.isArray(keys)?keys:[keys])) result[key]=values[key]; return result; }, async set(update){Object.assign(values,update);}, async remove(keys){for(const key of (Array.isArray(keys)?keys:[keys])) delete values[key];}}; }
 let injected = 0;
-const context = {URL, Set, Map, Promise, Date, JSON, setTimeout, clearTimeout, importScripts(){},
+const context = {URL, Set, Map, Promise, Date, JSON, setTimeout, clearTimeout, importScripts(...scripts) { for (const script of scripts) if (script.startsWith("service_worker/")) vm.runInContext(fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]), script), "utf8"), context, {filename: script}); },
  JobApplicationTrackerCompanyDetection:{detectCompany(url){return url.hostname.endsWith("acme.test")?{company:"acme"}:null;}},
  chrome:{webRequest:{onBeforeSendHeaders:{addListener(){}} ,onBeforeRequest:{addListener(){}},onCompleted:{addListener(){}},onErrorOccurred:{addListener(){}}},runtime:{onMessage:{addListener(){}},getURL:()=>"extension://catalog"},
  storage:{session:storage(session),local:storage({})},cookies:{onChanged:{addListener(){}},getAll:async()=>[]},
@@ -399,7 +399,7 @@ const noOpEvent = {addListener(){}};
 const context = {
   URL, Set, Map, Promise, Date, JSON, TextEncoder, TextDecoder, setTimeout, clearTimeout,
   crypto: require("node:crypto").webcrypto,
-  importScripts() {},
+  importScripts(...scripts) { for (const script of scripts) if (script.startsWith("service_worker/")) vm.runInContext(fs.readFileSync(require("node:path").join(require("node:path").dirname(process.argv[2]), script), "utf8"), context, {filename: script}); },
   JobApplicationTrackerCompanyDetection: {detectCompany(){return {company:"",label:"MokaHR",provider:"mokahr",mode:"auto"};}},
   chrome: {
     webRequest: {onBeforeSendHeaders:noOpEvent,onBeforeRequest:noOpEvent,onCompleted:noOpEvent,onErrorOccurred:noOpEvent},
