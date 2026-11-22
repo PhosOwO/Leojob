@@ -16,7 +16,7 @@ from jat.sync import SyncSummary
 if TYPE_CHECKING:
     from pydantic_ai import Agent
 
-    from jat.agent.pydantic_runtime_models import ApplicationSearchDeps
+    from jat.agent.runtime.models import ApplicationSearchDeps
     from jat.resume.llm import LlmConfig
 
 

@@ -97,7 +97,7 @@ async function sendAutofill(tabId, message, targetFrameId = undefined) {
   };
   const prepareTarget = async target => {
     const probeRows = await chrome.scripting.executeScript({ target, func: probe });
-    await chrome.scripting.executeScript({ target, files: ["lib/profile_taxonomy.js", "autofill_content.js"] });
+    await chrome.scripting.executeScript({ target, files: ["lib/profile_taxonomy.js", "content/autofill_content.js"] });
     return new Map((probeRows || []).map(row => [row.frameId, row.result]).filter(([frameId]) => Number.isInteger(frameId)));
   };
   let preparedFrames;

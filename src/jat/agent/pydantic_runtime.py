@@ -1,7 +1,7 @@
 """Compatibility facade for the Agent runtime public API."""
 from __future__ import annotations
 
-from jat.agent.pydantic_runtime_models import (
+from jat.agent.runtime.models import (
     ToolExecutor,
     PrivacyChecker,
     RetryObserver,
@@ -23,10 +23,10 @@ from jat.agent.pydantic_runtime_models import (
     _MAX_READ_TOOL_CALLS_PER_RUN,
     _READ_TOOL_NAMES,
 )
-from jat.agent.pydantic_runtime_privacy import (
+from jat.agent.runtime.privacy import (
     PrivacyCheckedModel,
 )
-from jat.agent.pydantic_runtime_rendering import (
+from jat.agent.runtime.rendering import (
     _render_search_answer,
     _requests_application_history,
     _is_capabilities_question,
@@ -42,11 +42,11 @@ from jat.agent.pydantic_runtime_rendering import (
     _ambiguous_job_action_question,
     _render_intent_update_answer,
 )
-from jat.agent.pydantic_runtime_tools import (
+from jat.agent.runtime.tools import (
     _run_read_tool,
     build_applications_agent,
 )
-from jat.agent.pydantic_runtime_stream import (
+from jat.agent.runtime.stream import (
     _validate_intent_update_args,
     _validate_intent_update_result,
     _public_call_id,

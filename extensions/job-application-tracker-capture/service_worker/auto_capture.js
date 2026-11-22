@@ -11,8 +11,8 @@ async function openTencentJobCatalog(dashboardTabId) {
   const scriptId = `jat-job-catalog-${tabId}`;
   try { await chrome.scripting.unregisterContentScripts({ ids: [scriptId] }); } catch {}
   try { await chrome.scripting.unregisterContentScripts({ ids: [`${scriptId}-main`] }); } catch {}
-  await chrome.scripting.registerContentScripts([{ id: scriptId, matches: ["https://docs.qq.com/*"], js: ["content_script.js"], runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
-  await chrome.scripting.registerContentScripts([{ id: `${scriptId}-main`, matches: ["https://docs.qq.com/*"], js: ["page_hook.js"], world: "MAIN", runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
+  await chrome.scripting.registerContentScripts([{ id: scriptId, matches: ["https://docs.qq.com/*"], js: ["content/content_script.js"], runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
+  await chrome.scripting.registerContentScripts([{ id: `${scriptId}-main`, matches: ["https://docs.qq.com/*"], js: ["content/page_hook.js"], world: "MAIN", runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
   await chrome.tabs.update(tabId, { url: siteUrl });
   return { ok: true, captureReady: true };
 }

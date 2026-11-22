@@ -585,7 +585,7 @@ def test_dashboard_extension_form_fill_and_collect_roundtrip(tmp_path: Path) -> 
                   }};
                 }})();""",
             )
-            panel.goto(f"chrome-extension://{extension_id}/side_panel.html", wait_until="domcontentloaded")
+            panel.goto(f"chrome-extension://{extension_id}/ui/side_panel.html", wait_until="domcontentloaded")
             panel.wait_for_function(
                 "() => document.getElementById('connection')?.textContent?.includes('Dashboard 已连接')",
                 timeout=15_000,

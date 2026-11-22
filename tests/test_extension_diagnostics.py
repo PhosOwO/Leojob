@@ -288,7 +288,7 @@ const context = {
       executeCalls += 1;
       assert.equal(JSON.stringify(target), JSON.stringify({ tabId: 7, allFrames: true }));
       if (func) return [0, 1, 2].map(frameId => ({ frameId, result: { host: `frame-${frameId}.test`, controls: 1, rawControls: 1, formRoot: true } }));
-      assert.equal(JSON.stringify(files), JSON.stringify(["lib/profile_taxonomy.js", "autofill_content.js"]));
+      assert.equal(JSON.stringify(files), JSON.stringify(["lib/profile_taxonomy.js", "content/autofill_content.js"]));
       return [];
     } },
     alarms: { onAlarm: noOpEvent, create() {}, clear: async () => {} },
@@ -312,7 +312,7 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
 
 
 def test_popup_shows_import_failure_and_keeps_captured_requests(tmp_path: Path):
-    popup = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/popup.js"
+    popup = Path(__file__).parents[1] / "extensions/job-application-tracker-capture/ui/popup.js"
     harness = tmp_path / "popup-check.cjs"
     harness.write_text(r'''
 const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");

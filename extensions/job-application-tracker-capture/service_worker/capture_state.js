@@ -68,7 +68,7 @@ async function openSiteAndCapture(message, sender) {
     await chrome.scripting.registerContentScripts([{
       id: scriptId,
       matches: captureMatchesForCompany(companyKey, catalog, siteUrl.hostname),
-      js: ["content_script.js"],
+      js: ["content/content_script.js"],
       runAt: "document_start",
       allFrames: true,
       persistAcrossSessions: false
@@ -114,8 +114,8 @@ async function injectAutoCaptureForNavigation(tabId) {
 
 async function injectCaptureScripts(tabId) {
   const target = { tabId, allFrames: true };
-  await chrome.scripting.executeScript({ target, files: ["content_script.js"] });
-  await chrome.scripting.executeScript({ target, world: "MAIN", files: ["page_hook.js"] });
+  await chrome.scripting.executeScript({ target, files: ["content/content_script.js"] });
+  await chrome.scripting.executeScript({ target, world: "MAIN", files: ["content/page_hook.js"] });
 }
 
 async function startCapture(tabId) {
@@ -145,7 +145,7 @@ async function registerManualCaptureScripts(tabId) {
   await chrome.scripting.registerContentScripts([{
     id: scriptId,
     matches,
-    js: ["content_script.js"],
+    js: ["content/content_script.js"],
     runAt: "document_start",
     allFrames: true,
     persistAcrossSessions: false
@@ -153,7 +153,7 @@ async function registerManualCaptureScripts(tabId) {
   await chrome.scripting.registerContentScripts([{
     id: `${scriptId}-main`,
     matches,
-    js: ["page_hook.js"],
+    js: ["content/page_hook.js"],
     world: "MAIN",
     runAt: "document_start",
     allFrames: true,
