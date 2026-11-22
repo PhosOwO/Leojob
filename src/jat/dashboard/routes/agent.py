@@ -1,6 +1,41 @@
 """Agent conversation, approval, and sync-job POST routes."""
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
+import json
+import re
+import threading
+import time
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse, urlsplit
+from uuid import UUID, uuid4, uuid5
+
+from jat.agent import sync_tools
+from jat.agent.file_store import ContextRevisionConflict, ConversationNotFound, ConversationStoreError
+from jat.agent.retry_policy import classify_error
+from jat.agent.state_store import ActiveApproval, StateStoreError
+from jat.agent.sync_job_store import SyncJobActiveError
+from jat.company import default_catalog, normalize_company_key
+from jat.dashboard.data import read_categories, summary_to_payload, update_database_company_label
+from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
+from jat.dashboard.settings import save_api_settings
+from jat.jd.categories import category_payload, regenerate_jd_categories
+from jat.jd.manual_import import import_manual_jd
+from jat.privacy import PrivacyError, anonymize_text, anonymize_user_input, assert_model_request_safe
+from jat.resume.category_advice import generate_category_advice
+from jat.resume.documents import ResumeDocumentError, export_resume_document, import_resume_document_full
+from jat.resume.job_digest import read_job_digests
+from jat.resume.llm import ResumeLlmError, load_llm_config
+from jat.resume.profile_parser import parse_resume_profile
+from jat.resume.skills import delete_skill, list_skills, save_skill
+from jat.resume.studio import render_paper
+from jat.storage import applications_as_matches, archive_application, create_job_application_intent, link_job_application, save_resume_fill_profile, update_job_application_intent
+from jat.sync.cancellation import SyncCancellationToken
+from jat.sync.locking import SyncAlreadyRunning
 from .context import DashboardRequestContext
 
 POST_ROUTES = frozenset((
@@ -9,101 +44,38 @@ POST_ROUTES = frozenset((
 ))
 
 def handle_agent_post(self, route: str, context: DashboardRequestContext) -> bool:
-    ActiveApproval = context.resolve('ActiveApproval')
-    UUID = context.resolve('UUID')
-    ContextRevisionConflict = context.resolve('ContextRevisionConflict')
-    ConversationNotFound = context.resolve('ConversationNotFound')
-    ConversationStoreError = context.resolve('ConversationStoreError')
-    Path = context.resolve('Path')
-    PrivacyError = context.resolve('PrivacyError')
-    ResumeDocumentError = context.resolve('ResumeDocumentError')
-    ResumeLlmError = context.resolve('ResumeLlmError')
-    StateStoreError = context.resolve('StateStoreError')
-    SyncAlreadyRunning = context.resolve('SyncAlreadyRunning')
-    SyncCancellationToken = context.resolve('SyncCancellationToken')
-    SyncJobActiveError = context.resolve('SyncJobActiveError')
-    _audit_length_bucket = context.resolve('_audit_length_bucket')
-    _audit_model_label = context.resolve('_audit_model_label')
-    _intent_update_digest = context.resolve('_intent_update_digest')
-    _task_effect_flags = context.resolve('_task_effect_flags')
-    _validated_resume_fill_profile = context.resolve('_validated_resume_fill_profile')
-    active_v2_approvals = context.resolve('active_v2_approvals')
-    active_v2_conversations = context.resolve('active_v2_conversations')
-    active_v2_lock = context.resolve('active_v2_lock')
-    active_v2_tasks = context.resolve('active_v2_tasks')
-    agent_state_store = context.resolve('agent_state_store')
-    anonymize_text = context.resolve('anonymize_text')
-    anonymize_user_input = context.resolve('anonymize_user_input')
-    applications_as_matches = context.resolve('applications_as_matches')
-    archive_application = context.resolve('archive_application')
-    assert_model_request_safe = context.resolve('assert_model_request_safe')
-    asyncio = context.resolve('asyncio')
-    audit_agent_event = context.resolve('audit_agent_event')
-    base64 = context.resolve('base64')
-    binascii = context.resolve('binascii')
-    build_query_agent = context.resolve('build_query_agent')
-    captures_dir = context.resolve('captures_dir')
-    classify_error = context.resolve('classify_error')
-    category_payload = context.resolve('category_payload')
-    conversation_store = context.resolve('conversation_store')
-    create_job_application_intent = context.resolve('create_job_application_intent')
-    database_path = context.resolve('database_path')
-    default_catalog = context.resolve('default_catalog')
-    default_v2_conversation = context.resolve('default_v2_conversation')
-    datetime = context.resolve('datetime')
-    delete_skill = context.resolve('delete_skill')
-    demo_mode = context.resolve('demo_mode')
-    export_resume_document = context.resolve('export_resume_document')
-    generate_category_advice = context.resolve('generate_category_advice')
-    import_capture = context.resolve('import_capture')
-    import_manual_jd = context.resolve('import_manual_jd')
-    import_resume_document_full = context.resolve('import_resume_document_full')
-    integrate_saved_capture = context.resolve('integrate_saved_capture')
-    jd_categories_path = context.resolve('jd_categories_path')
-    job_catalog_path = context.resolve('job_catalog_path')
-    job_marks_path = context.resolve('job_marks_path')
-    json = context.resolve('json')
-    link_job_application = context.resolve('link_job_application')
-    list_skills = context.resolve('list_skills')
-    llm_config_path = context.resolve('llm_config_path')
-    load_llm_config = context.resolve('load_llm_config')
-    normalize_company_key = context.resolve('normalize_company_key')
-    parse_resume_profile = context.resolve('parse_resume_profile')
-    read_catalog = context.resolve('read_catalog')
-    read_dashboard_table = context.resolve('read_dashboard_table')
-    read_job_digests = context.resolve('read_job_digests')
-    regenerate_jd_categories = context.resolve('regenerate_jd_categories')
-    render_paper = context.resolve('render_paper')
-    run_sync_job = context.resolve('run_sync_job')
-    save_api_settings = context.resolve('save_api_settings')
-    save_resume_fill_profile = context.resolve('save_resume_fill_profile')
-    save_skill = context.resolve('save_skill')
-    sessions_path = context.resolve('sessions_path')
-    summary_to_payload = context.resolve('summary_to_payload')
-    sync_database = context.resolve('sync_database')
-    sync_job_store = context.resolve('sync_job_store')
-    sync_jobs = context.resolve('sync_jobs')
-    sync_jobs_lock = context.resolve('sync_jobs_lock')
-    sync_tencent_docs = context.resolve('sync_tencent_docs')
-    sync_tools = context.resolve('sync_tools')
-    sync_worker_cancellations = context.resolve('sync_worker_cancellations')
-    sync_workers_lock = context.resolve('sync_workers_lock')
-    sync_workers_started = context.resolve('sync_workers_started')
-    threading = context.resolve('threading')
-    time = context.resolve('time')
-    timedelta = context.resolve('timedelta')
-    timezone = context.resolve('timezone')
-    update_database_company_label = context.resolve('update_database_company_label')
-    update_favorite = context.resolve('update_favorite')
-    update_industry_mappings = context.resolve('update_industry_mappings')
-    update_job_application_intent = context.resolve('update_job_application_intent')
-    update_mark = context.resolve('update_mark')
-    urlparse = context.resolve('urlparse')
-    urlsplit = context.resolve('urlsplit')
-    uuid4 = context.resolve('uuid4')
-    uuid5 = context.resolve('uuid5')
-    replace = context.resolve('replace')
-
+    build_query_agent = context.build_query_agent
+    sync_database = context.sync_database
+    _audit_length_bucket = context._audit_length_bucket
+    _audit_model_label = context._audit_model_label
+    _intent_update_digest = context._intent_update_digest
+    _task_effect_flags = context._task_effect_flags
+    _validated_resume_fill_profile = context._validated_resume_fill_profile
+    active_v2_approvals = context.active_v2_approvals
+    active_v2_conversations = context.active_v2_conversations
+    active_v2_lock = context.active_v2_lock
+    active_v2_tasks = context.active_v2_tasks
+    agent_state_store = context.agent_state_store
+    audit_agent_event = context.audit_agent_event
+    captures_dir = context.captures_dir
+    conversation_store = context.conversation_store
+    database_path = context.database_path
+    default_v2_conversation = context.default_v2_conversation
+    demo_mode = context.demo_mode
+    integrate_saved_capture = context.integrate_saved_capture
+    jd_categories_path = context.jd_categories_path
+    job_catalog_path = context.job_catalog_path
+    job_marks_path = context.job_marks_path
+    llm_config_path = context.llm_config_path
+    read_dashboard_table = context.read_dashboard_table
+    run_sync_job = context.run_sync_job
+    sessions_path = context.sessions_path
+    sync_job_store = context.sync_job_store
+    sync_jobs = context.sync_jobs
+    sync_jobs_lock = context.sync_jobs_lock
+    sync_worker_cancellations = context.sync_worker_cancellations
+    sync_workers_lock = context.sync_workers_lock
+    sync_workers_started = context.sync_workers_started
     if route == "/api/agent/conversations":
         if not self._is_local_agent_request(require_json=True):
             self.close_connection = True
@@ -985,7 +957,7 @@ def handle_agent_post(self, route: str, context: DashboardRequestContext) -> boo
             recommendation_target_job_titles: tuple[str, ...] = ()
             target_category_id = payload.get("target_category_id")
             if isinstance(target_category_id, str) and target_category_id:
-                categories = context.resolve('read_categories')(database_path, jd_categories_path)
+                categories = read_categories(database_path, jd_categories_path)
                 target_category = next((item for item in categories
                                         if item.get("id") == target_category_id), None)
                 if target_category is not None:
@@ -1326,18 +1298,11 @@ GET_ROUTES = frozenset(('/api/agent/conversations',))
 GET_PREFIXES = ('/api/agent/sync-jobs/',)
 
 def handle_get(self, route: str, context: DashboardRequestContext) -> None:
-    ConversationNotFound = context.resolve('ConversationNotFound')
-    ConversationStoreError = context.resolve('ConversationStoreError')
-    StateStoreError = context.resolve('StateStoreError')
-    active_v2_approvals = context.resolve('active_v2_approvals')
-    active_v2_lock = context.resolve('active_v2_lock')
-    agent_state_store = context.resolve('agent_state_store')
-    conversation_store = context.resolve('conversation_store')
-    default_v2_conversation = context.resolve('default_v2_conversation')
-    parse_qs = context.resolve('parse_qs')
-    threading = context.resolve('threading')
-    urlparse = context.resolve('urlparse')
-
+    active_v2_approvals = context.active_v2_approvals
+    active_v2_lock = context.active_v2_lock
+    agent_state_store = context.agent_state_store
+    conversation_store = context.conversation_store
+    default_v2_conversation = context.default_v2_conversation
     if route == "/api/agent/conversations":
         if not self._is_local_agent_request():
             self._send_json(403, {"ok": False, "error": "local requests only"})
@@ -1404,12 +1369,7 @@ def handle_get(self, route: str, context: DashboardRequestContext) -> None:
 
 
 def handle_sync_job_get(self, route: str, context: DashboardRequestContext) -> None:
-    parse_qs = context.resolve('parse_qs')
-    re = context.resolve('re')
-    sync_job_store = context.resolve('sync_job_store')
-    sync_tools = context.resolve('sync_tools')
-    urlparse = context.resolve('urlparse')
-
+    sync_job_store = context.sync_job_store
     if route.startswith("/api/agent/sync-jobs/"):
         if not self._is_local_agent_request():
             self._send_json(403, {"ok": False, "error": "local requests only"})

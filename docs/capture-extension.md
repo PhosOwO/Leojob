@@ -10,6 +10,10 @@
 - 更新项目代码后，在扩展管理页刷新扩展。
 - 如更新时要求 Cookie 权限，请在 Chrome 提示中允许；否则扩展无法读取登录 Cookie。
 
+只有人工调整公司域名、别名、供应商或进度查询模式时，才需要在项目目录运行 `python scripts/generate_company_catalog.py`，将后端源目录生成到扩展数据目录。提交前可运行 `python scripts/generate_company_catalog.py --check` 检查生成文件是否过期，并将更新后的 JSON 与源文件一起提交。
+
+正常捕获只保存投递记录、会话或捕获规则，不会修改静态公司目录，因此成功捕获后不需要运行目录生成命令。
+
 ## 自动捕获投递进度
 
 - 在项目目录运行 `.\.venv\Scripts\job-application-tracker.exe start`，保持窗口运行。

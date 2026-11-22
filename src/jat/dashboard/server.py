@@ -20,6 +20,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
+from typing import Callable, cast
 from urllib.parse import parse_qs, urlparse, urlsplit
 from uuid import UUID, uuid4, uuid5
 
@@ -42,7 +43,7 @@ from jat.agent.retry_policy import classify_error
 from jat.capture.preview import preview_capture_directory
 from jat.capture.ingest import integrate_saved_capture
 from jat.dashboard.page import STATIC_DIR, demo_home_page, index_page
-from jat.dashboard.routes.context import DashboardRequestContext
+from jat.dashboard.routes.context import DashboardRequestContext, DashboardTable
 from jat.dashboard.routes.get import handle_get
 from jat.dashboard.routes.post import handle_post
 from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
@@ -251,7 +252,7 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
     except KeyboardInterrupt:
         print("\nDashboard stopped.")
     finally:
-        handler_type.close_agent_resources()
+        cast(Callable[[], None], getattr(handler_type, "close_agent_resources"))()
         server.server_close()
 
 
@@ -268,8 +269,8 @@ def _build_handler(
     job_marks_path: Path,
     demo_mode: bool = False,
 ) -> type[BaseHTTPRequestHandler]:
-    def read_dashboard_table() -> dict[str, object]:
-        return read_database_table(database_path, sessions_path)
+    def read_dashboard_table() -> DashboardTable:
+        return cast(DashboardTable, read_database_table(database_path, sessions_path))
 
     sync_jobs: dict[str, dict[str, object]] = {}
     sync_jobs_lock = threading.Lock()
@@ -320,12 +321,14 @@ def _build_handler(
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def _task_effect_flags(task: dict[str, object]) -> tuple[bool, bool]:
+        approvals = cast(list[object], task.get("approvals", []))
         approved_calls = {
             str(approval.get("call_id"))
-            for approval in task.get("approvals", [])
+            for approval in approvals
             if isinstance(approval, dict) and approval.get("status") == "approved"
         }
-        steps = [step for step in task.get("tool_steps", []) if isinstance(step, dict)]
+        tool_steps = cast(list[object], task.get("tool_steps", []))
+        steps = [step for step in tool_steps if isinstance(step, dict)]
         unknown = any(
             step.get("risk") == "side_effect" and str(step.get("call_id")) in approved_calls
             and step.get("state") in {"started", "failed"}
@@ -367,6 +370,8 @@ def _build_handler(
 
         def update_progress(completed: int, total: int, company: str) -> None:
             nonlocal last_completed_companies
+            if sync_job_store is None:
+                raise RuntimeError("同步任务存储尚未初始化。")
             actual_total = max(total, total_companies)
             last_completed_companies = max(0, min(completed, actual_total))
             stage = "official_query" if completed < actual_total else "database_write"
@@ -383,6 +388,8 @@ def _build_handler(
                         job["progress"] = {"completed": completed, "total": total, "company": company}
 
         try:
+            if sync_job_store is None:
+                raise RuntimeError("同步任务存储尚未初始化。")
             summary = sync_database(
                 database_path=database_path, sessions_path=sessions_path, captures_dir=captures_dir,
                 record_uuid=record_uuid,
@@ -425,13 +432,14 @@ def _build_handler(
                         })
         except Exception as exc:
             cancelled = bool(cancellation_token and cancellation_token.is_cancelled())
-            try:
-                sync_job_store.finish_job(
-                    store_job_id, "outcome_unknown" if cancelled else "failed",
-                    0, 1, "outcome_unknown" if cancelled else "tool",
-                )
-            except Exception:
-                pass
+            if sync_job_store is not None:
+                try:
+                    sync_job_store.finish_job(
+                        store_job_id, "outcome_unknown" if cancelled else "failed",
+                        0, 1, "outcome_unknown" if cancelled else "tool",
+                    )
+                except Exception:
+                    pass
             if dashboard_job_id is not None:
                 with sync_jobs_lock:
                     if dashboard_job_id in sync_jobs:
@@ -444,7 +452,42 @@ def _build_handler(
         finally:
             sync_worker_cancellations.pop(store_job_id, None)
 
-    request_context = DashboardRequestContext(locals(), globals())
+    request_context = DashboardRequestContext(
+        _audit_length_bucket=_audit_length_bucket,
+        _audit_model_label=_audit_model_label,
+        _intent_update_digest=_intent_update_digest,
+        _task_effect_flags=_task_effect_flags,
+        _validated_resume_fill_profile=_validated_resume_fill_profile,
+        active_v2_approvals=active_v2_approvals,
+        active_v2_conversations=active_v2_conversations,
+        active_v2_lock=active_v2_lock,
+        active_v2_tasks=active_v2_tasks,
+        agent_state_store=agent_state_store,
+        audit_agent_event=audit_agent_event,
+        build_query_agent=build_query_agent,
+        captures_dir=captures_dir,
+        conversation_store=conversation_store,
+        database_path=database_path,
+        default_v2_conversation=default_v2_conversation,
+        demo_mode=demo_mode,
+        integrate_saved_capture=integrate_saved_capture,
+        jd_categories_path=jd_categories_path,
+        job_catalog_path=job_catalog_path,
+        job_marks_path=job_marks_path,
+        llm_config_path=llm_config_path,
+        opportunities_path=opportunities_path,
+        opportunities_sheet=opportunities_sheet,
+        read_dashboard_table=read_dashboard_table,
+        run_sync_job=run_sync_job,
+        sessions_path=sessions_path,
+        sync_job_store=sync_job_store,
+        sync_database=sync_database,
+        sync_jobs=sync_jobs,
+        sync_jobs_lock=sync_jobs_lock,
+        sync_worker_cancellations=sync_worker_cancellations,
+        sync_workers_lock=sync_workers_lock,
+        sync_workers_started=sync_workers_started,
+    )
 
     class DashboardHandler(BaseHTTPRequestHandler):
         server_version = "JobApplicationTrackerDashboard/0.1"
@@ -579,7 +622,10 @@ def _build_handler(
             try:
                 host = urlsplit(f"//{self.headers.get('Host', '')}")
                 host_name = (host.hostname or "").lower()
-                if host_name not in allowed_hosts or host.port != self.server.server_address[1]:
+                server_port = getattr(self.server, "server_port", None)
+                if not isinstance(server_port, int):
+                    return False
+                if host_name not in allowed_hosts or host.port != server_port:
                     return False
                 origin_header = self.headers.get("Origin")
                 if origin_header:

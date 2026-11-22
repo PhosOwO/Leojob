@@ -1,16 +1,13 @@
 """GET route handling for the local dashboard HTTP API."""
 from __future__ import annotations
+from urllib.parse import parse_qs, urlparse
 
-from .context import DashboardRequestContext
+from jat.dashboard.page import demo_home_page, index_page
 from . import agent, applications, catalog, jd, resume, system
+from .context import DashboardRequestContext
 
 def handle_get(self, context: DashboardRequestContext) -> None:
-    demo_home_page = context.resolve('demo_home_page')
-    demo_mode = context.resolve('demo_mode')
-    index_page = context.resolve('index_page')
-    parse_qs = context.resolve('parse_qs')
-    urlparse = context.resolve('urlparse')
-
+    demo_mode = context.demo_mode
     route = urlparse(self.path).path
     if route != "/health" and not demo_mode and not self._is_local_request():
         self._send_json(403, {"ok": False, "error": "local requests only"})
@@ -89,4 +86,3 @@ def handle_get(self, context: DashboardRequestContext) -> None:
         system.handle_get(self, route, context)
         return
     self._send_json(404, {"ok": False, "error": "not found"})
-

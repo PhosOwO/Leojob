@@ -1,31 +1,27 @@
 """Resume domain POST routes."""
 from __future__ import annotations
 
+import base64
+import binascii
+import json
+from pathlib import Path
+
+from jat.resume.category_advice import generate_category_advice
+from jat.resume.documents import ResumeDocumentError, export_resume_document, import_resume_document_full
+from jat.resume.llm import ResumeLlmError
+from jat.resume.profile_parser import parse_resume_profile
+from jat.resume.skills import delete_skill, list_skills, save_skill
+from jat.resume.studio import render_paper
+from jat.storage import get_active_resume_fill_profile, migrate_legacy_internships, save_resume_fill_profile
 from .context import DashboardRequestContext
 
 ROUTES = frozenset(('/api/resume/category-advice', '/api/resume/export', '/api/resume/export-docx', '/api/resume/import', '/api/resume/preview', '/api/resume/profile/confirm', '/api/resume/profile/parse', '/api/resume/skills', '/api/resume/skills/delete'))
 
 def handle_post(self, route: str, context: DashboardRequestContext) -> None:
-    Path = context.resolve('Path')
-    ResumeDocumentError = context.resolve('ResumeDocumentError')
-    ResumeLlmError = context.resolve('ResumeLlmError')
-    _validated_resume_fill_profile = context.resolve('_validated_resume_fill_profile')
-    base64 = context.resolve('base64')
-    binascii = context.resolve('binascii')
-    database_path = context.resolve('database_path')
-    delete_skill = context.resolve('delete_skill')
-    export_resume_document = context.resolve('export_resume_document')
-    generate_category_advice = context.resolve('generate_category_advice')
-    import_resume_document_full = context.resolve('import_resume_document_full')
-    jd_categories_path = context.resolve('jd_categories_path')
-    json = context.resolve('json')
-    list_skills = context.resolve('list_skills')
-    llm_config_path = context.resolve('llm_config_path')
-    parse_resume_profile = context.resolve('parse_resume_profile')
-    render_paper = context.resolve('render_paper')
-    save_resume_fill_profile = context.resolve('save_resume_fill_profile')
-    save_skill = context.resolve('save_skill')
-
+    _validated_resume_fill_profile = context._validated_resume_fill_profile
+    database_path = context.database_path
+    jd_categories_path = context.jd_categories_path
+    llm_config_path = context.llm_config_path
     if route in {"/api/resume/profile/parse", "/api/resume/profile/confirm"}:
         if not self._is_local_agent_request(require_json=True):
             self.close_connection = True
@@ -246,13 +242,7 @@ GET_ROUTES = frozenset(('/api/resume/profile/active', '/api/resume/skills'))
 GET_PREFIXES = ()
 
 def handle_get(self, route: str, context: DashboardRequestContext) -> None:
-    Path = context.resolve('Path')
-    database_path = context.resolve('database_path')
-    get_active_resume_fill_profile = context.resolve('get_active_resume_fill_profile')
-    list_skills = context.resolve('list_skills')
-    migrate_legacy_internships = context.resolve('migrate_legacy_internships')
-    save_resume_fill_profile = context.resolve('save_resume_fill_profile')
-
+    database_path = context.database_path
     if route == "/api/resume/profile/active":
         if not self._is_local_agent_request():
             self._send_json(403, {"ok": False, "error": "local requests only"})
@@ -266,4 +256,3 @@ def handle_get(self, route: str, context: DashboardRequestContext) -> None:
     if route == "/api/resume/skills":
         self._send_json(200, {"ok": True, "skills": list_skills(Path("config/resume_skills"))})
         return
-

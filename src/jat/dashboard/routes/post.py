@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
-from .context import DashboardRequestContext
-from .agent import handle_agent_post
+from urllib.parse import urlparse
+
 from . import agent, applications, catalog, jd, resume, settings
+from .agent import handle_agent_post
+from .context import DashboardRequestContext
 
 def handle_post(self, context: DashboardRequestContext) -> None:
-    demo_mode = context.resolve('demo_mode')
-    urlparse = context.resolve('urlparse')
+    demo_mode = context.demo_mode
     route = urlparse(self.path).path
     if demo_mode:
         backend = self._get_demo_backend()

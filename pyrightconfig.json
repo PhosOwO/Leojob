@@ -1,0 +1,16 @@
+{
+  "include": [
+    "src/jat/dashboard/routes/context.py",
+    "src/jat/dashboard/server.py"
+  ],
+  "typeCheckingMode": "basic",
+  "pythonVersion": "3.11",
+  "venvPath": ".",
+  "venv": ".venv",
+  "executionEnvironments": [
+    {
+      "root": "src",
+      "extraPaths": ["src"]
+    }
+  ]
+}

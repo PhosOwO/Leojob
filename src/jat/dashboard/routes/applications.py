@@ -1,28 +1,28 @@
 """Applications domain POST routes."""
 from __future__ import annotations
 
+import threading
+from uuid import uuid4
+
+from jat.agent import sync_tools
+from jat.agent.sync_job_store import SyncJobActiveError
+from jat.dashboard.data import summary_to_payload, update_database_company_label
+from jat.storage import applications_as_matches, archive_application
+from jat.sync.cancellation import SyncCancellationToken
+from jat.sync.locking import SyncAlreadyRunning
 from .context import DashboardRequestContext
 
 ROUTES = frozenset(('/api/table/company', '/api/table/delete', '/api/table/integrate', '/api/table/query'))
 
 def handle_post(self, route: str, context: DashboardRequestContext) -> None:
-    SyncAlreadyRunning = context.resolve('SyncAlreadyRunning')
-    SyncJobActiveError = context.resolve('SyncJobActiveError')
-    applications_as_matches = context.resolve('applications_as_matches')
-    archive_application = context.resolve('archive_application')
-    captures_dir = context.resolve('captures_dir')
-    database_path = context.resolve('database_path')
-    integrate_saved_capture = context.resolve('integrate_saved_capture')
-    llm_config_path = context.resolve('llm_config_path')
-    read_dashboard_table = context.resolve('read_dashboard_table')
-    sessions_path = context.resolve('sessions_path')
-    summary_to_payload = context.resolve('summary_to_payload')
-    sync_database = context.resolve('sync_database')
-    sync_job_store = context.resolve('sync_job_store')
-    sync_tools = context.resolve('sync_tools')
-    update_database_company_label = context.resolve('update_database_company_label')
-    uuid4 = context.resolve('uuid4')
-
+    sync_database = context.sync_database
+    captures_dir = context.captures_dir
+    database_path = context.database_path
+    integrate_saved_capture = context.integrate_saved_capture
+    llm_config_path = context.llm_config_path
+    read_dashboard_table = context.read_dashboard_table
+    sessions_path = context.sessions_path
+    sync_job_store = context.sync_job_store
     if route == "/api/table/company":
         try:
             payload = self._read_json_body()
@@ -161,18 +161,12 @@ def handle_post(self, route: str, context: DashboardRequestContext) -> None:
 
 
 def handle_batch_sync(self, context: DashboardRequestContext) -> None:
-    SyncCancellationToken = context.resolve('SyncCancellationToken')
-    SyncJobActiveError = context.resolve('SyncJobActiveError')
-    database_path = context.resolve('database_path')
-    run_sync_job = context.resolve('run_sync_job')
-    sync_job_store = context.resolve('sync_job_store')
-    sync_jobs = context.resolve('sync_jobs')
-    sync_jobs_lock = context.resolve('sync_jobs_lock')
-    sync_tools = context.resolve('sync_tools')
-    sync_worker_cancellations = context.resolve('sync_worker_cancellations')
-    threading = context.resolve('threading')
-    uuid4 = context.resolve('uuid4')
-
+    database_path = context.database_path
+    run_sync_job = context.run_sync_job
+    sync_job_store = context.sync_job_store
+    sync_jobs = context.sync_jobs
+    sync_jobs_lock = context.sync_jobs_lock
+    sync_worker_cancellations = context.sync_worker_cancellations
     try:
         preview = sync_tools.build_batch_sync_preview(database_path)
         with sync_jobs_lock:
@@ -224,9 +218,8 @@ GET_ROUTES = frozenset(('/api/table',))
 GET_PREFIXES = ('/api/sync/jobs/',)
 
 def handle_get(self, route: str, context: DashboardRequestContext) -> None:
-    applications_as_matches = context.resolve('applications_as_matches')
-    database_path = context.resolve('database_path')
-    read_dashboard_table = context.resolve('read_dashboard_table')
+    database_path = context.database_path
+    read_dashboard_table = context.read_dashboard_table
 
     if route == "/api/table":
         self._send_json(
@@ -241,8 +234,8 @@ def handle_get(self, route: str, context: DashboardRequestContext) -> None:
 
 
 def handle_sync_job_get(self, route: str, context: DashboardRequestContext) -> None:
-    sync_jobs = context.resolve('sync_jobs')
-    sync_jobs_lock = context.resolve('sync_jobs_lock')
+    sync_jobs = context.sync_jobs
+    sync_jobs_lock = context.sync_jobs_lock
 
     if route.startswith("/api/sync/jobs/"):
         job_id = route.removeprefix("/api/sync/jobs/").strip()

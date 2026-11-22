@@ -1,19 +1,19 @@
 """System GET routes."""
 from __future__ import annotations
 
+from jat.capture.preview import preview_capture_directory
+from jat.dashboard.settings import read_api_settings
 from .context import DashboardRequestContext
 
 GET_ROUTES = frozenset(('/api/capture-preview', '/api/config', '/api/settings', '/health'))
 GET_PREFIXES = ()
 
 def handle_get(self, route: str, context: DashboardRequestContext) -> None:
-    captures_dir = context.resolve('captures_dir')
-    database_path = context.resolve('database_path')
-    job_catalog_path = context.resolve('job_catalog_path')
-    llm_config_path = context.resolve('llm_config_path')
-    preview_capture_directory = context.resolve('preview_capture_directory')
-    read_api_settings = context.resolve('read_api_settings')
-    read_dashboard_table = context.resolve('read_dashboard_table')
+    captures_dir = context.captures_dir
+    database_path = context.database_path
+    job_catalog_path = context.job_catalog_path
+    llm_config_path = context.llm_config_path
+    read_dashboard_table = context.read_dashboard_table
 
     if route == "/api/config":
         self._send_json(200, {"ok": True, "database": str(database_path.resolve())})
@@ -45,4 +45,3 @@ def handle_get(self, route: str, context: DashboardRequestContext) -> None:
     if route == "/health":
         self._send_json(200, {"ok": True, "protocol_version": 2, "database": str(database_path.resolve())})
         return
-

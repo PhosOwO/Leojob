@@ -1,27 +1,21 @@
 """Catalog domain POST routes."""
 from __future__ import annotations
 
+import time
+from urllib.parse import parse_qs, urlparse, urlsplit
+
+from jat.company import default_catalog, normalize_company_key
+from jat.dashboard.data import read_opportunities
+from jat.dashboard.job_catalog import import_capture, read_catalog, sync_tencent_docs, update_favorite, update_industry_mappings, update_mark
+from jat.storage import application_change_event_cursor, application_change_events_after, create_job_application_intent, job_application_companies, job_application_links, job_intent_states, link_job_application, update_job_application_intent
 from .context import DashboardRequestContext
 
 ROUTES = frozenset(('/api/job-catalog/applied', '/api/job-catalog/favorite', '/api/job-catalog/import', '/api/job-catalog/industry-mappings', '/api/job-catalog/intents', '/api/job-catalog/intents/update', '/api/job-catalog/mark', '/api/job-catalog/sync'))
 
 def handle_post(self, route: str, context: DashboardRequestContext) -> None:
-    create_job_application_intent = context.resolve('create_job_application_intent')
-    database_path = context.resolve('database_path')
-    default_catalog = context.resolve('default_catalog')
-    import_capture = context.resolve('import_capture')
-    job_catalog_path = context.resolve('job_catalog_path')
-    job_marks_path = context.resolve('job_marks_path')
-    link_job_application = context.resolve('link_job_application')
-    normalize_company_key = context.resolve('normalize_company_key')
-    read_catalog = context.resolve('read_catalog')
-    sync_tencent_docs = context.resolve('sync_tencent_docs')
-    update_favorite = context.resolve('update_favorite')
-    update_industry_mappings = context.resolve('update_industry_mappings')
-    update_job_application_intent = context.resolve('update_job_application_intent')
-    update_mark = context.resolve('update_mark')
-    urlsplit = context.resolve('urlsplit')
-
+    database_path = context.database_path
+    job_catalog_path = context.job_catalog_path
+    job_marks_path = context.job_marks_path
     if route == "/api/job-catalog/sync":
         try:
             result = sync_tencent_docs(job_catalog_path, job_catalog_path.parent / "job_catalog.toml")
@@ -138,22 +132,11 @@ GET_ROUTES = frozenset(('/api/job-catalog', '/api/job-catalog/events', '/api/opp
 GET_PREFIXES = ()
 
 def handle_get(self, route: str, context: DashboardRequestContext) -> None:
-    application_change_event_cursor = context.resolve('application_change_event_cursor')
-    application_change_events_after = context.resolve('application_change_events_after')
-    database_path = context.resolve('database_path')
-    job_application_companies = context.resolve('job_application_companies')
-    job_application_links = context.resolve('job_application_links')
-    job_catalog_path = context.resolve('job_catalog_path')
-    job_intent_states = context.resolve('job_intent_states')
-    job_marks_path = context.resolve('job_marks_path')
-    opportunities_path = context.resolve('opportunities_path')
-    opportunities_sheet = context.resolve('opportunities_sheet')
-    parse_qs = context.resolve('parse_qs')
-    read_catalog = context.resolve('read_catalog')
-    read_opportunities = context.resolve('read_opportunities')
-    time = context.resolve('time')
-    urlparse = context.resolve('urlparse')
-
+    database_path = context.database_path
+    job_catalog_path = context.job_catalog_path
+    job_marks_path = context.job_marks_path
+    opportunities_path = context.opportunities_path
+    opportunities_sheet = context.opportunities_sheet
     if route == "/api/opportunities":
         self._send_json(
             200,
@@ -216,4 +199,3 @@ def handle_get(self, route: str, context: DashboardRequestContext) -> None:
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
         return
-
