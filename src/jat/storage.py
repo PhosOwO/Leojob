@@ -24,6 +24,16 @@ APPLICATION_COLUMNS = [
 ]
 
 
+# Bump this value when adding a new schema migration and add its upgrade path
+# in _initialize_database. Existing databases have user_version=0.
+_DATABASE_SCHEMA_VERSION = 1
+_MARKER_BACKED_MIGRATION_KEYS = (
+    "company_display_preferences_v1",
+    "application_identity_registry_v1",
+    "capture_extra_data_minimal_v1",
+)
+
+
 def _create_company_identity_schema(connection: sqlite3.Connection) -> None:
     connection.execute(
         """CREATE TABLE IF NOT EXISTS companies (
@@ -195,6 +205,69 @@ def connect_database(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        _initialize_database(connection)
+    except Exception:
+        connection.rollback()
+        connection.close()
+        raise
+    return connection
+
+
+def _initialize_database(connection: sqlite3.Connection) -> None:
+    """Apply schema setup and legacy migrations once per database version."""
+    version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if version > _DATABASE_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema version {version} is newer than supported version "
+            f"{_DATABASE_SCHEMA_VERSION}"
+        )
+    if version == _DATABASE_SCHEMA_VERSION:
+        if _pending_marker_backed_migrations(connection):
+            connection.execute("BEGIN IMMEDIATE")
+            _apply_pending_marker_backed_migrations(connection)
+            connection.commit()
+        return
+
+    # Acquire the write lock, then recheck the version so concurrent first
+    # connections cannot both run the one-time data migrations.
+    connection.execute("BEGIN IMMEDIATE")
+    version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if version > _DATABASE_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema version {version} is newer than supported version "
+            f"{_DATABASE_SCHEMA_VERSION}"
+        )
+    if version < _DATABASE_SCHEMA_VERSION:
+        _initialize_database_v1(connection)
+        connection.execute(f"PRAGMA user_version = {_DATABASE_SCHEMA_VERSION}")
+    else:
+        _apply_pending_marker_backed_migrations(connection)
+    connection.commit()
+
+
+def _pending_marker_backed_migrations(connection: sqlite3.Connection) -> set[str]:
+    rows = connection.execute(
+        "SELECT key FROM app_metadata WHERE key IN (?, ?, ?)",
+        _MARKER_BACKED_MIGRATION_KEYS,
+    ).fetchall()
+    present = {str(row[0]) for row in rows}
+    return set(_MARKER_BACKED_MIGRATION_KEYS) - present
+
+
+def _apply_pending_marker_backed_migrations(connection: sqlite3.Connection) -> None:
+    """Run only marker-backed data migrations whose completion marker is absent."""
+    pending = _pending_marker_backed_migrations(connection)
+    if "company_display_preferences_v1" in pending:
+        _migrate_company_display_preferences(connection)
+    if "application_identity_registry_v1" in pending:
+        _migrate_application_identity(connection)
+    if "capture_extra_data_minimal_v1" in pending:
+        _migrate_capture_extra_data_v1(connection)
+
+
+def _initialize_database_v1(connection: sqlite3.Connection) -> None:
+    """Create the current schema and migrate databases without a schema version."""
     _create_company_identity_schema(connection)
     connection.execute(
         """CREATE TABLE IF NOT EXISTS applications (
@@ -272,22 +345,26 @@ def connect_database(path: Path) -> sqlite3.Connection:
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"""
     )
-    connection.executescript(
+    connection.execute(
         """CREATE TRIGGER IF NOT EXISTS applications_changed_insert
             AFTER INSERT ON applications BEGIN
                 INSERT INTO application_change_events(created_at) VALUES(datetime('now'));
                 DELETE FROM application_change_events WHERE id <= (SELECT MAX(id)-5000 FROM application_change_events);
-            END;
-        CREATE TRIGGER IF NOT EXISTS applications_changed_update
+            END"""
+    )
+    connection.execute(
+        """CREATE TRIGGER IF NOT EXISTS applications_changed_update
             AFTER UPDATE ON applications BEGIN
                 INSERT INTO application_change_events(created_at) VALUES(datetime('now'));
                 DELETE FROM application_change_events WHERE id <= (SELECT MAX(id)-5000 FROM application_change_events);
-            END;
-        CREATE TRIGGER IF NOT EXISTS applications_changed_delete
+            END"""
+    )
+    connection.execute(
+        """CREATE TRIGGER IF NOT EXISTS applications_changed_delete
             AFTER DELETE ON applications BEGIN
                 INSERT INTO application_change_events(created_at) VALUES(datetime('now'));
                 DELETE FROM application_change_events WHERE id <= (SELECT MAX(id)-5000 FROM application_change_events);
-            END;"""
+            END"""
     )
     connection.execute(
         """CREATE TABLE IF NOT EXISTS archived_applications (
@@ -315,8 +392,6 @@ def connect_database(path: Path) -> sqlite3.Connection:
     # A company can have several simultaneous applications for the same title.
     # Keep the title index non-unique; identity is source_id when available.
     connection.execute("DROP INDEX IF EXISTS idx_applications_one_current_per_company_title")
-    connection.commit()
-    return connection
 
 
 def _migrate_application_identity(connection: sqlite3.Connection) -> None:
@@ -343,6 +418,12 @@ def _migrate_application_identity(connection: sqlite3.Connection) -> None:
     ):
         if name not in archived_columns:
             connection.execute(f"ALTER TABLE archived_applications ADD COLUMN {name} {definition}")
+
+    migrated = connection.execute(
+        "SELECT 1 FROM app_metadata WHERE key='application_identity_registry_v1'"
+    ).fetchone()
+    if migrated:
+        return
 
     # Backfill durable company identities and normalized capture identity fields.
     for row in connection.execute("SELECT * FROM applications").fetchall():
@@ -382,13 +463,6 @@ def _migrate_application_identity(connection: sqlite3.Connection) -> None:
             (company_uuid, system, source_id or None, fingerprint or None, row["record_uuid"],
              source_id or None, fingerprint or None),
         )
-
-    migrated = connection.execute(
-        "SELECT value FROM app_metadata WHERE key='application_identity_registry_v1'"
-    ).fetchone()
-    if migrated:
-        return
-
     claims: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
     for row in connection.execute("SELECT * FROM applications").fetchall():
         for kind, value in (("source_id", row["source_application_id"]), ("fingerprint", row["source_fingerprint"])):

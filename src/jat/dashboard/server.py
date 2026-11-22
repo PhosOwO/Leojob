@@ -266,11 +266,7 @@ def _build_handler(
     demo_mode: bool = False,
 ) -> type[BaseHTTPRequestHandler]:
     def read_dashboard_table() -> dict[str, object]:
-        return read_database_table(
-            database_path, sessions_path,
-            opportunity_catalog_path=job_catalog_path,
-            llm_config_path=llm_config_path,
-        )
+        return read_database_table(database_path, sessions_path)
 
     sync_jobs: dict[str, dict[str, object]] = {}
     sync_jobs_lock = threading.Lock()
@@ -387,7 +383,6 @@ def _build_handler(
             summary = sync_database(
                 database_path=database_path, sessions_path=sessions_path, captures_dir=captures_dir,
                 record_uuid=record_uuid,
-                opportunity_catalog_path=job_catalog_path, llm_config_path=llm_config_path,
                 progress_callback=update_progress,
                 cancellation_token=cancellation_token,
             )
@@ -2227,8 +2222,6 @@ def _build_handler(
                         sessions_path=sessions_path,
                         captures_dir=captures_dir,
                         record_uuid=record_uuid,
-                        opportunity_catalog_path=job_catalog_path,
-                        llm_config_path=llm_config_path,
                     )
                     failure_count = len(summary.failure_details or []) + int(getattr(summary, "database_write_failures", 0) or 0)
                     sync_job_store.update_progress(

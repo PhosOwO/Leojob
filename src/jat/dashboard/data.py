@@ -19,7 +19,7 @@ from jat.company.display_name import (
 from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
 from jat.resume.llm import load_llm_config
-from jat.sync import SyncSummary, sync_workbook
+from jat.sync import SyncSummary
 from jat.sync.cancellation import SyncCancellationToken
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.jd.categories import category_payload, read_jd_categories
@@ -27,7 +27,7 @@ from jat.core.models import ExcelColumns
 from jat.progress import build_default_registry
 from jat.resume.job_digest import read_job_digests
 from jat.storage import (
-    company_uuid_for_key, database_session, export_workbook, list_applications,
+    company_uuid_for_key, database_session, list_applications,
     reconcile_invalid_capture_titles,
 )
 from jat.capture.title_validation import is_valid_job_title
@@ -35,14 +35,7 @@ from jat.capture.title_validation import is_valid_job_title
 def read_database_table(
     database_path: Path,
     sessions_path: Path | None = None,
-    *,
-    opportunity_catalog_path: Path | None = None,
-    llm_config_path: Path | None = None,
 ) -> dict[str, object]:
-    reconcile_invalid_capture_titles(database_path)
-    _resolve_company_display_names(
-        database_path, opportunity_catalog_path=opportunity_catalog_path, llm_config_path=llm_config_path,
-    )
     all_records = list_applications(database_path)
     records = _latest_application_per_company(all_records)
     headers = ["公司", "岗位", "官网进度", "上次查询", "同步状态"]
@@ -143,7 +136,7 @@ def _resolve_company_display_names(
     *,
     opportunity_catalog_path: Path | None,
     llm_config_path: Path | None,
-) -> None:
+) -> int:
     names = opportunity_company_names(opportunity_catalog_path)
     try:
         llm_config = load_llm_config(llm_config_path)
@@ -183,8 +176,9 @@ def _resolve_company_display_names(
             hashes[company_uuid] = context_hash
 
     if not pending:
-        return
+        return 0
     suggestions = suggest_company_display_names(pending, names, config_path=llm_config_path)
+    resolved = 0
     with database_session(database_path) as connection:
         now = datetime.now().isoformat(timespec="seconds")
         for company in pending:
@@ -198,6 +192,27 @@ def _resolve_company_display_names(
                 (label, source, hashes[company_uuid], now, company_uuid),
             )
             connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (label, company_uuid))
+            resolved += 1
+    return resolved
+
+
+def maintain_application_data(
+    database_path: Path,
+    *,
+    opportunity_catalog_path: Path | None = None,
+    llm_config_path: Path | None = None,
+) -> dict[str, int]:
+    """Run explicit repairs and company-name inference outside read paths."""
+    reconciled_titles = reconcile_invalid_capture_titles(database_path)
+    resolved_names = _resolve_company_display_names(
+        database_path,
+        opportunity_catalog_path=opportunity_catalog_path,
+        llm_config_path=llm_config_path,
+    )
+    return {
+        "invalid_titles_reconciled": reconciled_titles,
+        "company_names_resolved": resolved_names,
+    }
 
 
 def _display_official_progress(value: object) -> str:
@@ -210,126 +225,113 @@ def _display_official_progress(value: object) -> str:
 def _sync_database_unlocked(
     *, database_path: Path, sessions_path: Path, captures_dir: Path,
     record_uuid: str | None = None, dry_run: bool = False,
-    opportunity_catalog_path: Path | None = None, llm_config_path: Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancellation_token: SyncCancellationToken | None = None,
 ) -> SyncSummary:
-    from tempfile import TemporaryDirectory
     from dataclasses import replace
     from jat.executor import operation, record_exception, record_step, stage
     from jat.executor.diagnostics.store import default_directory
-    _resolve_company_display_names(
-        database_path, opportunity_catalog_path=opportunity_catalog_path, llm_config_path=llm_config_path,
-    )
+    from jat.sync.records import records_from_database, sync_records
+
     with operation(feature="sync", name="official_sync", directory=default_directory(captures_dir.parent)) as run:
-        with TemporaryDirectory(prefix="jat-db-sync-") as temp:
-            temporary_workbook = Path(temp) / "applications.xlsx"
-            export_workbook(database_path, temporary_workbook)
-            with stage("query_configuration"):
-                sessions = load_session_configs(sessions_path)
-            summary = sync_workbook(
-                temporary_workbook, sheet_name=None, registry=build_default_registry(),
-                sessions=sessions, columns=ExcelColumns(), captures_dir=captures_dir,
-                active_query=True, record_uuid=record_uuid, dry_run=dry_run,
-                progress_callback=progress_callback,
-                cancellation_token=cancellation_token,
+        with stage("query_configuration"):
+            sessions = load_session_configs(sessions_path)
+        source_records = list_applications(database_path)
+        records = records_from_database(source_records)
+        sync_columns = ExcelColumns()
+        summary, records = sync_records(
+            records, registry=build_default_registry(), sessions=sessions,
+            columns=ExcelColumns(), captures_dir=captures_dir, active_query=True,
+            record_uuid=record_uuid, dry_run=dry_run, progress_callback=progress_callback,
+            cancellation_token=cancellation_token,
+        )
+        if summary.cancelled or dry_run:
+            return replace(
+                summary, workbook_path=database_path, diagnostics_id=run.id,
+                diagnostics_status=run.status, diagnostics_saved=run.saved,
             )
-            workbook = load_workbook(temporary_workbook, data_only=True, read_only=True)
-            sheet = workbook.active
-            header = [str(cell or "").strip() for cell in next(sheet.iter_rows(values_only=True))]
-            index = {name: header.index(name) for name in header if name}
-            if summary.cancelled:
-                workbook.close()
-                return replace(
-                    summary, workbook_path=database_path, diagnostics_id=run.id,
-                    diagnostics_status=run.status, diagnostics_saved=run.saved,
-                )
-            if dry_run:
-                workbook.close()
-                return replace(summary, workbook_path=database_path, diagnostics_id=run.id, diagnostics_status=run.status, diagnostics_saved=run.saved)
-            database_rows_written = 0
-            database_row_failures = 0
-            database_write_failures = 0
-            site_company_uuids = {
-                key: company_uuid_for_key(database_path, key)
-                for key in (summary.site_statuses or {})
-            }
-            try:
-                with stage("database_write"):
-                    with database_session(database_path) as connection:
-                        for values in sheet.iter_rows(min_row=2, values_only=True):
-                            row_id = str(values[index["__row_uuid"]] or "")
-                            if not row_id:
-                                continue
-                            company = str(values[index["公司"]] or "")
-                            company_key = str(values[index["__company_key"]] or "") if "__company_key" in index else ""
-                            title = str(values[index["岗位"]] or "") if "岗位" in index else ""
-                            raw_status = values[index["官网进度"]] if "官网进度" in index else None
-                            synced_at = values[index["上次同步"]] if "上次同步" in index else None
-                            status = values[index["同步状态"]] if "同步状态" in index else None
-                            try:
-                                connection.execute("SAVEPOINT jat_record_write")
-                                cursor = connection.execute(
-                                    "UPDATE applications SET company=?,job_title=?,official_progress=COALESCE(?,official_progress),last_queried_at=COALESCE(?,last_queried_at),sync_status=COALESCE(?,sync_status),updated_at=datetime('now') WHERE record_uuid=?",
-                                    (company, title, raw_status, synced_at, status, row_id),
+
+        database_rows_written = 0
+        database_row_failures = 0
+        database_write_failures = 0
+        site_company_uuids = {
+            key: company_uuid_for_key(database_path, key)
+            for key in (summary.site_statuses or {})
+        }
+        try:
+            with stage("database_write"):
+                with database_session(database_path) as connection:
+                    for record in records:
+                        row_id = str(record.get("__row_uuid") or "")
+                        if not row_id:
+                            continue
+                        company = str(record.get(sync_columns.company) or "")
+                        company_key = str(record.get("__company_key") or "")
+                        title = str(record.get(sync_columns.job_title) or "")
+                        raw_status = record.get(sync_columns.raw_status)
+                        synced_at = record.get(sync_columns.last_synced_at)
+                        status = record.get(sync_columns.sync_status)
+                        try:
+                            connection.execute("SAVEPOINT jat_record_write")
+                            cursor = connection.execute(
+                                "UPDATE applications SET company=?,job_title=?,official_progress=COALESCE(?,official_progress),last_queried_at=COALESCE(?,last_queried_at),sync_status=COALESCE(?,sync_status),updated_at=datetime('now') WHERE record_uuid=?",
+                                (company, title, raw_status, synced_at, status, row_id),
+                            )
+                            if cursor.rowcount != 1:
+                                raise ValueError("Application record disappeared during sync")
+                            company_row = connection.execute(
+                                "SELECT company_uuid FROM applications WHERE record_uuid=?", (row_id,),
+                            ).fetchone()
+                            if company_row and company_row[0]:
+                                connection.execute(
+                                    "UPDATE companies SET display_name=CASE WHEN user_display_name IS NOT NULL THEN user_display_name ELSE ? END,updated_at=datetime('now') WHERE company_uuid=?",
+                                    (company, company_row[0]),
                                 )
-                                if cursor.rowcount != 1:
-                                    raise ValueError("投递记录在同步期间已不存在")
-                                company_row = connection.execute(
-                                    "SELECT company_uuid FROM applications WHERE record_uuid=?", (row_id,),
+                                company_display = connection.execute(
+                                    "SELECT display_name FROM companies WHERE company_uuid=?", (company_row[0],),
                                 ).fetchone()
-                                if company_row and company_row[0]:
-                                    connection.execute(
-                                        "UPDATE companies SET display_name=CASE WHEN user_display_name IS NOT NULL THEN user_display_name ELSE ? END,updated_at=datetime('now') WHERE company_uuid=?",
-                                        (company, company_row[0]),
-                                    )
-                                    company_display = connection.execute(
-                                        "SELECT display_name FROM companies WHERE company_uuid=?", (company_row[0],),
-                                    ).fetchone()
-                                    connection.execute(
-                                        "UPDATE applications SET company=? WHERE company_uuid=?",
-                                        (str(company_display[0]) if company_display else company, company_row[0]),
-                                    )
-                                database_rows_written += cursor.rowcount
-                                connection.execute("RELEASE SAVEPOINT jat_record_write")
-                            except Exception as exc:
-                                database_row_failures += 1
-                                database_write_failures += 1
-                                try:
-                                    connection.execute("ROLLBACK TO SAVEPOINT jat_record_write")
-                                except Exception:
-                                    pass
-                                try:
-                                    connection.execute("RELEASE SAVEPOINT jat_record_write")
-                                except Exception:
-                                    pass
-                                record_exception(
-                                    exc, issue=SYNC_ISSUES["WRITE_FAILED"],
-                                    company=company_key, record_uuid=row_id,
+                                connection.execute(
+                                    "UPDATE applications SET company=? WHERE company_uuid=?",
+                                    (str(company_display[0]) if company_display else company, company_row[0]),
                                 )
-                                run.failed += 1
-                        for key, site in (summary.site_statuses or {}).items():
+                            database_rows_written += cursor.rowcount
+                            connection.execute("RELEASE SAVEPOINT jat_record_write")
+                        except Exception as exc:
+                            database_row_failures += 1
+                            database_write_failures += 1
                             try:
-                                connection.execute("SAVEPOINT jat_site_status_write")
-                                cursor = connection.execute(
-                                    "UPDATE applications SET sync_status=?,last_queried_at=COALESCE(?,last_queried_at),updated_at=datetime('now') WHERE company_uuid=?",
-                                    (site.get("status"), site.get("queried_at") or None, site_company_uuids[key]),
-                                )
-                                if cursor.rowcount == 0:
-                                    raise ValueError("没有找到可更新的公司记录")
-                                database_rows_written += cursor.rowcount
-                                connection.execute("RELEASE SAVEPOINT jat_site_status_write")
-                            except Exception as exc:
-                                database_write_failures += 1
-                                connection.execute("ROLLBACK TO SAVEPOINT jat_site_status_write")
-                                connection.execute("RELEASE SAVEPOINT jat_site_status_write")
-                                record_exception(exc, issue=SYNC_ISSUES["SITE_STATUS_WRITE_FAILED"], company=key)
-                                run.failed += 1
-                        record_step("SQLite 更新完成", evidence={"rows_updated": summary.rows_updated})
-            except BaseException:
-                workbook.close()
-                raise
-            workbook.close()
+                                connection.execute("ROLLBACK TO SAVEPOINT jat_record_write")
+                            except Exception:
+                                pass
+                            try:
+                                connection.execute("RELEASE SAVEPOINT jat_record_write")
+                            except Exception:
+                                pass
+                            record_exception(
+                                exc, issue=SYNC_ISSUES["WRITE_FAILED"],
+                                company=company_key, record_uuid=row_id,
+                            )
+                            run.failed += 1
+                    for key, site in (summary.site_statuses or {}).items():
+                        try:
+                            connection.execute("SAVEPOINT jat_site_status_write")
+                            cursor = connection.execute(
+                                "UPDATE applications SET sync_status=?,last_queried_at=COALESCE(?,last_queried_at),updated_at=datetime('now') WHERE company_uuid=?",
+                                (site.get("status"), site.get("queried_at") or None, site_company_uuids[key]),
+                            )
+                            if cursor.rowcount == 0:
+                                raise ValueError("No application record found for company status update")
+                            database_rows_written += cursor.rowcount
+                            connection.execute("RELEASE SAVEPOINT jat_site_status_write")
+                        except Exception as exc:
+                            database_write_failures += 1
+                            connection.execute("ROLLBACK TO SAVEPOINT jat_site_status_write")
+                            connection.execute("RELEASE SAVEPOINT jat_site_status_write")
+                            record_exception(exc, issue=SYNC_ISSUES["SITE_STATUS_WRITE_FAILED"], company=key)
+                            run.failed += 1
+                    record_step("SQLite update completed", evidence={"rows_updated": summary.rows_updated})
+        except BaseException:
+            raise
         run.completed = database_rows_written
     return replace(
         summary, workbook_path=database_path,
@@ -342,7 +344,6 @@ def _sync_database_unlocked(
 def sync_database(
     *, database_path: Path, sessions_path: Path, captures_dir: Path,
     record_uuid: str | None = None, dry_run: bool = False,
-    opportunity_catalog_path: Path | None = None, llm_config_path: Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancellation_token: SyncCancellationToken | None = None,
 ) -> SyncSummary:
@@ -358,8 +359,6 @@ def sync_database(
             captures_dir=captures_dir,
             record_uuid=record_uuid,
             dry_run=dry_run,
-            opportunity_catalog_path=opportunity_catalog_path,
-            llm_config_path=llm_config_path,
             progress_callback=progress_callback,
             cancellation_token=cancellation_token,
         )

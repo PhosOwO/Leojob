@@ -25,6 +25,7 @@ from jat.capture.diagnostics import ISSUES as CAPTURE_ISSUES, display_status
 from jat.progress.diagnostics import ISSUES as PROGRESS_ISSUES, query_exception
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
 from jat.sync.cancellation import SyncCancellationToken, SyncRequestCancelled
+from jat.sync.records import RecordTable, SyncRecord
 
 
 ROW_UUID_COLUMN = "__row_uuid"
@@ -93,11 +94,67 @@ def sync_workbook(
             sheet = workbook[sheet_name] if sheet_name else workbook.active
         except Exception as exc:
             raise DiagnosticError(SYNC_ISSUES["WORKBOOK_INVALID"], {"exception_type": type(exc).__name__}) from exc
+    return _sync_sheet(
+        workbook_path=workbook_path, workbook=workbook, sheet=sheet,
+        registry=registry, sessions=sessions, columns=columns, captures_dir=captures_dir,
+        builtin_rules_path=builtin_rules_path, dry_run=dry_run, active_query=active_query,
+        record_uuid=record_uuid, progress_callback=progress_callback,
+        cancellation_token=cancellation_token, save_workbook=True,
+    )
+
+
+def _sync_sheet(
+    *, workbook_path: Path, workbook: Workbook, sheet: Worksheet, registry: AdapterRegistry,
+    sessions: dict[str, SessionConfig], columns: ExcelColumns, captures_dir: Path | None,
+    builtin_rules_path: Path | None, dry_run: bool, active_query: bool,
+    record_uuid: str | None, progress_callback: Callable[[int, int, str], None] | None,
+    cancellation_token: SyncCancellationToken | None, save_workbook: bool,
+) -> SyncSummary:
     header = _read_header(sheet)
     _remove_column_if_present(sheet, header, "当前进度")
     header = _read_header(sheet)
     _ensure_columns(sheet, header, columns)
+    header = _read_header(sheet)
+    # The Excel adapter owns conversion in and out. The shared algorithm below
+    # receives mutable records and has no openpyxl file operations.
+    records = [
+        SyncRecord({name: sheet.cell(row=row, column=column).value for name, column in header.items()})
+        for row in range(2, sheet.max_row + 1)
+    ]
+    table_headers = [sheet.cell(row=1, column=column).value for column in range(1, sheet.max_column + 1)]
+    table = RecordTable(records, table_headers)
+    summary = _sync_record_items(
+        table=table, workbook_path=workbook_path, registry=registry, sessions=sessions,
+        columns=columns, captures_dir=captures_dir, builtin_rules_path=builtin_rules_path,
+        dry_run=dry_run, active_query=active_query, record_uuid=record_uuid,
+        progress_callback=progress_callback, cancellation_token=cancellation_token,
+    )
+    if summary.cancelled:
+        return summary
+    for row, record in enumerate(records, start=2):
+        for name, column in header.items():
+            sheet.cell(row=row, column=column).value = record.get(name)
+    if not dry_run and save_workbook:
+        workbook_path.parent.mkdir(parents=True, exist_ok=True)
+        with stage("workbook_write"):
+            try:
+                workbook.save(workbook_path)
+            except OSError as exc:
+                raise DiagnosticError(SYNC_ISSUES["FILE_ACCESS_DENIED" if isinstance(exc, PermissionError) else "WRITE_FAILED"]) from exc
+            record_step("台账保存完成", evidence={"rows_updated": summary.rows_updated})
+    else:
+        record_stage("workbook_write", "skipped")
+    return summary
 
+
+def _sync_record_items(
+    *, table: RecordTable, workbook_path: Path | None, registry: AdapterRegistry,
+    sessions: dict[str, SessionConfig], columns: ExcelColumns, captures_dir: Path | None,
+    builtin_rules_path: Path | None, dry_run: bool, active_query: bool,
+    record_uuid: str | None, progress_callback: Callable[[int, int, str], None] | None,
+    cancellation_token: SyncCancellationToken | None,
+) -> SyncSummary:
+    sheet = table
     header = _read_header(sheet)
     company_col = _require_column(header, columns.company)
     job_col = header.get(columns.job_title)
@@ -140,7 +197,7 @@ def sync_workbook(
         )
         if cancellation_token and cancellation_token.is_cancelled():
             return SyncSummary(
-                workbook_path=workbook_path, sheet_name=sheet.title,
+                workbook_path=workbook_path or Path(), sheet_name=sheet.title,
                 rows_seen=max(sheet.max_row - 1, 0), rows_updated=0,
                 messages=[], dry_run=dry_run, site_statuses=site_statuses,
                 failure_details=failure_details, cancelled=True,
@@ -400,19 +457,8 @@ def sync_workbook(
             source = "capture_fallback" if resolved_company in capture_backed_companies else "official" if active_query else "configured"
             record_step("记录已更新", evidence={"source": source})
 
-    if not dry_run:
-        workbook_path.parent.mkdir(parents=True, exist_ok=True)
-        with stage("workbook_write"):
-            try:
-                workbook.save(workbook_path)
-            except OSError as exc:
-                raise DiagnosticError(SYNC_ISSUES["FILE_ACCESS_DENIED" if isinstance(exc, PermissionError) else "WRITE_FAILED"]) from exc
-            record_step("台账保存完成", evidence={"rows_updated": rows_updated})
-    else:
-        record_stage("workbook_write", "skipped")
-
     return SyncSummary(
-        workbook_path=workbook_path,
+        workbook_path=workbook_path or Path(),
         sheet_name=sheet.title,
         rows_seen=max(sheet.max_row - 1, 0),
         rows_updated=rows_updated,

@@ -4,13 +4,13 @@ import json
 import sqlite3
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 from jat.dashboard import data as dashboard_data
 from jat.dashboard.page import html_page
 from jat.core.models import RawApplication
-from jat.storage import connect_database, database_session, list_applications, upsert_capture_applications
+from jat.storage import company_uuid_for_key, connect_database, database_session, list_applications, upsert_capture_applications
 from jat.sync.workbook import SyncSummary, _query_status_for_issue
+from jat.sync import records as sync_records_module
+from jat.sync import workbook as sync_workbook_module
 from jat.progress.site_status import UI_STATUS
 
 
@@ -91,23 +91,18 @@ def test_sync_database_records_original_row_write_error_and_continues(tmp_path: 
     finally:
         connection.close()
 
-    def fake_sync_workbook(workbook_path: Path, **_kwargs) -> SyncSummary:
-        workbook = load_workbook(workbook_path)
-        sheet = workbook.active
-        header = {cell.value: cell.column for cell in sheet[1]}
-        sheet.cell(2, header["公司"], "更新后展示甲")
-        sheet.cell(2, header["岗位"], "更新后岗位甲")
-        sheet.cell(2, header["官网进度"], "新进度甲")
-        sheet.cell(2, header["同步状态"], "已同步")
-        sheet.cell(3, header["公司"], "更新后展示乙")
-        sheet.cell(3, header["岗位"], "更新后岗位乙")
-        sheet.cell(3, header["官网进度"], "新进度乙")
-        sheet.cell(3, header["同步状态"], "已同步")
-        workbook.save(workbook_path)
-        workbook.close()
-        return SyncSummary(workbook_path, "投递进度", 2, 2, [], False)
+    def fake_sync_records(records, **_kwargs):
+        records[0].set("公司", "更新后展示甲")
+        records[0].set("岗位", "更新后岗位甲")
+        records[0].set("官网进度", "新进度甲")
+        records[0].set("同步状态", "已同步")
+        records[1].set("公司", "更新后展示乙")
+        records[1].set("岗位", "更新后岗位乙")
+        records[1].set("官网进度", "新进度乙")
+        records[1].set("同步状态", "已同步")
+        return SyncSummary(Path(), "投递进度", 2, 2, [], False), records
 
-    monkeypatch.setattr(dashboard_data, "sync_workbook", fake_sync_workbook)
+    monkeypatch.setattr(sync_records_module, "sync_records", fake_sync_records)
     diagnostics_dir = tmp_path / "diagnostics"
     monkeypatch.setenv("JAT_DIAGNOSTICS_DIR", str(diagnostics_dir))
 
@@ -133,3 +128,137 @@ def test_sync_database_records_original_row_write_error_and_continues(tmp_path: 
     assert failure["record_uuid"] == "row-fails"
     assert failure["evidence"]["exception_type"] == "IntegrityError"
     assert "simulated sqlite write failure" in failure["evidence"]["exception_message"]
+
+
+def test_sync_database_runs_record_core_and_persists_matching_result(tmp_path: Path, monkeypatch) -> None:
+    database_path = tmp_path / "applications.sqlite"
+    connection = connect_database(database_path)
+    try:
+        connection.execute(
+            "INSERT INTO applications(record_uuid,company_key,company,job_title,application_status,"
+            "source_application_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+            ("record-1", "kuaishou", "快手", "旧岗位", "已投", "application-1", "2026-01-01", "2026-01-01"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    sessions_path = tmp_path / "sessions.toml"
+    sessions_path.write_text(
+        "[kuaishou]\nenabled = true\nbase_url = 'https://jobs.example.test'\n"
+        "company_label = '快手'\n[kuaishou.applications]\nurl = '/applications'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("JAT_DIAGNOSTICS_DIR", str(tmp_path / "diagnostics"))
+    monkeypatch.setattr(
+        sync_workbook_module, "_fetch_company_applications",
+        lambda *_args, **_kwargs: [RawApplication("kuaishou", "新岗位", "HR初筛", source_id="application-1")],
+    )
+
+    summary = dashboard_data.sync_database(
+        database_path=database_path, sessions_path=sessions_path,
+        captures_dir=tmp_path / "captures",
+    )
+
+    row = list_applications(database_path)[0]
+    assert summary.rows_updated == 1
+    assert row["job_title"] == "新岗位"
+    assert row["official_progress"] == "HR初筛"
+    assert row["sync_status"] == "已同步"
+
+
+def _database_with_reconcilable_legacy_title(path: Path) -> str:
+    company_uuid = company_uuid_for_key(path, "example", "jobs.example.test")
+    with database_session(path) as connection:
+        connection.execute(
+            "UPDATE companies SET display_name='jobs.example.test',display_name_context_hash=NULL "
+            "WHERE company_uuid=?",
+            (company_uuid,),
+        )
+        for record_uuid, title, source_id in (
+            ("source-record", "软件工程师", "source-application-1"),
+            ("legacy-record", "已投", None),
+        ):
+            extra = {"_capture_evidence": {"job_title_path": "status"}} if source_id is None else {}
+            connection.execute(
+                "INSERT INTO applications(record_uuid,company_key,company,job_title,application_status,"
+                "official_progress,extra_data,created_at,updated_at,applied_at,company_uuid,source_system,"
+                "source_application_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    record_uuid,
+                    "example",
+                    "jobs.example.test",
+                    title,
+                    "已投",
+                    "已投",
+                    json.dumps(extra, ensure_ascii=False),
+                    "2026-11-01T09:00:00",
+                    "2026-11-01T09:00:00",
+                    "2026-11-01T09:00:00",
+                    company_uuid,
+                    "jobs.example.test",
+                    source_id,
+                ),
+            )
+    return company_uuid
+
+
+def test_read_database_table_does_not_reconcile_or_infer(tmp_path: Path, monkeypatch) -> None:
+    database = tmp_path / "applications.sqlite3"
+    company_uuid = _database_with_reconcilable_legacy_title(database)
+
+    def unexpected_inference(*_args, **_kwargs):
+        raise AssertionError("table reads must not infer company names")
+
+    monkeypatch.setattr(dashboard_data, "suggest_company_display_names", unexpected_inference)
+    with database_session(database) as connection:
+        initial_events = connection.execute("SELECT COUNT(*) FROM application_change_events").fetchone()[0]
+
+    table = dashboard_data.read_database_table(database)
+
+    with database_session(database) as connection:
+        legacy = connection.execute(
+            "SELECT is_archived FROM applications WHERE record_uuid='legacy-record'"
+        ).fetchone()
+        archived = connection.execute(
+            "SELECT COUNT(*) FROM archived_applications WHERE record_uuid='legacy-record'"
+        ).fetchone()[0]
+        company = connection.execute(
+            "SELECT display_name,display_name_context_hash FROM companies WHERE company_uuid=?",
+            (company_uuid,),
+        ).fetchone()
+        final_events = connection.execute("SELECT COUNT(*) FROM application_change_events").fetchone()[0]
+
+    assert table["exists"] is True
+    assert legacy["is_archived"] == 0
+    assert archived == 0
+    assert company["display_name"] == "jobs.example.test"
+    assert company["display_name_context_hash"] is None
+    assert final_events == initial_events
+
+
+def test_maintenance_explicitly_reconciles_titles_and_company_names(tmp_path: Path, monkeypatch) -> None:
+    database = tmp_path / "applications.sqlite3"
+    company_uuid = _database_with_reconcilable_legacy_title(database)
+    monkeypatch.setattr(
+        dashboard_data,
+        "suggest_company_display_names",
+        lambda *_args, **_kwargs: {company_uuid: ("Example Corporation", "test")},
+    )
+
+    result = dashboard_data.maintain_application_data(database)
+
+    with database_session(database) as connection:
+        legacy = connection.execute(
+            "SELECT is_archived FROM applications WHERE record_uuid='legacy-record'"
+        ).fetchone()
+        archived = connection.execute(
+            "SELECT COUNT(*) FROM archived_applications WHERE record_uuid='legacy-record'"
+        ).fetchone()[0]
+        company = connection.execute(
+            "SELECT display_name FROM companies WHERE company_uuid=?", (company_uuid,),
+        ).fetchone()
+
+    assert result == {"invalid_titles_reconciled": 1, "company_names_resolved": 1}
+    assert legacy["is_archived"] == 1
+    assert archived == 1
+    assert company["display_name"] == "Example Corporation"
