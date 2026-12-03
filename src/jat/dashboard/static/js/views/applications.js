@@ -875,7 +875,7 @@
         });
         const result = await response.json();
         if (!result.ok) throw new Error(result.error || "删除失败");
-        jdMatches = result.jd_matches.matches || [];
+        jdMatches = result.jd_matches?.matches || [];
         currentTable = result.table;
         tablePage = Math.min(tablePage, Math.max(1, Math.ceil(currentTable.rows.length / TABLE_PAGE_SIZE)));
         renderTable(currentTable);

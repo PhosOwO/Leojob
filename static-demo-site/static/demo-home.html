@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f7f2">
+  <meta name="description" content="用虚构数据体验校招投递追踪、岗位收藏和简历分析。">
+  <title>校招进度 · 在线体验</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: #26372d;
+      background: #f3f7f2;
+      font-synthesis: none;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: linear-gradient(180deg, #e1ebe1 0%, #edf2e9 42%, #f6f7f1 100%);
+      background-attachment: fixed;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .page {
+      width: min(1080px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 22px 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 750;
+    }
+
+    .brand-mark {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border-radius: 11px;
+      background: #285b42;
+      color: #fff;
+    }
+
+    .nav-note {
+      color: #718276;
+      font-size: 13px;
+    }
+
+    .hero {
+      position: relative;
+      display: grid;
+      justify-items: center;
+      min-height: 320px;
+      padding: 26px 16px 22px;
+      text-align: center;
+    }
+
+    .fox-stage {
+      position: relative;
+      display: grid;
+      width: 216px;
+      height: 176px;
+      place-items: center;
+      margin-bottom: 8px;
+    }
+
+    .fox-stage::before {
+      position: absolute;
+      bottom: 15px;
+      left: 50%;
+      width: 108px;
+      height: 18px;
+      border-radius: 50%;
+      background: #dce8dc;
+      content: "";
+      transform: translateX(-50%);
+      animation: fox-shadow 1.8s ease-in-out infinite;
+    }
+
+    .fox {
+      position: relative;
+      z-index: 1;
+      width: 140px;
+      height: 140px;
+      image-rendering: pixelated;
+      animation: fox-hop 1.8s cubic-bezier(.36, .07, .19, .97) infinite;
+      transform-origin: center bottom;
+      will-change: transform;
+      filter: drop-shadow(0 4px 0 rgba(47, 82, 57, .08));
+    }
+
+    .sparkle {
+      position: absolute;
+      color: #829c70;
+      font-size: 19px;
+      animation: twinkle 2.7s ease-in-out infinite;
+      will-change: opacity, transform, filter;
+    }
+
+    .sparkle.one {
+      top: 18px;
+      left: 5px;
+    }
+
+    .sparkle.two {
+      top: 38px;
+      right: 3px;
+      animation-duration: 3.2s;
+      animation-delay: .85s;
+    }
+
+    .offer-card {
+      position: absolute;
+      z-index: 2;
+      top: 104px;
+      left: calc(50% + 14px);
+      padding: 7px 9px;
+      border: 1px solid #b9c9a9;
+      border-radius: 3px;
+      background: #fffdf4;
+      box-shadow: 2px 2px 0 #d7e1cf;
+      color: #426848;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .04em;
+      line-height: 1;
+      transform: rotate(-4deg);
+      animation: card-hop 1.8s cubic-bezier(.36, .07, .19, .97) infinite;
+    }
+
+    .hero h1 {
+      margin: 4px 0 8px;
+      color: #285b42;
+      font-size: clamp(30px, 5vw, 43px);
+      font-weight: 760;
+      line-height: 1.2;
+      letter-spacing: -.045em;
+    }
+
+    .hero p {
+      margin: 0;
+      color: #718075;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+
+    .projects {
+      max-width: 900px;
+      margin: 5px auto 54px;
+    }
+
+    .preview-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 14px;
+      margin: 0 2px 12px;
+    }
+
+    .preview-heading h2 {
+      margin: 0;
+      color: #35473a;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .preview-heading span {
+      color: #829086;
+      font-size: 12px;
+    }
+
+    .demo-entry {
+      position: relative;
+      display: block;
+      overflow: hidden;
+      padding: 6px;
+      border: 1px solid #d7e2d5;
+      border-radius: 16px;
+      background: #fff;
+      box-shadow: 0 3px 0 #dce6d9, 0 14px 34px rgba(38, 67, 45, .09);
+      color: inherit;
+      transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease;
+    }
+
+    .demo-entry:hover {
+      transform: translateY(-2px);
+      border-color: #a8c2a8;
+      box-shadow: 0 3px 0 #dce6d9, 0 18px 40px rgba(38, 67, 45, .13);
+    }
+
+    .demo-entry:focus-visible {
+      outline: 3px solid rgba(40, 91, 66, .52);
+      outline-offset: 4px;
+    }
+
+    .dashboard-preview {
+      position: relative;
+      display: block;
+      aspect-ratio: 1.78;
+      overflow: hidden;
+      border-radius: 11px;
+      background: #e9f0e9;
+    }
+
+    .dashboard-preview iframe {
+      display: block;
+      width: 142.86%;
+      height: 142.86%;
+      border: 0;
+      transform: scale(.7);
+      transform-origin: top left;
+      pointer-events: none;
+    }
+
+    .dashboard-preview::after {
+      position: absolute;
+      inset: 48% 0 0;
+      background: linear-gradient(transparent, rgba(30, 60, 39, .19));
+      content: "";
+      pointer-events: none;
+    }
+
+    .preview-cta {
+      position: absolute;
+      z-index: 1;
+      right: 18px;
+      bottom: 17px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 15px;
+      border: 1px solid rgba(255, 255, 255, .88);
+      border-radius: 999px;
+      background: #f8fbf6;
+      box-shadow: 0 2px 7px rgba(22, 39, 27, .12);
+      color: #285b42;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .preview-cta b {
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .footnote {
+      margin: 14px 0 0;
+      color: #839087;
+      font-size: 12px;
+      text-align: center;
+    }
+
+    @keyframes fox-hop {
+
+      0%,
+      12%,
+      58%,
+      100% {
+        transform: translateY(0) scale(1, 1);
+      }
+
+      22%,
+      38% {
+        transform: translateY(-13px) scale(1, 1.02);
+      }
+
+      46% {
+        transform: translateY(1px) scale(1.08, .91);
+      }
+
+      52% {
+        transform: translateY(-3px) scale(.98, 1.03);
+      }
+    }
+
+    @keyframes fox-shadow {
+
+      0%,
+      12%,
+      58%,
+      100% {
+        transform: translateX(-50%) scaleX(1);
+        opacity: .8;
+      }
+
+      22%,
+      38% {
+        transform: translateX(-50%) scaleX(.76);
+        opacity: .52;
+      }
+
+      46%,
+      52% {
+        transform: translateX(-50%) scaleX(1.08);
+        opacity: .88;
+      }
+    }
+
+    @keyframes fox-hop-gentle {
+
+      0%,
+      35%,
+      100% {
+        transform: translateY(0);
+      }
+
+      65% {
+        transform: translateY(-5px);
+      }
+    }
+
+    @keyframes fox-shadow-gentle {
+
+      0%,
+      35%,
+      100% {
+        transform: translateX(-50%) scaleX(1);
+        opacity: .8;
+      }
+
+      65% {
+        transform: translateX(-50%) scaleX(.88);
+        opacity: .65;
+      }
+    }
+
+    @keyframes card-hop {
+      0%, 12%, 58%, 100% { transform: translateY(0) rotate(-4deg); }
+      22%, 38% { transform: translateY(-13px) rotate(-2deg); }
+      46% { transform: translateY(1px) rotate(-5deg); }
+      52% { transform: translateY(-3px) rotate(-3deg); }
+    }
+
+    @keyframes card-hop-gentle {
+      0%, 35%, 100% { transform: translateY(0) rotate(-4deg); }
+      65% { transform: translateY(-5px) rotate(-2deg); }
+    }
+
+    @keyframes twinkle-gentle {
+
+      0%,
+      100% {
+        opacity: .36;
+        transform: scale(.8);
+        filter: drop-shadow(0 0 0 rgba(166, 190, 139, 0));
+      }
+
+      46%,
+      58% {
+        opacity: 1;
+        transform: scale(1.16);
+        filter: drop-shadow(0 0 3px rgba(166, 190, 139, .6));
+      }
+    }
+
+    @keyframes twinkle {
+
+      0%,
+      100% {
+        opacity: .34;
+        transform: scale(.78);
+        filter: drop-shadow(0 0 0 rgba(166, 190, 139, 0));
+      }
+
+      46%,
+      58% {
+        opacity: 1;
+        transform: scale(1.2);
+        filter: drop-shadow(0 0 4px rgba(166, 190, 139, .72));
+      }
+    }
+
+    @media (max-width: 680px) {
+      .page {
+        width: min(100% - 28px, 540px);
+      }
+
+      .nav {
+        padding: 16px 0;
+      }
+
+      .nav-note {
+        font-size: 11px;
+      }
+
+      .hero {
+        min-height: 298px;
+        padding-top: 22px;
+      }
+
+      .fox-stage {
+        height: 164px;
+      }
+
+      .hero p {
+        max-width: 290px;
+        font-size: 14px;
+      }
+
+      .projects {
+        margin: 1px auto 32px;
+      }
+
+      .preview-heading {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 10px;
+      }
+
+      .dashboard-preview {
+        height: 250px;
+        aspect-ratio: auto;
+      }
+
+      .dashboard-preview iframe {
+        width: 280%;
+        height: 280%;
+        transform: scale(.35714);
+        transform-origin: top left;
+      }
+
+      .preview-cta {
+        right: 12px;
+        bottom: 12px;
+        padding: 9px 13px;
+      }
+
+      .footnote {
+        line-height: 1.6;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+
+      *,
+      *::before,
+      *::after {
+        scroll-behavior: auto !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+      }
+
+      .fox {
+        animation: fox-hop-gentle 2.4s ease-in-out infinite !important;
+      }
+
+      .fox-stage::before {
+        animation: fox-shadow-gentle 2.4s ease-in-out infinite !important;
+      }
+
+      .offer-card {
+        animation: card-hop-gentle 2.4s ease-in-out infinite !important;
+      }
+
+      .sparkle {
+        animation: twinkle-gentle 3s ease-in-out infinite !important;
+      }
+
+      .sparkle.two {
+        animation-delay: .9s !important;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <header class="page nav">
+    <a class="brand" href="/" aria-label="校招进度首页"><span class="brand-mark"
+        aria-hidden="true">校</span><span>校招进度</span></a>
+    <span class="nav-note">Demo</span>
+  </header>
+  <main class="page">
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="fox-stage" aria-hidden="true">
+        <span class="sparkle one">✦</span><span class="sparkle two">✧</span>
+        <span class="offer-card">OFFER</span>
+        <svg class="fox" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+          <!-- Tail -->
+          <path fill="#b9653c" d="M11 9h2v1h2v3h-1v1h-3v-1h-1v-2h1z" />
+          <path fill="#f2d5a8" d="M13 12h2v1h-2z" />
+          <!-- Ears and head -->
+          <path fill="#b9653c" d="M2 2h3v2h2V3h4v1h2v2h1v4h-1v2h-2v1H5v-1H3v-2H2V8H1V5h1z" />
+          <path fill="#f1c27e" d="M3 3h1v2H3zm7 1h2v2h-2z" />
+          <!-- Cheeks and muzzle -->
+          <path fill="#f5dfbd" d="M4 7h2v1h4V7h2v2h1v2h-2v1H5v-1H3V9h1z" />
+          <path fill="#d98b67" d="M4 9h1v1H4zm7 0h1v1h-1z" />
+          <!-- Eyes: one open, one wink -->
+          <path fill="#344c3b" d="M5 7h1v2H5zm5 1h2v1h-2z" />
+          <path fill="#344c3b" d="M7 10h2v1H7z" />
+          <path fill="#fff8e9" d="M6 7h1v1H6z" />
+        </svg>
+      </div>
+      <h1 id="heroTitle"> Offer 跳动中...</h1>
+      <p>投递进度、心仪岗位和简历建议，都在这里！</p>
+    </section>
+    <section class="projects" aria-labelledby="previewTitle">
+      <div class="preview-heading">
+        <h2 id="previewTitle">你的求职工作台</h2><span>点开看看演示样例~</span>
+      </div>
+      <a class="demo-entry" href="/demo/" aria-label="进入 Demo 工作台，使用虚构数据体验">
+        <span class="dashboard-preview" aria-hidden="true">
+          <iframe src="/demo/?preview=1" title="Demo 工作台实时预览" loading="lazy" tabindex="-1"></iframe>
+          <span class="preview-cta">进入工作台 <b aria-hidden="true">→</b></span>
+        </span>
+      </a>
+      <p class="footnote">岗位筛选与收藏 · 投递进度 · 简历分析与修改建议</p>
+    </section>
+  </main>
+</body>
+
+</html>
