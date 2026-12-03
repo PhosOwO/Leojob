@@ -5,7 +5,8 @@
 ## 使用指南
 
 - [用户指南](user-guide.md)：安装、启动、主要功能和常见问题。
-- [交互式演示](interactive-demo.md)：查看演示首页并体验虚构数据工作台。
+- [在线静态 Demo](../static-demo-site/README.md)：通过 GitHub Pages 体验虚构数据工作台和捕获流程。
+- [本地内存演示模式](interactive-demo.md)：在本机启动 Python 服务体验临时样例数据。
 - [Chrome 捕获扩展](capture-extension.md)：安装扩展、捕获个人投递记录、使用填写助手和排查问题。
 
 ## 开发与维护
