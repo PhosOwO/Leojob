@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const data = window.DEMO_DATA;
-  const storageKey = "jat.static-dashboard-demo.v2";
+  const storageKey = "jat.static-dashboard-demo.v3";
   // The demo has its own compact, guided capture flow; suppress the production
   // seven-step onboarding modal so it does not cover the embedded browser.
   try { localStorage.setItem("jat.helpGuide.completed.v1", "true"); } catch (_) {}
@@ -120,7 +120,7 @@
   function catalogRows() {
     // The company overview is a fixed fictional catalogue. Application-record
     // deletions in local demo state must never remove these sample companies.
-    return data.companies.map(item=>{
+    return data.companies.filter(item=>item.opportunityVisible!==false).map(item=>{
       const app=allApplications().find(entry=>entry.companyId===item.id);
       return {id:item.jobId,company:item.alias,job:item.role,industry:item.sector,industry_source:item.sector,industry_key:item.sector.replace(/\s/g,""),
         location:`${item.city}（样例）`,referral:"",type:"2027 校招样例",note:"虚构岗位，不代表当前招聘；点击后进入内嵌捕获体验",open_date:"2026 秋招样例",apply_url:item.id==="co-cat"?`${location.origin}${location.pathname}`:"",active:true,
@@ -132,9 +132,8 @@
   function catalog() { return {configured:true,exists:true,rows:catalogRows(),synced_at:"2026-11-28T10:00:00+08:00",sync_count:1}; }
   function categories() {
     const groups=[
-      ["backend","后端开发","Java 服务端、数据库和系统研发岗位",["job-goose-backend","job-cat-cloud","job-kangaroo-fulfillment","job-rice-iot","job-puzzle-data"]],
+      ["backend","后端开发","Java 服务端、数据库和系统研发岗位",["job-goose-backend","job-cat-cloud","job-kangaroo-fulfillment"]],
       ["ai_full_stack","AI 应用开发","检索增强生成与 AI 应用工程岗位",["job-universe-ai"]],
-      ["search_platform","搜索应用研发","搜索服务、数据接入与结果质量岗位",["job-bear-search"]],
     ];
     return groups.map(([id,label,summary,jobIds])=>({id,label,summary,common_requirements:id==="ai_full_stack"?["Python","RAG","离线评测"]:["Java","API 开发","数据库"],representative_job_keys:jobIds.slice(0,1),job_keys:jobIds.map(jobId=>{const item=data.companies.find(row=>row.jobId===jobId);return item?`${item.id}|${item.role}`:"";}).filter(Boolean)}));
   }
@@ -147,7 +146,7 @@
     if (/狗厂|待确认|为什么.*更新/.test(text)) return data.assistantAnswers.dog;
     if (/宇宙厂|AI 应用|AI岗位|简历/.test(text)) return data.assistantAnswers.universe;
     if (/捕获|扩展|官网/.test(text)) return data.assistantAnswers.capture;
-    if (/岗位|机会|推荐|职位/.test(text)) return "样例岗位包含 Java 后端、云平台、履约、IoT、AI 应用和搜索研发方向。鹅厂、袋鼠厂、米厂等与样例候选人的后端经历匹配较高；宇宙厂和熊厂可用于查看能力差距。岗位内容为虚构样例。";
+    if (/岗位|机会|推荐|职位/.test(text)) return "当前岗位机会样例包括鹅厂、宇宙厂、猫厂、袋鼠厂和花厂，覆盖后端、AI 应用、云平台、履约和云服务方向。岗位内容为虚构样例。";
     return data.assistantAnswers.progress;
   }
   function agentStream(conversationIdValue,prompt) {
@@ -298,5 +297,5 @@
     }
     state.replayed=state.replayed||{};state.replayed[capture.id]=true;saveState();
   });
-  window.StaticDemo={prepareCapture,reset(){try{localStorage.removeItem(storageKey);localStorage.removeItem("jat.static-dashboard-demo.v1");localStorage.removeItem("jat.resumeStudio.docs.v2");localStorage.removeItem("jat.resumeStudio.docs.v1");}catch(_){}location.reload();},resumeMarkdown};
+  window.StaticDemo={prepareCapture,reset(){try{localStorage.removeItem(storageKey);localStorage.removeItem("jat.static-dashboard-demo.v2");localStorage.removeItem("jat.static-dashboard-demo.v1");localStorage.removeItem("jat.resumeStudio.docs.v2");localStorage.removeItem("jat.resumeStudio.docs.v1");}catch(_){}location.reload();},resumeMarkdown};
 })();

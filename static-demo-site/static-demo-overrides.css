@@ -297,7 +297,8 @@ body.static-capture-active .agent-chat{display:none!important}
 #capturePreviewPanel .static-job-search button{width:auto;margin:0;padding:8px 16px;border-radius:5px;background:#2e70b8;color:#fff;font-size:11px}
 #capturePreviewPanel .static-job-filters{display:flex;align-items:center;gap:9px;margin:14px 0;color:#798493;font-size:10px}
 #capturePreviewPanel .static-job-filters>span:not(.static-job-result-count){padding:7px 9px;border:1px solid #e5e8ec;border-radius:5px;background:#fff}
-#capturePreviewPanel .static-job-filters b{margin-left:8px;color:#4c596a;font-weight:500}
+#capturePreviewPanel .static-job-filters b{display:inline-flex;align-items:center;gap:7px;margin-left:8px;color:#4c596a;font-weight:500}
+#capturePreviewPanel .static-filter-caret{display:inline-block;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-1px) rotate(45deg)}
 #capturePreviewPanel .static-job-result-count{margin-left:auto;color:#87909d}
 #capturePreviewPanel .static-job-result-count strong{color:#313c4a}
 #capturePreviewPanel .static-job-list{display:grid;gap:10px}

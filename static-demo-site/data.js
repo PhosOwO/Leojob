@@ -22,13 +22,13 @@ window.DEMO_DATA = {
     { id:"co-goose", alias:"鹅厂", inspiration:"腾讯", sector:"社交与内容平台", city:"深圳", jobId:"job-goose-backend", role:"Java 后端开发工程师", fit:"高匹配", status:"简历筛选中", description:"关注高并发服务、平台能力与用户体验的后端岗位样例。", jobSummary:"参与服务端 API 开发、数据库优化和稳定性建设。", favorite:false, applicationId:"app-goose-01" },
     { id:"co-universe", alias:"宇宙厂", inspiration:"字节跳动", sector:"内容与 AI 应用", city:"北京", jobId:"job-universe-ai", role:"AI 应用开发工程师", fit:"有挑战", status:"笔试完成，等待反馈", description:"围绕检索质量、响应链路和结果评估构建 AI 应用的岗位样例。", jobSummary:"参与 RAG 应用、数据处理流程与离线质量评估。", favorite:false, applicationId:"app-universe-01" },
     { id:"co-cat", alias:"猫厂", inspiration:"阿里巴巴", sector:"电商与云计算", city:"杭州", jobId:"job-cat-cloud", role:"云原生后端开发工程师", fit:"高匹配", status:"已收藏，尚未投递", description:"关注云平台服务、开发者工具和线上系统可靠性的岗位样例。", jobSummary:"参与云服务 API、数据存储和基础设施能力建设。", favorite:true, applicationId:null },
-    { id:"co-kangaroo", alias:"袋鼠厂", inspiration:"美团", sector:"本地生活与履约", city:"上海", jobId:"job-kangaroo-fulfillment", role:"履约系统后端开发工程师", fit:"高匹配", status:"业务面试邀约", description:"围绕订单履约、状态流转和服务协作设计的业务后端岗位样例。", jobSummary:"参与交易履约链路开发、性能排查和服务治理。", favorite:false, applicationId:"app-kangaroo-01" },
-    { id:"co-dog", alias:"狗厂", inspiration:"京东", sector:"零售与供应链", city:"北京", jobId:"job-dog-data", role:"供应链数据开发工程师", fit:"相邻方向", status:"状态待确认", description:"以供应链数据流转和内部平台为背景的工程岗位样例。", jobSummary:"参与数据服务接口、任务状态和数据质量检查。", favorite:false, applicationId:"app-dog-01" },
-    { id:"co-bear", alias:"熊厂", inspiration:"百度", sector:"搜索与 AI", city:"北京", jobId:"job-bear-search", role:"搜索应用研发工程师", fit:"有挑战", status:"已收藏，尚未投递", description:"面向搜索应用、查询链路与结果质量的研发岗位样例。", jobSummary:"参与搜索接口、数据接入、基础索引和质量验证。", favorite:true, applicationId:null },
-    { id:"co-pig", alias:"猪厂", inspiration:"网易", sector:"游戏与内容", city:"杭州", jobId:"job-pig-server", role:"游戏服务端开发工程师", fit:"相邻方向", status:"暂不考虑", description:"以在线游戏服务和实时状态管理为背景的服务端岗位样例。", jobSummary:"参与服务端功能、状态同步和稳定性改进。", favorite:false, applicationId:null },
-    { id:"co-rice", alias:"米厂", inspiration:"小米", sector:"智能设备与 IoT", city:"北京", jobId:"job-rice-iot", role:"IoT 平台后端工程师", fit:"高匹配", status:"在线测评待完成", description:"围绕设备接入、平台 API 和数据服务的后端岗位样例。", jobSummary:"参与设备平台服务、数据处理和接口测试。", favorite:false, applicationId:"app-rice-01" },
-    { id:"co-flower", alias:"花厂", inspiration:"华为", sector:"ICT 与云服务", city:"深圳", jobId:"job-flower-cloud", role:"云服务研发工程师", fit:"有挑战", status:"流程结束，未通过", description:"关注云服务研发、工程质量和平台可靠性的岗位样例。", jobSummary:"参与云服务模块开发、测试和问题定位。", favorite:false, applicationId:"app-flower-01" },
-    { id:"co-puzzle", alias:"拼厂", inspiration:"拼多多", sector:"电商与数据平台", city:"上海", jobId:"job-puzzle-data", role:"数据平台后端开发工程师", fit:"高匹配", status:"已查看，待决定", description:"以数据平台服务、任务调度和查询 API 为背景的岗位样例。", jobSummary:"参与数据服务接口、任务状态管理与性能优化。", favorite:false, applicationId:null }
+    { id:"co-kangaroo", alias:"袋鼠厂", inspiration:"美团", sector:"本地生活与履约", city:"上海", jobId:"job-kangaroo-fulfillment", role:"履约系统后端开发工程师", fit:"高匹配", status:"尚未投递", description:"围绕订单履约、状态流转和服务协作设计的业务后端岗位样例。", jobSummary:"参与交易履约链路开发、性能排查和服务治理。", favorite:false, applicationId:null },
+    { id:"co-dog", alias:"狗厂", inspiration:"京东", sector:"零售与供应链", city:"北京", jobId:"job-dog-data", role:"供应链数据开发工程师", fit:"相邻方向", status:"不在本轮机会列表", description:"以供应链数据流转和内部平台为背景的工程岗位样例。", jobSummary:"参与数据服务接口、任务状态和数据质量检查。", favorite:false, applicationId:null, opportunityVisible:false },
+    { id:"co-bear", alias:"熊厂", inspiration:"百度", sector:"搜索与 AI", city:"北京", jobId:"job-bear-search", role:"搜索应用研发工程师", fit:"有挑战", status:"不在本轮机会列表", description:"面向搜索应用、查询链路与结果质量的研发岗位样例。", jobSummary:"参与搜索接口、数据接入、基础索引和质量验证。", favorite:true, applicationId:null, opportunityVisible:false },
+    { id:"co-pig", alias:"猪厂", inspiration:"网易", sector:"游戏与内容", city:"杭州", jobId:"job-pig-server", role:"游戏服务端开发工程师", fit:"相邻方向", status:"不在本轮机会列表", description:"以在线游戏服务和实时状态管理为背景的服务端岗位样例。", jobSummary:"参与服务端功能、状态同步和稳定性改进。", favorite:false, applicationId:null, opportunityVisible:false },
+    { id:"co-rice", alias:"米厂", inspiration:"小米", sector:"智能设备与 IoT", city:"北京", jobId:"job-rice-iot", role:"IoT 平台后端工程师", fit:"高匹配", status:"不在本轮机会列表", description:"围绕设备接入、平台 API 和数据服务的后端岗位样例。", jobSummary:"参与设备平台服务、数据处理和接口测试。", favorite:false, applicationId:null, opportunityVisible:false },
+    { id:"co-flower", alias:"花厂", inspiration:"华为", sector:"ICT 与云服务", city:"深圳", jobId:"job-flower-cloud", role:"云服务研发工程师", fit:"有挑战", status:"尚未投递", description:"关注云服务研发、工程质量和平台可靠性的岗位样例。", jobSummary:"参与云服务模块开发、测试和问题定位。", favorite:false, applicationId:null },
+    { id:"co-puzzle", alias:"拼厂", inspiration:"拼多多", sector:"电商与数据平台", city:"上海", jobId:"job-puzzle-data", role:"数据平台后端开发工程师", fit:"高匹配", status:"不在本轮机会列表", description:"以数据平台服务、任务调度和查询 API 为背景的岗位样例。", jobSummary:"参与数据服务接口、任务状态管理与性能优化。", favorite:false, applicationId:null, opportunityVisible:false }
   ],
   jds: [
     { id:"jd-goose-01", jobId:"job-goose-backend", company:"鹅厂", title:"Java 后端开发工程师", intro:"参与平台服务端模块的设计、开发和维护，围绕稳定性、可观测性和用户请求效率持续改进服务质量。此为虚构岗位样例。", responsibilities:["参与 Java 服务端 API 的开发、联调和维护。","配合完成 MySQL 数据表设计、SQL 排查和基础性能优化。","为缓存、异步任务和状态流转编写测试，协助排查服务问题。","参与代码评审、文档维护和版本发布流程。"], requirements:["计算机相关专业本科及以上，熟悉 Java 基础、集合、异常和面向对象设计。","了解 Spring Boot、HTTP/API、MySQL 和常用数据结构。","有项目或实习经历，能说明设计取舍、测试方式和个人负责范围。","了解 Redis、消息队列、Linux 或容器工具者优先。"], match:"Java/Spring Boot、MySQL、Redis 和 API 项目经历直接相关；可补充说明索引调整前后的测试口径及幂等方案边界。", level:"高匹配" },
@@ -38,16 +38,12 @@ window.DEMO_DATA = {
   applications: [
     { id:"app-goose-01", companyId:"co-goose", date:"2026-10-13", status:"简历筛选中", statusType:"active", updated:"2026-11-24", timeline:[{date:"10-13",title:"已投递",detail:"建立本地跟踪记录。"},{date:"10-22",title:"简历筛选中",detail:"样例状态更新。"},{date:"11-24",title:"最近检查",detail:"状态未变化。"}] },
     { id:"app-universe-01", companyId:"co-universe", date:"2026-10-16", status:"笔试完成，等待反馈", statusType:"active", updated:"2026-11-26", timeline:[{date:"10-16",title:"已投递",detail:"建立本地跟踪记录。"},{date:"11-10",title:"收到笔试",detail:"样例流程进入笔试阶段。"},{date:"11-25",title:"完成笔试",detail:"候选人标记已完成。"},{date:"11-26",title:"捕获确认状态",detail:"识别到笔试已完成，等待反馈。"}] },
-    { id:"app-kangaroo-01", companyId:"co-kangaroo", date:"2026-10-19", status:"业务面试邀约", statusType:"active", updated:"2026-11-27", timeline:[{date:"10-19",title:"已投递",detail:"建立本地跟踪记录。"},{date:"11-12",title:"完成线上测评",detail:"样例流程进入评估阶段。"},{date:"11-27",title:"捕获到面试邀约",detail:"状态更新为业务面试邀约。"}] },
-    { id:"app-dog-01", companyId:"co-dog", date:"2026-10-21", status:"状态待确认", statusType:"review", updated:"2026-11-28", timeline:[{date:"10-21",title:"已投递",detail:"建立本地跟踪记录。"},{date:"11-28",title:"捕获结果待确认",detail:"公司匹配，但页面未显示完整岗位名称；未自动覆盖当前状态。",pending:true}] },
-    { id:"app-rice-01", companyId:"co-rice", date:"2026-10-18", status:"在线测评待完成", statusType:"wait", updated:"2026-11-24", timeline:[{date:"10-18",title:"已投递",detail:"建立本地跟踪记录。"},{date:"11-24",title:"收到在线测评",detail:"待候选人完成。",pending:true}] },
-    { id:"app-flower-01", companyId:"co-flower", date:"2026-10-14", status:"流程结束，未通过", statusType:"closed", updated:"2026-11-20", timeline:[{date:"10-14",title:"已投递",detail:"建立本地跟踪记录。"},{date:"11-20",title:"流程结束",detail:"样例结果：未通过。"}] }
+
   ],
   captures: [
     { id:"cap-cat-first", companyId:"co-cat", applicationId:"app-cat-demo-01", kind:"new", date:"2026-11-29", pageCompany:"猫厂", pageRole:"云原生后端开发工程师", pageStatus:"简历筛选中", pageUpdated:"2026-11-29", beforeStatus:"尚未建立投递记录", afterStatus:"简历筛选中", result:"捕获成功：已在虚构工作台中新建猫厂投递记录。", explanation:"公司、岗位与刚才从岗位机会进入的页面一致。", newApplication:{date:"2026-11-29",status:"简历筛选中",statusType:"active",updated:"2026-11-29"} },
     { id:"cap-universe-01", companyId:"co-universe", applicationId:"app-universe-01", kind:"success", date:"2026-11-26", pageCompany:"宇宙厂", pageRole:"AI 应用开发工程师", pageStatus:"笔试已完成", pageUpdated:"2026-11-26", beforeStatus:"笔试待完成", afterStatus:"笔试完成，等待反馈", result:"匹配到唯一投递记录，状态更新为“笔试完成，等待反馈”。", explanation:"公司、岗位和投递时间均吻合。" },
-    { id:"cap-kangaroo-01", companyId:"co-kangaroo", applicationId:"app-kangaroo-01", kind:"success", date:"2026-11-27", pageCompany:"袋鼠厂", pageRole:"履约系统后端开发工程师", pageStatus:"业务面试邀约", pageUpdated:"2026-11-27", beforeStatus:"线上测评中", afterStatus:"业务面试邀约", result:"匹配到唯一投递记录，状态更新为“业务面试邀约”。", explanation:"公司和岗位字段吻合。此回放不会创建真实日历事件。" },
-    { id:"cap-dog-01", companyId:"co-dog", applicationId:"app-dog-01", kind:"review", date:"2026-11-28", pageCompany:"狗厂", pageRole:"平台方向实习", pageStatus:"测评完成", pageUpdated:"2026-11-28", beforeStatus:"简历筛选中", afterStatus:"状态待确认", result:"检测到投递记录，但岗位信息不足以确认关联；等待人工核对。", explanation:"只识别到公司和模糊岗位方向，因此保留原状态。" }
+
   ],
   advice: [
     { id:"adv-goose-01", jdId:"jd-goose-01", title:"把性能优化写清楚", evidence:"实习经历：联合索引调整；固定压测下 P95 约 480ms → 310ms。", suggestion:"在简历中同时说明 staging 环境、基线和个人负责动作；面试时准备解释压测规模与局限。", rewrite:"负责工单查询接口性能排查，为高频过滤条件补充联合索引并调整分页查询；在团队 staging 数据和固定压测脚本下，接口 P95 从约 480ms 降至约 310ms。", action:"建议只调整表述，不新增经历或数据。" },
@@ -55,8 +51,8 @@ window.DEMO_DATA = {
     { id:"adv-bear-01", jdId:"jd-bear-03", title:"突出可迁移能力，不虚构搜索经历", evidence:"已有 API、数据库、测试和查询性能排查经历；没有倒排索引或排序项目证据。", suggestion:"强调后端接口、数据处理与质量验证能力；搜索索引和排序经验作为明确差距。", rewrite:"具备 Java 服务端 API 开发、MySQL 查询优化和回归测试经验，可迁移至搜索应用服务的接口维护与数据质量验证；目前尚无倒排索引或排序系统项目经验。", action:"展示岗位匹配说明，不生成虚构项目。" }
   ],
   assistantAnswers: {
-    progress:"目前有 6 条样例投递：宇宙厂笔试完成待反馈，袋鼠厂有业务面试邀约，狗厂捕获结果待确认，米厂测评待完成；鹅厂在简历筛选中，花厂流程已结束。以上均为虚构演示数据。",
-    dog:"狗厂捕获页识别到公司和“平台方向实习”，但没有完整岗位名称。为了避免把状态写到错误记录，样例工作台保留原记录并等待确认。",
+    progress:"目前有 2 条样例投递：鹅厂简历筛选中，宇宙厂笔试完成、等待反馈。以上均为虚构演示数据。",
+    dog:"狗厂不在本轮岗位机会和投递记录样例中。当前演示的投递记录是鹅厂与宇宙厂。",
     universe:"候选人有一个课程资料 RAG 原型和离线评测记录，能对应岗位的检索与评估要求；生产部署、权限体系和在线评测经验仍是差距。回答只依据样例简历和样例 JD。",
     capture:"正式产品由浏览器扩展在支持网站的个人投递记录页读取进度，并交给本机工作台处理。这个静态页面只回放预置样例，不会访问网站。",
     confirm:"已在当前浏览器的演示副本中更新标记。没有请求服务器，也没有改动真实投递记录。"
