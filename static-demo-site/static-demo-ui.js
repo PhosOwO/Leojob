@@ -192,10 +192,7 @@
   document.querySelector("#applyParsedFields") && new MutationObserver(updateResumeSetupGuide).observe(document.querySelector("#applyParsedFields"), { subtree: true, childList: true });
 
   function confirmedResumeProfile() {
-    try {
-      const state = JSON.parse(localStorage.getItem("jat.static-dashboard-demo.v2") || "null");
-      return state?.profile?.confirmed === true ? state.profile.profile : null;
-    } catch (_) { return null; }
+    return window.StaticDemo?.getConfirmedResumeProfile?.() || null;
   }
   function applicationProfileValues() {
     const profile = confirmedResumeProfile();
