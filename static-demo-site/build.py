@@ -30,7 +30,9 @@ def build() -> None:
     html = (SOURCE / "index.html").read_text(encoding="utf-8")
     html = html.replace('href="/static/', 'href="./static/').replace('src="/static/', 'src="./static/')
     demo_version = hashlib.sha256(
-        (SITE / "data.js").read_bytes() + (SITE / "static-demo-adapter.js").read_bytes()
+        (SITE / "data.js").read_bytes()
+        + (SITE / "static-demo-adapter.js").read_bytes()
+        + (SITE / "static-demo-ui.js").read_bytes()
     ).hexdigest()[:12]
     html = re.sub(
         r'(<button id="capturePreviewTab"[\s\S]*?aria-controls="capturePreviewPanel") hidden>([\s\S]*?)</button>',
@@ -49,7 +51,7 @@ def build() -> None:
         '<script src="./static/js/agent-chat.js" defer></script>',
         '<script src="./static/js/agent-chat.js" defer></script>\n'
         '<script src="./static/js/demo.js" defer></script>\n'
-        '<script src="./static-demo-ui.js" defer></script>',
+        f'<script src="./static-demo-ui.js?v={demo_version}" defer></script>',
         1,
     )
     html = html.replace(
