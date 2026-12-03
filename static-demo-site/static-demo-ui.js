@@ -6,6 +6,29 @@
   const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[char]));
+  const demoCompanySlugs = {
+    "co-goose": { host: "echang", job: "java-backend" },
+    "co-universe": { host: "yuzhouchang", job: "ai-application" },
+    "co-cat": { host: "maochang", job: "cloud-backend" },
+    "co-kangaroo": { host: "daishuchang", job: "fulfillment-backend" },
+    "co-dog": { host: "gouchang", job: "supply-chain-data" },
+    "co-bear": { host: "xiongchang", job: "search-engineer" },
+    "co-pig": { host: "zhuchang", job: "game-server" },
+    "co-rice": { host: "michang", job: "iot-backend" },
+    "co-flower": { host: "huachang", job: "cloud-engineer" },
+    "co-puzzle": { host: "pinchang", job: "data-platform" },
+  };
+  function demoCompanyHost(company) {
+    return `campus.${demoCompanySlugs[company?.id]?.host || "sample"}.example`;
+  }
+  function demoPageAddress(company, page) {
+    const jobSlug = demoCompanySlugs[company?.id]?.job || company?.jobId || "sample-job";
+    const path = page === "applications" ? "/candidate/applications"
+      : page === "application-form" ? `/jobs/${jobSlug}/apply`
+      : page === "job" ? `/jobs/${jobSlug}`
+      : page === "opportunity" ? "/campus/jobs" : "/campus";
+    return `${demoCompanyHost(company)}${path}`;
+  }
   const body = document.body;
   const banner = document.createElement("aside");
   banner.className = "static-demo-banner";
@@ -321,8 +344,6 @@
       return;
     }
     const company = currentCompany();
-    const demoHosts = {"co-goose":"echang","co-universe":"yuzhouchang","co-cat":"maochang","co-kangaroo":"daishuchang","co-dog":"gouchang","co-bear":"xiongchang","co-pig":"zhuchang","co-rice":"michang","co-flower":"huachang","co-puzzle":"pinchang"};
-    const demoJobSlugs = {"co-cat":"cloud-backend","co-universe":"ai-application","co-goose":"java-backend","co-kangaroo":"fulfillment-backend","co-dog":"supply-chain-data","co-bear":"search-engineer","co-pig":"game-server","co-rice":"iot-backend","co-flower":"cloud-engineer","co-puzzle":"data-platform"};
     browser.querySelector(".static-portal-topbar nav").hidden = false;
     extensionIcon.hidden = false;
     const jobTitle = capture?.pageRole || company.role;
@@ -333,10 +354,7 @@
     document.querySelector("#static-portal-company").textContent = `${company.alias}招聘中心`;
     const browserPageTitle = portalPage === "applications" ? "我的投递" : portalPage === "application-form" ? "在线申请" : portalPage === "job" ? jobTitle : "校园招聘";
     document.querySelector("#static-browser-tab-title").textContent = `${company.alias}招聘中心 · ${browserPageTitle}`;
-    const host = `campus.${demoHosts[company.id] || "sample"}.example`;
-    const jobSlug = demoJobSlugs[company.id] || company.jobId;
-    const addressPath = portalPage === "applications" ? "/candidate/applications" : portalPage === "application-form" ? `/jobs/${jobSlug}/apply` : portalPage === "job" ? `/jobs/${jobSlug}` : portalPage === "opportunity" ? "/campus/jobs" : "/campus";
-    document.querySelector("#static-browser-address").textContent = `${host}${addressPath}`;
+    document.querySelector("#static-browser-address").textContent = demoPageAddress(company, portalPage);
     if (portalPage === "applications") {
       portal.innerHTML = `<div class="static-portal-page-layout"><aside class="static-portal-sidebar"><strong>个人中心</strong><button class="is-active" type="button">我的投递</button><button type="button">我的收藏</button><button type="button">个人资料</button><button type="button">账号设置</button></aside><main class="static-portal-main"><div class="static-portal-breadcrumb">个人中心 <span>›</span> 我的投递</div><div class="static-portal-heading"><div><h3>我的投递</h3><p>查看申请进度与后续安排</p></div></div><div class="static-portal-filterbar"><button class="is-active" type="button">全部投递 <b>1</b></button><button type="button">处理中 <b>1</b></button><span>最近更新　${esc(capture.pageUpdated)}</span></div>${isRecordAvailable() ? `<article class="static-portal-application"><div class="static-company-mark">${esc(company.alias.slice(0, 1))}</div><div class="static-application-main"><div class="static-application-title"><div><h4>${esc(jobTitle)}</h4><p>${esc(company.alias)}　·　${esc(company.city)}　·　2027届校园招聘</p></div><strong>${esc(capture.pageStatus)}</strong></div><div class="static-application-progress"><div class="is-done"><i>✓</i><span>已投递</span></div><b></b><div class="is-current"><i>2</i><span>${esc(capture.pageStatus)}</span></div><b></b><div><i>3</i><span>后续流程</span></div></div><div class="static-application-footer"><span>申请编号：${esc(capture.applicationId || "DEMO-2026-001")}</span><span>最近更新：${esc(capture.pageUpdated)}</span><button type="button" data-portal-page="job">查看岗位详情 →</button></div></div></article><section class="static-portal-record-details"><div><span>招聘公司</span><b>${esc(company.alias)}</b></div><div><span>应聘岗位</span><b>${esc(jobTitle)}</b></div><div><span>当前状态</span><b>${esc(capture.pageStatus)}</b></div><div><span>工作地点</span><b>${esc(company.city)}</b></div></section>` : `<div class="static-portal-empty"><strong>暂时没有投递记录</strong><p>完成职位申请后，这里会显示投递状态。</p><button type="button" data-portal-page="job">查看职位详情</button></div>`}</main></div>`;
     } else if (portalPage === "opportunity") {
@@ -389,7 +407,7 @@
     const profileValues = atApplicationForm ? applicationProfileValues() : [];
     const hasProfile = profileValues.length > 0;
     document.querySelector("#static-popup-company").textContent = company.alias;
-    document.querySelector("#static-popup-host").textContent = `${window.location.host} · 内嵌演示页`;
+    document.querySelector("#static-popup-host").textContent = `${demoCompanyHost(company)} · 演示页面`;
     const stateLabel = document.querySelector("#static-popup-state-label");
     const requestCount = document.querySelector("#static-popup-request-count");
     const requestUnit = document.querySelector("#static-popup-request-unit");
