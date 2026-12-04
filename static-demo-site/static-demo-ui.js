@@ -25,8 +25,8 @@
     const jobSlug = demoCompanySlugs[company?.id]?.job || company?.jobId || "sample-job";
     const path = page === "applications" ? "/candidate/applications"
       : page === "application-form" ? `/jobs/${jobSlug}/apply`
-      : page === "job" ? `/jobs/${jobSlug}`
-      : page === "opportunity" ? "/campus/jobs" : "/campus";
+        : page === "job" ? `/jobs/${jobSlug}`
+          : page === "opportunity" ? "/campus/jobs" : "/campus";
     return `${demoCompanyHost(company)}${path}`;
   }
   const body = document.body;
@@ -314,7 +314,7 @@
       document.querySelector("#static-browser-address").textContent = "campus.maochang.example/campus/jobs";
       browser.querySelector(".static-portal-topbar nav").hidden = true;
       extensionIcon.hidden = true;
-      portal.innerHTML = `<div class="static-portal-welcome static-capture-launcher"><h3>选择开始方式</h3><label for="static-demo-mode">开始方式</label><select id="static-demo-mode"><option value="workbench">从工作台点「去投递」</option><option value="direct">我自己打开官网</option></select><p id="static-demo-mode-hint">进入样例岗位后，点击「去投递」开始捕获。</p><label id="static-demo-case-label" for="static-demo-case" hidden>捕获案例</label><select id="static-demo-case" hidden><option value="cap-universe-01">宇宙厂 · 更新进度</option></select><button id="static-launch-demo" type="button">开始体验 →</button></div>`;
+      portal.innerHTML = `<div class="static-portal-welcome static-capture-launcher"><h3>选择体验流程</h3><label for="static-demo-mode">体验内容</label><select id="static-demo-mode"><option value="workbench">完整投递流程</option><option value="direct">同步已有申请状态</option></select><p id="static-demo-mode-hint">体验岗位申请、简历填写和状态同步。</p><label id="static-demo-case-label" for="static-demo-case" hidden>演示申请</label><select id="static-demo-case" hidden><option value="cap-universe-01">宇宙厂 · 笔试完成，等待反馈</option></select><button id="static-launch-demo" type="button">开始体验 →</button></div>`;
       const modeSelect = portal.querySelector("#static-demo-mode");
       const caseLabel = portal.querySelector("#static-demo-case-label");
       const caseSelect = portal.querySelector("#static-demo-case");
@@ -323,8 +323,8 @@
         caseLabel.hidden = !direct;
         caseSelect.hidden = !direct;
         portal.querySelector("#static-demo-mode-hint").textContent = direct
-          ? "打开官网后，点扩展「捕获当前岗位」。"
-          : "点击岗位「去投递」自动开始捕获。";
+          ? "模拟读取招聘网站上的申请状态并保存到工作台。"
+          : "从岗位申请开始，体验简历填写与状态同步。";
         updateExperienceOutline();
       });
       portal.querySelector("#static-launch-demo").addEventListener("click", () => {

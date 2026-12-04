@@ -219,11 +219,11 @@
 #capturePreviewPanel .static-portal-job-copy p{margin:0 0 12px;font-size:10px}
 #capturePreviewPanel .static-capture-flow{justify-content:flex-start;padding-left:18px}
 body.static-capture-active .agent-chat{display:none!important}
-#capturePreviewPanel .static-capture-launcher{max-width:680px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:11px;background:var(--surface-card)}
-#capturePreviewPanel .static-capture-launcher h3{margin:5px 0 16px;font-size:20px}
-#capturePreviewPanel .static-capture-launcher label{display:block;margin:10px 0 5px;color:var(--muted-text);font-size:11px}
-#capturePreviewPanel .static-capture-launcher select{width:100%;margin:0;padding:9px 10px;font-size:12px}
-#capturePreviewPanel .static-capture-launcher p{margin:8px 0 15px;color:var(--muted-text);font-size:11px}
+#capturePreviewPanel .static-capture-launcher{max-width:680px;margin:18px auto;padding:18px;border:1px solid var(--line);border-radius:11px;background:var(--surface-card)}
+#capturePreviewPanel .static-capture-launcher h3{margin:4px 0 12px;font-size:18px}
+#capturePreviewPanel .static-capture-launcher label{display:block;margin:9px 0 4px;color:var(--muted-text);font-size:10px}
+#capturePreviewPanel .static-capture-launcher select{width:100%;margin:0;padding:8px 9px;font-size:11px}
+#capturePreviewPanel .static-capture-launcher p{margin:7px 0 12px;color:var(--muted-text);font-size:10px}
 #capturePreviewPanel #static-demo-case-label[hidden],#capturePreviewPanel #static-demo-case[hidden]{display:none!important}
 #capturePreviewPanel #static-launch-demo{width:auto;margin:4px 0 0;padding:9px 14px;font-size:12px}
 @media(max-width:760px){#capturePreviewPanel .static-capture-flow{justify-content:space-between;gap:5px;padding:8px 5px}#capturePreviewPanel .static-capture-flow-step{gap:4px;font-size:9px}#capturePreviewPanel .static-capture-flow-step>i{width:18px;height:18px}#capturePreviewPanel .static-capture-entry-grid{grid-template-columns:1fr}}
@@ -386,7 +386,7 @@ body.static-capture-active .agent-chat{display:none!important}
 #capturePreviewPanel .static-portal-hint,
 #capturePreviewPanel .static-sidebar-help{display:none!important}
 #capturePreviewPanel .static-demo-launcher p,
-#capturePreviewPanel .static-capture-launcher p{font-size:12px}
+#capturePreviewPanel .static-capture-launcher p{font-size:10px}
 #capturePreviewPanel .static-job-result-count,
 #capturePreviewPanel .static-job-filters,
 #capturePreviewPanel .static-job-card p,
