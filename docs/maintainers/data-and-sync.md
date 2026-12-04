@@ -1,20 +1,24 @@
-# Data and Sync
+# 数据与同步机制
 
-## Source of Truth
+## 唯一数据来源
 
 - 投递记录、官网进度和 JD 以 `--database` 指定的 SQLite 文件为准；默认路径是启动目录下的 `assets/applications.sqlite3`。
 - 面板、捕获导入、官网查询、同步和 JD 采集都读写该数据库。
 - `config/captures/*-latest.json` 是本地捕获输入，不是投递台账。旧站点状态 JSON 和 `assets/progress.xlsx` 不再作为运行时数据源。
 - 可使用 `export-excel` 显式生成工作簿备份；SQLite 文件应随本机数据定期备份。
 
-## Keep Components Aligned
+## 让工作台和助手使用同一数据库
 
 - 面板与本地助手必须使用相同的数据库路径。
 - 面板的 `/api/config` 和本地助手的 `/health` 可查看实际解析路径。
 - 扩展上传捕获前会检查路径和协议版本；当前本地助手协议版本为 2。
 - 出现路径不一致时，使用相同的 `--database` 绝对路径重新启动面板和助手。不要删除或替换数据库来处理路径问题。
 
-## Sync Entry Points
+## 公司目录生成
+
+只有调整公司域名、别名、供应商或进度查询模式时，才需要在项目目录运行 `python scripts/generate_company_catalog.py` 更新扩展目录。提交前运行 `python scripts/generate_company_catalog.py --check` 检查生成文件，并将源文件与更新后的 JSON 一起提交。正常捕获不会修改公司目录。
+
+## 同步入口与完成条件
 
 | 入口                               | 作用                                             | 成功条件                                                           |
 | ---------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
@@ -27,9 +31,7 @@
 
 工作台表格读取和官网进度同步不会触发标题修复或公司名推断。需要执行这些维护时，在项目目录运行 `job-application-tracker maintain-database`；可通过 `--database`、`--job-catalog-snapshot` 和 `--llm-config` 指定数据和配置路径。
 
-官网进度同步直接处理 SQLite 投递记录。
-
-## Write and Failure Behavior
+## 写入与失败处理
 
 - 只有 SQLite 事务提交成功才计入业务写入成功。解析或网络请求成功不能替代数据库提交。
 - 单条记录失败不会回滚其他已成功记录；最终事务提交失败时整体操作失败。

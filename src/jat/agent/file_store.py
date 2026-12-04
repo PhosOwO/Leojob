@@ -8,7 +8,6 @@ import shutil
 import stat
 import threading
 import time
-import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -139,15 +138,9 @@ class ConversationFileStore:
                 raise ConversationStoreError("无法安全设置会话存储权限。") from None
 
     def _warn_windows_acl_fallback(self) -> None:
-        if self._windows_acl_warning_emitted:
-            return
+        # ACL tightening can be denied on some Windows installations. Keep
+        # the existing inherited-ACL fallback without flooding the console.
         self._windows_acl_warning_emitted = True
-        warnings.warn(
-            "Windows 拒绝收紧 Agent 会话目录权限，将沿用该目录的继承权限。 "
-            "请确认当前 Windows 用户对该目录有独占访问权。",
-            RuntimeWarning,
-            stacklevel=3,
-        )
 
     @staticmethod
     def _reject_windows_reparse_components(path: Path) -> None:

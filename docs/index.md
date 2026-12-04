@@ -1,18 +1,29 @@
-# 文档
+# 帮助与文档
 
-按使用场景选择说明。产品操作说明使用中文；开发文档面向贡献者。
+## 我是第一次使用
 
-## 使用指南
+1. 先看[快速开始](user-guide.md)：安装并打开本地工作台。
+2. 了解[岗位和投递怎么管理](user-guide.md#记录岗位和投递)。
+3. 需要同步招聘网站时，按[捕获扩展指南](capture-extension.md)安装扩展。
 
-- [用户指南](user-guide.md)：安装、启动、主要功能和常见问题。
-- [在线静态 Demo](../static-demo-site/README.md)：通过 GitHub Pages 体验虚构数据工作台和捕获流程。
-- [本地内存演示模式](interactive-demo.md)：在本机启动 Python 服务体验临时样例数据。
-- [Chrome 捕获扩展](capture-extension.md)：安装扩展、捕获个人投递记录、使用填写助手和排查问题。
+也可以先体验[在线演示](https://phosowo.github.io/job-application-tracker/)；演示使用虚构数据，不会登录招聘网站。
+
+## 我想了解某项功能
+
+- [小狸助手](assistant-guide.md)：能查什么、哪些操作需要确认、如何管理聊天记录。
+- [本机数据与隐私](privacy-and-data.md)：数据保存位置，以及使用外部服务时会发送什么。
+- [本地演示模式](interactive-demo.md)：在电脑上运行临时样例工作台。
+- [捕获扩展](capture-extension.md)：安装扩展并同步招聘网站进度。
+- [网申表单填写](form-filling-guide.md)：用已保存的简历资料填写表单并检查结果。
 
 ## 开发与维护
 
-- [浏览器端到端测试](development-testing.md)：运行本机浏览器测试及测试资料边界。
-- [数据与同步](data-and-sync.md)：SQLite 数据来源、同步入口和成功条件。
-- [诊断](diagnostics.md)：诊断日志、隐私边界和故障分类。
-- [简历资料字段映射](resume-profile-field-mapping.md)：资料 schema、稳定路径和记录归属。
-- [捕获规则编写](capture-rule-authoring.md)：根据网站捕获证据新增或修复公司解析规则。
+以下资料面向开发者，日常使用工作台不需要阅读。
+
+- [数据与同步机制](maintainers/data-and-sync.md)
+- [诊断记录与错误分类](maintainers/diagnostics.md)
+- [捕获规则编写](maintainers/capture-rule-authoring.md)
+- [简历资料字段结构](maintainers/resume-profile-schema.md)
+- [浏览器端到端测试](maintainers/browser-testing.md)
+- [静态演示内容底稿](maintainers/static-demo-content-v1.md)
+- [静态演示站的构建与发布](../static-demo-site/README.md)

@@ -1,6 +1,6 @@
-# 校招进度
+# 介绍
 
-**校招进度（Job Application Tracker）**是一个本机优先的求职管理工具，帮助你整理岗位、管理投递、跟踪招聘进度，并根据简历和 JD 准备求职材料。
+Leo 求职助手(Job Application Tracker)是一个本机求职管理工具，帮助你整理岗位、管理投递、跟踪招聘进度，并根据简历和 JD 提出合适的建议。
 
 你可以先体验在线静态 Demo，也可以在 Windows 上运行完整的本地工作台。
 
@@ -22,7 +22,21 @@ python -m venv .venv
 .\.venv\Scripts\job-application-tracker.exe start
 ```
 
-打开 <http://127.0.0.1:8770>。首次启动会创建本机数据库 `assets/applications.sqlite3`。结束工作台时，在启动窗口按 `Ctrl+C`。
+打开 <http://127.0.0.1:8770>。首次启动会创建本机数据库 `assets/applications.sqlite3`。使用 `Ctrl+C` 结束服务。
+
+### Agent 一键配置
+
+在项目目录中把下面的指令发给 Codex、Claude Code 等 AI Agent，它会带你完成首次配置：
+
+```text
+请按 README 和用户指南帮我配置 Leo 求职助手：检查 Python 3.11+，创建 .venv，安装并启动工作台。然后分项引导我按需配置：
+1. 模型服务 API
+2. 腾讯文档 Token
+3. Chrome/Edge 捕获扩展
+密钥由我在工作台设置中输入；扩展权限由我在浏览器确认。最后告诉我访问地址和停止方法。遇到问题时说明原因和解决办法。
+```
+
+工作台地址：<http://127.0.0.1:8770>。API 和腾讯文档配置见「设置」；扩展步骤见[捕获扩展指南](docs/capture-extension.md)。
 
 ### 主要功能
 
@@ -33,15 +47,14 @@ python -m venv .venv
 - **网申资料**：从简历整理网申字段，供填写招聘网站表单时使用。
 - **小狸助手**：查询本地投递和岗位信息；配置模型服务后可使用相关 AI 功能。
 
-首次使用可以从「岗位机会」查看岗位并建立投递记录。要同步招聘网站的进度，请先安装扩展、登录招聘网站，再进入个人投递记录页。完整操作说明见[用户指南](docs/user-guide.md)。
+首次使用可以从「岗位机会」查看岗位并建立投递记录。要同步招聘网站的进度，请先安装扩展、登录招聘网站，再进入个人投递记录页。更多功能说明见[文档导航](docs/index.md)。
 
-## 数据与外部服务
-
-投递数据库和工作台配置保存在本机。使用模型服务或腾讯文档同步时，需要你自行配置对应服务；相关内容会发送到你选择的服务。使用前请阅读[用户指南中的隐私说明](docs/user-guide.md#local-data-and-privacy)。不要提交 `config/` 中的密钥、个人捕获数据或本机数据库。
 
 ## 文档
 
-- [用户指南](docs/user-guide.md)：安装、主要功能、配置和隐私说明
+- [文档导航](docs/index.md)：按使用场景查找操作说明和开发资料
+- [快速开始](docs/user-guide.md)：安装和工作台基本操作
+- [本机数据与隐私](docs/privacy-and-data.md)：数据保存位置及外部服务说明
 - [静态演示站指南](static-demo-site/README.md)：Demo 的构建、本地预览和发布
 - [捕获扩展指南](docs/capture-extension.md)：安装和使用浏览器扩展
-- [演示内容规划](docs/demo-content-v1.md)：静态 Demo 使用的虚构内容与数据关联
+- [演示内容底稿](docs/maintainers/static-demo-content-v1.md)：静态 Demo 的虚构内容与数据关联

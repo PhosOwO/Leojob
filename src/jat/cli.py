@@ -49,10 +49,7 @@ def main() -> None:
         run_dashboard_from_args(args)
         return
     if getattr(args, "command", None) == "start":
-        print(" /\\_/\\")
-        print("( o.o )")
-        print(" > ^ <")
-        print(f"start at  http://{args.host}:{args.port}", flush=True)
+        print(f"🦊小狸工作台已启动  http://{args.host}:{args.port}", flush=True)
         helper_args = argparse.Namespace(
             host=args.helper_host,
             port=args.helper_port,

@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   "use strict";
   const data = window.DEMO_DATA;
   if (!data) return;
@@ -70,7 +70,7 @@
           <span class="static-browser-site-icon" aria-hidden="true">ⓘ</span>
           <div id="static-browser-address" class="static-browser-address">campus.maochang.example/campus/jobs</div>
           <span class="static-browser-more" aria-hidden="true">☆　⋮</span>
-          <button id="static-extension-icon" class="static-extension-icon" type="button" aria-label="打开小狸捕获扩展" aria-expanded="false" title="小狸校招进度"><img src="./static/images/little-fox.png" alt=""><i></i></button>
+          <button id="static-extension-icon" class="static-extension-icon" type="button" aria-label="打开小狸捕获扩展" aria-expanded="false" title="Leo 求职工作台"><img src="./static/images/little-fox.png" alt=""><i></i></button>
           <button id="static-capture-back" class="static-browser-back" type="button">返回入口</button>
         </div>
         <div class="static-browser-shell">
@@ -86,8 +86,8 @@
           <div id="static-portal-content" class="static-portal-content"></div>
           <div class="static-portal-disclaimer" aria-hidden="true"></div>
         </div>
-        <aside id="static-extension-popup" class="static-extension-popup" hidden aria-label="校招进度扩展弹窗">
-          <header><span class="static-popup-avatar"><img src="./static/images/little-fox.png" alt=""></span><div><strong>小狸 · 校招进度</strong><small>岗位捕获器</small></div><button id="static-extension-close" type="button" aria-label="关闭扩展弹窗">×</button></header>
+        <aside id="static-extension-popup" class="static-extension-popup" hidden aria-label="Leo 求职扩展弹窗">
+          <header><span class="static-popup-avatar"><img src="./static/images/little-fox.png" alt=""></span><div><strong>小狸 · Leo 求职</strong><small>岗位捕获器</small></div><button id="static-extension-close" type="button" aria-label="关闭扩展弹窗">×</button></header>
           <div class="static-popup-site"><strong id="static-popup-company">尚未识别页面</strong><span id="static-popup-host">127.0.0.1</span></div>
           <div class="static-popup-state"><i></i><span id="static-popup-state-label">就绪</span><span class="static-popup-request-count"><b id="static-popup-request-count">0</b> <span id="static-popup-request-unit">条请求</span></span></div>
           <p id="static-popup-message" aria-live="polite">打开个人投递记录页后，可以完成并保存捕获。</p>
@@ -310,7 +310,7 @@
   }
   function renderPortal() {
     if (!capture) {
-      document.querySelector("#static-portal-company").textContent = "校招进度 · 捕获演示";
+      document.querySelector("#static-portal-company").textContent = "Leo 求职 · 捕获演示";
       document.querySelector("#static-browser-address").textContent = "campus.maochang.example/campus/jobs";
       browser.querySelector(".static-portal-topbar nav").hidden = true;
       extensionIcon.hidden = true;
