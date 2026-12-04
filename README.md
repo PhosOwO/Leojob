@@ -24,9 +24,7 @@ python -m venv .venv
 
 打开 <http://127.0.0.1:8770>。首次启动会创建本机数据库 `assets/applications.sqlite3`。使用 `Ctrl+C` 结束服务。
 
-### 用 AI Agent 安装和启动
-
-需要 AI Agent 帮忙安装和启动时，可在项目目录向 Codex、Claude Code 等发送下面的指令：
+### 用 Agent 安装和启动
 
 ```text
 请在当前项目目录检查 Python 3.11+，创建 .venv，安装并启动 Leo 求职助手。启动后告诉我访问地址和如何停止；遇到问题时说明原因和解决办法。
