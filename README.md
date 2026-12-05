@@ -6,7 +6,9 @@ Leo 求职助手(Job Application Tracker) 是一个本机求职管理工具，�
 
 ## 在线 Demo
 
-[打开 GitHub Pages 演示](https://phosowo.github.io/job-application-tracker/)。页面使用虚构数据演示工作台、投递捕获和网申资料填写，不连接真实招聘网站或提交申请。构建与发布说明见[静态演示站指南](static-demo-site/README.md)。
+[打开 GitHub Pages 演示](https://phosowo.github.io/Leojob/)。页面使用虚构数据演示工作台、投递捕获和网申资料填写，不连接真实招聘网站或提交申请。构建与发布说明见[静态演示站指南](static-demo-site/README.md)。
+
+![Leo 求职投递进度总览](assets/demo-dashboard.png)
 
 ## 完整本地工作台
 

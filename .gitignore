@@ -14,6 +14,9 @@ config/captures/*.json
 config/jd/*.json
 config/jd/*.md
 assets/
+!assets/
+assets/*
+!assets/demo-dashboard.png
 .pytest/
 .venv/
 node_modules/
