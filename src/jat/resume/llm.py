@@ -69,7 +69,7 @@ def test_llm_connection(config: LlmConfig) -> None:
     _validate_config(config)
     payload = {
         "model": config.model,
-        "messages": [{"role": "user", "content": "Reply with {\"ok\":true}."}],
+        "messages": [{"role": "user", "content": "Reply with a JSON object like {\"ok\":true}."}],
         "response_format": {"type": "json_object"},
     }
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

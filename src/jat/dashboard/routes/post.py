@@ -33,7 +33,7 @@ def handle_post(self, context: DashboardRequestContext) -> None:
     allowed_routes = frozenset().union(
         settings.ROUTES, jd.ROUTES, catalog.ROUTES, applications.ROUTES,
         resume.ROUTES, POST_ROUTES,
-        {"/api/settings/test", "/api/sync"},
+        {"/api/sync"},
     )
     if route not in allowed_routes:
         self._send_json(404, {"ok": False, "error": "not found"})
