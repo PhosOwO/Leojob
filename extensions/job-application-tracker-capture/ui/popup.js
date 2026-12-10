@@ -40,10 +40,10 @@ async function refresh() {
   const recognition = await chrome.runtime.sendMessage({ type: "recognizePage", url: currentTab.url }).catch(() => null);
   document.getElementById("company").textContent = isCaptureUnavailable
     ? "当前页面不可捕获"
-    : recognition?.recognized ? recognition.label : "未识别招聘平台";
+    : recognition?.recognized ? recognition.label : "招聘网站";
   document.getElementById("recognition").textContent = isCaptureUnavailable
     ? "请切换到招聘网站页面。"
-    : recognition?.recognized ? "已识别，可开始捕获。" : "可在投递记录页尝试捕获。";
+    : recognition?.recognized ? "已就绪，可开始捕获。" : "可从投递记录页开始捕获。";
   const connected = await chrome.runtime.sendMessage({ type: "checkDashboardConnection" }).catch(() => ({ ok: false }));
   const connection = document.getElementById("connection");
   connection.lastChild.textContent = connected?.ok ? "本地助手在线" : "本地助手离线";

@@ -174,8 +174,10 @@ def applications_from_capture(
             response = request.get("responseJson") if isinstance(request, dict) else None
             if not candidate.id_path:
                 record_issue(ISSUES["APPLICATION_ID_MISSING"], company=company,
-                             evidence={"request_index": candidate.request_index, "array_path": candidate.array_path},
-                             action="保留记录，不按岗位名称去重")
+                             evidence={"request_index": candidate.request_index, "array_path": candidate.array_path,
+                                       "applied_at_path": candidate.applied_at_path or "",
+                                       "local_identity_available": bool(candidate.applied_at_path)},
+                             action="尝试用可验证的本地指纹匹配；无法唯一匹配时保留多条记录")
             if not candidate.status_path:
                 record_issue(ISSUES["STATUS_FIELD_MISSING"], company=company,
                              evidence={"request_index": candidate.request_index, "array_path": candidate.array_path})
@@ -208,6 +210,17 @@ def applications_from_capture(
                                    if normalize_timestamp(_get_path(item, path))), None)
                 if applied_at:
                     extra["applied_at"] = applied_at
+                # Keep only stable job identifiers needed to build a local
+                # no-official-ID fingerprint. The full capture remains local.
+                stable_job_keys = {
+                    "jobid", "positionid", "jobadid", "jobcode", "positioncode",
+                    "jobpostid", "applypositionid", "atspositionid",
+                }
+                for field_name, field_value in item.items():
+                    normalized_name = "".join(char.lower() for char in str(field_name) if char.isalnum())
+                    if (normalized_name in stable_job_keys
+                            and isinstance(field_value, (str, int)) and not isinstance(field_value, bool)):
+                        extra[str(field_name)] = field_value
                 extra["_capture_evidence"] = {
                     "request_index": candidate.request_index, "item_index": item_index,
                     "array_path": candidate.array_path,

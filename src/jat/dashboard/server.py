@@ -28,6 +28,7 @@ from jat.dashboard.data import (
     read_categories,
     read_opportunities,
     read_database_table,
+    schedule_application_maintenance,
     sync_database,
     summary_to_payload,
     update_database_company_label,
@@ -238,6 +239,12 @@ def run_dashboard_from_args(args: argparse.Namespace) -> None:
         job_marks_path=Path("config") / "job_catalog_marks.json",
         demo_mode=bool(getattr(args, "demo", False)),
     )
+    if not bool(getattr(args, "demo", False)):
+        schedule_application_maintenance(
+            database_path,
+            opportunity_catalog_path=Path("config") / "job_catalog_snapshot.json",
+            llm_config_path=llm_config_path,
+        )
     server = ThreadingHTTPServer((args.host, args.port), handler_type)
     server.daemon_threads = True
 

@@ -20,6 +20,7 @@ class SyncRecord:
     capture_uuid: str | None = None
     capture_host: str | None = None
     source_application_id: str | None = None
+    source_fingerprint: str | None = None
     jd_description: str | None = None
     jd_responsibilities: str | None = None
     jd_requirements: str | None = None
@@ -46,6 +47,7 @@ def records_from_database(rows: list[dict[str, Any]]) -> list[SyncRecord]:
             last_queried_at=row.get("last_queried_at"), company_key=row.get("company_key"),
             capture_uuid=extra.get("capture_uuid"), capture_host=extra.get("capture_host"),
             source_application_id=row.get("source_application_id") or extra.get("source_id"),
+            source_fingerprint=row.get("source_fingerprint") or extra.get("source_fingerprint"),
             jd_description=row.get("jd_description"), jd_responsibilities=row.get("jd_responsibilities"),
             jd_requirements=row.get("jd_requirements"), jd_bonus=row.get("jd_bonus"),
             jd_location=row.get("jd_location"), jd_project=row.get("jd_project"),

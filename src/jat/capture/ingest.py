@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 import hashlib
@@ -59,6 +59,7 @@ SUMMARY_MESSAGES = {
     "json_invalid": "响应格式无效，请重新捕获",
     "items_path_mismatch": "接口结构已变化，请重新捕获",
 }
+
 
 
 @dataclass(frozen=True)
@@ -335,6 +336,8 @@ def ingest_capture_payload(
         record_exception(exc, issue=ISSUES["SITE_STATUS_UPDATE_FAILED"])
         sync_state_status = "failed"
         result_status = "site_status_write_failed"
+    if updated > 0:
+        _schedule_application_maintenance(database_path, llm_config_path)
     return capture_path, CaptureIngestSummary(
         status=result_status,
         message=(summary_message(result_status)
@@ -511,6 +514,22 @@ def _queue_rule_proposal(
 
 def resume_pending_capture_rule_proposals(database_path: Path) -> None:
     """Resume durable proposal jobs after the local helper starts."""
+    marker = "capture_rule_retry_optional_fingerprint_v1"
+    with database_session(database_path) as connection:
+        completed = connection.execute("SELECT 1 FROM app_metadata WHERE key=?", (marker,)).fetchone()
+        if completed is None:
+            retryable = connection.execute(
+                "SELECT proposal_id,capture_path FROM capture_rule_proposals "
+                "WHERE status='failed' AND detail IN ('ValueError','ResumeLlmError')"
+            ).fetchall()
+            for row in retryable:
+                if Path(str(row["capture_path"])).is_file():
+                    connection.execute(
+                        "UPDATE capture_rule_proposals SET status='queued',detail='',updated_at=datetime('now') "
+                        "WHERE proposal_id=?",
+                        (row["proposal_id"],),
+                    )
+            connection.execute("INSERT OR REPLACE INTO app_metadata(key,value) VALUES(?,?)", (marker, "1"))
     for task in pending_capture_rule_proposals(database_path):
         _start_rule_proposal(database_path, str(task["proposal_id"]))
 
@@ -637,13 +656,25 @@ def _process_rule_proposal(
                              if candidate.method == rule.method
                              and candidate.array_path == rule.items_path
                              and rule.url_contains in urlparse(candidate.url).netloc + urlparse(candidate.url).path), None)
-            if selected is None or not rule.id_path:
-                raise ValueError("proposal lacks an evidence-backed request or official application ID path")
+            if selected is None:
+                raise ValueError("proposal lacks an evidence-backed request")
             from jat.capture.discovery import _is_identity_field
+            id_is_supported = bool(
+                rule.id_path and rule.id_path in selected.id_paths and _is_identity_field(rule.id_path)
+            )
+            if not id_is_supported and selected.applied_at_path:
+                # A semantically unverified ID must not block a safe local
+                # fingerprint when the captured application time is supported.
+                rule = replace(
+                    rule, id_path=None, id_paths=(),
+                    applied_at_path=selected.applied_at_path,
+                    applied_at_paths=(selected.applied_at_path,),
+                )
             if (rule.job_title_path not in selected.job_title_paths
                     or rule.status_path not in selected.status_paths
-                    or rule.id_path not in selected.id_paths
-                    or not _is_identity_field(rule.id_path)
+                    or (rule.id_path and not id_is_supported)
+                    or (not rule.id_path and (not rule.applied_at_path
+                                              or rule.applied_at_path not in selected.applied_at_paths))
                     or rule.applied_at_path and rule.applied_at_path not in selected.applied_at_paths):
                 raise ValueError("proposed field paths are not supported by the discovered sample structure")
             if not isinstance(requests, list) or not 0 <= selected.request_index < len(requests):
@@ -655,10 +686,14 @@ def _process_rule_proposal(
             if not isinstance(items, list) or not items or any(not isinstance(item, dict) for item in items):
                 raise ValueError("proposed list path does not resolve to a complete record array")
             replayed = applications_from_rule(capture, rule, diagnostics=False, request_index=selected.request_index)
-            if len(replayed) != len(items) or any(not app.source_id or not _valid_proposed_title(app.job_title) for app in replayed):
-                raise ValueError("proposed rule did not parse every sample row with a stable ID and readable title")
-            if len({app.source_id for app in replayed}) != len(replayed):
-                raise ValueError("proposed application ID path collides within the sample")
+            if len(replayed) != len(items) or any(
+                (not app.source_id and not _capture_source_fingerprint(app))
+                or not _valid_proposed_title(app.job_title) for app in replayed
+            ):
+                raise ValueError("proposed rule did not parse every row with a stable ID or local fingerprint")
+            identities = [app.source_id or _capture_source_fingerprint(app) for app in replayed]
+            if len(set(identities)) != len(replayed):
+                raise ValueError("proposed record identities collide within the sample")
             session_payload = _session_payload_from_rule(capture, rule, request_index=selected.request_index)
             updated, write_failures = upsert_capture_applications(
                 database_path, replayed, company_label=_company_label(capture),
@@ -667,6 +702,9 @@ def _process_rule_proposal(
             )
             if write_failures or updated != len(replayed):
                 raise ValueError("replayed records were not all written successfully")
+            _schedule_application_maintenance(
+                database_path, Path(str(task["llm_config_path"])) if task.get("llm_config_path") else None,
+            )
             record_step("当前捕获已通过修正规则完整回放并写入 SQL", evidence={"record_count": len(replayed)})
             parsed = urlparse(selected.url)
             rule_id = hashlib.sha256(f"{company}|{parsed.netloc}|{rule.method}|{parsed.path}".encode()).hexdigest()[:24]
@@ -702,7 +740,24 @@ def _process_rule_proposal(
         except Exception as exc:
             update_capture_rule_proposal(database_path, proposal_id, "failed", type(exc).__name__)
             record_issue(ISSUES["RULE_PROPOSAL_FAILED"], company=company,
-                         evidence={"proposal_id": proposal_id, "failure_type": type(exc).__name__})
+                         evidence={"proposal_id": proposal_id, "failure_type": type(exc).__name__,
+                                   "failure_reason": _proposal_failure_reason(exc)})
+
+
+def _proposal_failure_reason(exc: Exception) -> str:
+    message = str(exc)
+    reasons = {
+        "proposal lacks an evidence-backed request": "request_not_selected",
+        "proposed field paths are not supported by the discovered sample structure": "unsupported_field_paths",
+        "selected request is missing": "selected_request_missing",
+        "selected request is not the first page": "first_page_not_captured",
+        "proposed list path does not resolve to a complete record array": "list_path_mismatch",
+        "proposed rule did not parse every row with a stable ID or local fingerprint": "record_identity_missing",
+        "proposed record identities collide within the sample": "record_identity_collision",
+        "proposed rule did not parse every sample row with a stable ID and readable title": "record_replay_incomplete",
+        "proposal lacks an evidence-backed request or official application ID path": "official_identity_missing",
+    }
+    return reasons.get(message, "proposal_or_replay_error")
 
 
 def _valid_proposed_title(value: str) -> bool:
@@ -716,19 +771,36 @@ def _valid_proposed_title(value: str) -> bool:
     )
 
 
+def _capture_source_fingerprint(application: RawApplication) -> str | None:
+    from jat.persistence.applications import _capture_source_fingerprint as fingerprint
+
+    return fingerprint(application)
+
+
+def _schedule_application_maintenance(database_path: Path, llm_config_path: Path | None) -> None:
+    from jat.dashboard.data import schedule_application_maintenance
+
+    schedule_application_maintenance(
+        database_path,
+        opportunity_catalog_path=Path("config") / "job_catalog_snapshot.json",
+        llm_config_path=llm_config_path,
+    )
+
+
 def _propose_structural_rule(company: str, candidates: list[object]) -> CaptureRule:
     """Create a conservative rule only when one structural candidate is decisive."""
     from jat.capture.discovery import CandidateEvidence, _is_identity_field
 
     usable = [candidate for candidate in candidates
               if isinstance(candidate, CandidateEvidence)
-              and candidate.job_title_path and candidate.status_path and candidate.id_path
-              and _is_identity_field(candidate.id_path)]
+              and candidate.job_title_path and candidate.status_path
+              and ((candidate.id_path and _is_identity_field(candidate.id_path))
+                   or candidate.applied_at_path)]
     distinct: dict[tuple[object, ...], CandidateEvidence] = {}
     for candidate in usable:
         parsed = urlparse(candidate.url)
         key = (candidate.method, parsed.netloc.lower(), parsed.path, candidate.array_path,
-               candidate.job_title_path, candidate.status_path, candidate.id_path)
+               candidate.job_title_path, candidate.status_path, candidate.id_path, candidate.applied_at_path)
         existing = distinct.get(key)
         if existing is None or candidate.score > existing.score:
             distinct[key] = candidate
@@ -749,12 +821,12 @@ def _propose_structural_rule(company: str, candidates: list[object]) -> CaptureR
         items_path=selected.array_path,
         job_title_path=selected.job_title_path,
         status_path=selected.status_path,
-        id_path=selected.id_path,
-        applied_at_path=None,
+        id_path=selected.id_path or None,
+        applied_at_path=selected.applied_at_path or None,
         job_title_paths=(selected.job_title_path,),
         status_paths=(selected.status_path,),
-        id_paths=(selected.id_path,),
-        applied_at_paths=(),
+        id_paths=(selected.id_path,) if selected.id_path else (),
+        applied_at_paths=(selected.applied_at_path,) if selected.applied_at_path else (),
         status_map={},
         kind="list",
         source="llm",

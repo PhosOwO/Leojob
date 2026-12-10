@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -422,11 +423,19 @@ def upsert_capture_applications(
     applications = _latest_application_per_company_title(applications)
     count = 0
     failures = 0
+    fingerprint_counts = Counter(
+        value for value in (_capture_source_fingerprint(app) for app in applications) if value
+    )
     unstable_counts: dict[tuple[str, str], int] = {}
     for app in applications:
         company_key = _text(getattr(app, "company", None))
         title = _text(getattr(app, "job_title", None)).casefold()
-        if company_key and title and not _text(getattr(app, "source_id", None)) and not _capture_source_fingerprint(app):
+        extra = getattr(app, "extra", {})
+        observation_id = _text(extra.get("capture_observation_id")) if isinstance(extra, dict) else ""
+        fingerprint = _capture_source_fingerprint(app)
+        fingerprint_is_unique = bool(fingerprint and fingerprint_counts.get(fingerprint) == 1)
+        if (company_key and title and not _text(getattr(app, "source_id", None))
+                and not observation_id and not fingerprint_is_unique):
             key = (company_key, title)
             unstable_counts[key] = unstable_counts.get(key, 0) + 1
     with database_session(path) as connection:
@@ -461,17 +470,22 @@ def upsert_capture_applications(
                 source_id = _text(getattr(app, "source_id", None))
                 source_fingerprint = _capture_source_fingerprint(app)
                 observation_id = _text(app_extra.get("capture_observation_id"))
+                fingerprint_is_unique = bool(
+                    source_fingerprint and fingerprint_counts.get(source_fingerprint) == 1
+                )
                 company_uuid, _ = _company_identity(connection, company_key, company_label)
                 source_system = _source_system({"capture_host": capture_host}, company_key)
                 identity = None
                 if source_id:
                     identity = _identity_registry_row(connection, company_uuid, source_system, "source_id", source_id)
+                if identity is None and not source_id and fingerprint_is_unique:
+                    identity = _identity_registry_row(
+                        connection, company_uuid, source_system, "fingerprint", source_fingerprint
+                    )
                 if identity is None and observation_id:
                     identity = _identity_registry_row(
                         connection, company_uuid, source_system, "fingerprint", f"capture-observation:{observation_id}"
                     )
-                if identity is None and source_fingerprint and not observation_id:
-                    identity = _identity_registry_row(connection, company_uuid, source_system, "fingerprint", source_fingerprint)
                 if identity is not None:
                     if identity["state"] == "conflict":
                         raise ValueError("来源身份存在多条历史记录，已跳过以避免错误重绑")
@@ -499,7 +513,7 @@ def upsert_capture_applications(
                         raise ValueError("官网申请 ID 对应多条本地记录，已跳过以避免重绑身份")
                     if by_source_id:
                         row = by_source_id[0]
-                if row is None and source_fingerprint and not observation_id:
+                if row is None and source_fingerprint and fingerprint_is_unique and not source_id:
                     same_title = [candidate for candidate in candidates
                                   if candidate["job_title"].casefold() == title.casefold()
                                   and not str(candidate["source_application_id"] or "")]
@@ -555,8 +569,9 @@ def upsert_capture_applications(
                     connection, company_uuid=company_uuid, source_system=source_system,
                     source_id=source_id,
                     fingerprint=(
-                        f"capture-observation:{observation_id}" if observation_id and not source_id
-                        else source_fingerprint
+                        source_fingerprint if source_id or fingerprint_is_unique
+                        else f"capture-observation:{observation_id}" if observation_id
+                        else None
                     ),
                     record_uuid=record_id,
                     state="archived" if is_archived else "active", location="active",
@@ -589,6 +604,9 @@ def upsert_capture_applications(
 def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
     selected: dict[str, Any] = {}
     selected_times: dict[str, float | None] = {}
+    fingerprint_counts = Counter(
+        value for value in (_capture_source_fingerprint(app) for app in applications) if value
+    )
     for index, app in enumerate(applications):
         company_key = _text(getattr(app, "company", None))
         if not company_key:
@@ -601,9 +619,10 @@ def _latest_application_per_company_title(applications: list[Any]) -> list[Any]:
         # Official IDs remain authoritative. A local fingerprint can distinguish
         # no-ID records without pretending that a job ID is an application ID.
         observation_id = _text(extra.get("capture_observation_id")) if isinstance(extra, dict) else ""
+        fingerprint_is_unique = bool(source_fingerprint and fingerprint_counts.get(source_fingerprint) == 1)
         key = (company_key, f"id:{source_id}" if source_id else
+               f"fingerprint:{source_fingerprint}" if fingerprint_is_unique else
                f"observation:{observation_id}" if observation_id else
-               f"fingerprint:{source_fingerprint}" if source_fingerprint else
                f"unidentified:{index}")
         previous = selected_times.get(key)
         if key not in selected or (timestamp is not None and (previous is None or timestamp > previous)):
@@ -643,8 +662,11 @@ def _capture_source_fingerprint(app: Any) -> str | None:
     stable_job_fields = sorted(set(stable_job_fields))
     if not title or not company or (not applied_at and not stable_job_fields):
         return None
+    # Application time is the stronger discriminator when present and keeps
+    # fingerprints compatible with records created before job IDs were retained.
     identity = json.dumps(
-        {"company": company, "title": title, "applied_at": applied_at, "job_fields": stable_job_fields},
+        {"company": company, "title": title, "applied_at": applied_at,
+         "job_fields": stable_job_fields if not applied_at else []},
         ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     )
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()

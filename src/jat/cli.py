@@ -25,6 +25,11 @@ def main() -> None:
     if getattr(args, "command", None) == "session-helper":
         run_session_helper_from_args(args)
         return
+    if getattr(args, "command", None) == "mcp":
+        from jat.mcp_server import run_mcp_from_args
+
+        run_mcp_from_args(args)
+        return
     if getattr(args, "command", None) == "inspect-capture":
         inspect_capture_from_args(args)
         return
@@ -127,6 +132,26 @@ def parse_args() -> argparse.Namespace:
         help="Path to local LLM config used for unknown capture discovery.",
     )
     session_helper.add_argument("--token", help="Optional fixed helper token. Defaults to a generated token.")
+
+    mcp = subparsers.add_parser(
+        "mcp",
+        help="Expose LeoJob's read-only job and application tools over MCP Streamable HTTP.",
+    )
+    mcp.add_argument("--host", default="127.0.0.1", help="Bind host. Keep the default for local tunnel use.")
+    mcp.add_argument("--port", type=int, default=8766, help="MCP server port.")
+    mcp.add_argument(
+        "--transport", choices=("stdio", "streamable-http"), default="streamable-http",
+        help="MCP transport. Use stdio when an agent launches this local process.",
+    )
+    mcp.add_argument("--database", type=Path, default=DEFAULT_DATABASE_PATH, help="Unified application database path.")
+    mcp.add_argument(
+        "--catalog", type=Path, default=Path("config") / "job_catalog_snapshot.json",
+        help="LeoJob job catalog snapshot path.",
+    )
+    mcp.add_argument(
+        "--marks", type=Path, default=Path("config") / "job_catalog_marks.json",
+        help="LeoJob job catalog marks path.",
+    )
 
     inspect_capture_parser = subparsers.add_parser(
         "inspect-capture",

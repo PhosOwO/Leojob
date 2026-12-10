@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import sqlite3
+import threading
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
@@ -19,6 +22,7 @@ from jat.company.display_name import (
 from jat.progress.site_status import UI_STATUS
 from jat.core.config import load_session_configs
 from jat.resume.llm import load_llm_config
+from jat.resume.llm import complete_json
 from jat.sync import SyncSummary
 from jat.sync.cancellation import SyncCancellationToken
 from jat.sync.diagnostics import ISSUES as SYNC_ISSUES
@@ -30,6 +34,8 @@ from jat.storage import (
     reconcile_invalid_capture_titles,
 )
 from jat.capture.title_validation import is_valid_job_title
+
+_APPLICATION_MAINTENANCE_LOCK = threading.Lock()
 
 def read_database_table(
     database_path: Path,
@@ -185,14 +191,129 @@ def _resolve_company_display_names(
             label, source = suggestions.get(company_uuid, ("", "domain"))
             if not label:
                 continue
+            target_uuid = None
+            # An exact opportunity-company selection is identity evidence.
+            # A free-form LLM display-name guess is presentation-only.
+            if source == "opportunity":
+                target_uuid = _existing_company_uuid_for_label(connection, label, exclude=company_uuid)
+            if target_uuid:
+                company_uuid = _merge_inferred_company_identity(
+                    connection, company_uuid, target_uuid, label=label,
+                )
             connection.execute(
                 "UPDATE companies SET display_name=?,display_name_source=?,display_name_context_hash=?,updated_at=? "
                 "WHERE company_uuid=? AND user_display_name IS NULL",
-                (label, source, hashes[company_uuid], now, company_uuid),
+                (label, source, hashes[company["company_uuid"]], now, company_uuid),
             )
-            connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (label, company_uuid))
+            resolved_row = connection.execute(
+                "SELECT COALESCE(NULLIF(user_display_name,''),display_name) FROM companies WHERE company_uuid=?",
+                (company_uuid,),
+            ).fetchone()
+            resolved_label = str(resolved_row[0]) if resolved_row else label
+            connection.execute("UPDATE applications SET company=? WHERE company_uuid=?", (resolved_label, company_uuid))
+            alias = normalize_company_key(company["host"])
+            if alias:
+                connection.execute(
+                    "INSERT OR IGNORE INTO company_aliases(alias_type,normalized_alias,company_uuid,source,status,created_at) "
+                    "VALUES('company_key',?,?,?,'confirmed',?)",
+                    (alias, company_uuid, "llm_opportunity" if source == "opportunity" else "llm_display", now),
+                )
             resolved += 1
     return resolved
+
+
+def _existing_company_uuid_for_label(connection: sqlite3.Connection, label: str, *, exclude: str) -> str | None:
+    normalized = normalize_company_key(label)
+    if not normalized:
+        return None
+    matches: set[str] = set()
+    for row in connection.execute(
+        "SELECT company_uuid,canonical_key,display_name,user_display_name FROM companies WHERE is_archived=0"
+    ).fetchall():
+        if str(row["company_uuid"]) == exclude:
+            continue
+        if normalized in {
+            normalize_company_key(row["canonical_key"]),
+            normalize_company_key(row["display_name"]),
+            normalize_company_key(row["user_display_name"]),
+        }:
+            matches.add(str(row["company_uuid"]))
+    for row in connection.execute(
+        "SELECT company_uuid FROM company_aliases WHERE normalized_alias=? AND status='confirmed'",
+        (normalized,),
+    ).fetchall():
+        if str(row["company_uuid"]) != exclude:
+            matches.add(str(row["company_uuid"]))
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def _merge_inferred_company_identity(connection: sqlite3.Connection, source_uuid: str, target_uuid: str, *, label: str) -> str:
+    if source_uuid == target_uuid:
+        return target_uuid
+    target = connection.execute(
+        "SELECT display_name,user_display_name FROM companies WHERE company_uuid=? AND is_archived=0",
+        (target_uuid,),
+    ).fetchone()
+    if target is None:
+        return source_uuid
+    target_label = str(target["user_display_name"] or label or target["display_name"])
+    connection.execute(
+        "UPDATE applications SET company_uuid=?,company=? WHERE company_uuid=?",
+        (target_uuid, target_label, source_uuid),
+    )
+    archived_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(archived_applications)")}
+    if "company_uuid" in archived_columns:
+        archived_rows = connection.execute(
+            "SELECT record_uuid,record_json FROM archived_applications WHERE company_uuid=?", (source_uuid,),
+        ).fetchall()
+        for archived in archived_rows:
+            try:
+                record = json.loads(str(archived["record_json"] or "{}"))
+            except (TypeError, ValueError):
+                record = {}
+            if isinstance(record, dict):
+                record.update({"company_uuid": target_uuid, "company": target_label,
+                               "company_key": record.get("company_key") or archived["company_key"]})
+                connection.execute(
+                    "UPDATE archived_applications SET company_uuid=?,company_key=?,record_json=? WHERE record_uuid=?",
+                    (target_uuid, archived["company_key"], json.dumps(record, ensure_ascii=False), archived["record_uuid"]),
+                )
+    aliases = connection.execute(
+        "SELECT alias_type,normalized_alias,source,status,created_at FROM company_aliases WHERE company_uuid=?",
+        (source_uuid,),
+    ).fetchall()
+    for alias in aliases:
+        connection.execute(
+            "INSERT OR IGNORE INTO company_aliases(alias_type,normalized_alias,company_uuid,source,status,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (alias["alias_type"], alias["normalized_alias"], target_uuid, alias["source"], alias["status"], alias["created_at"]),
+        )
+    connection.execute("DELETE FROM company_aliases WHERE company_uuid=?", (source_uuid,))
+    identities = connection.execute(
+        "SELECT * FROM application_identity_registry WHERE company_uuid IN (?,?)", (source_uuid, target_uuid),
+    ).fetchall()
+    grouped: dict[tuple[str, str, str], list[object]] = {}
+    for identity in identities:
+        key = (str(identity["source_system"]), str(identity["identity_kind"]), str(identity["identity_value"]))
+        grouped.setdefault(key, []).append(identity)
+    connection.execute("DELETE FROM application_identity_registry WHERE company_uuid IN (?,?)", (source_uuid, target_uuid))
+    for (source_system, kind, value), rows in grouped.items():
+        record_ids = {str(row["record_uuid"]) for row in rows if row["record_uuid"]}
+        conflicted = any(str(row["state"]) == "conflict" for row in rows) or len(record_ids) > 1
+        chosen = max(rows, key=lambda row: str(row["updated_at"] or ""))
+        connection.execute(
+            "INSERT INTO application_identity_registry "
+            "(company_uuid,source_system,identity_kind,identity_value,record_uuid,record_location,state,conflict_count,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (target_uuid, source_system, kind, value, None if conflicted else chosen["record_uuid"],
+             None if conflicted else chosen["record_location"], "conflict" if conflicted else chosen["state"],
+             sum(int(row["conflict_count"] or 0) for row in rows) + (1 if conflicted else 0),
+             datetime.now().isoformat(timespec="seconds")),
+        )
+    connection.execute(
+        "UPDATE companies SET is_archived=1,updated_at=? WHERE company_uuid=?", (datetime.now().isoformat(timespec="seconds"), source_uuid),
+    )
+    return target_uuid
 
 
 def maintain_application_data(
@@ -208,10 +329,203 @@ def maintain_application_data(
         opportunity_catalog_path=opportunity_catalog_path,
         llm_config_path=llm_config_path,
     )
+    linked_jobs = _auto_link_catalog_jobs(
+        database_path,
+        opportunity_catalog_path=opportunity_catalog_path,
+        llm_config_path=llm_config_path,
+    )
     return {
         "invalid_titles_reconciled": reconciled_titles,
         "company_names_resolved": resolved_names,
+        "catalog_jobs_linked": linked_jobs,
     }
+
+
+def schedule_application_maintenance(
+    database_path: Path, *, opportunity_catalog_path: Path | None = None,
+    llm_config_path: Path | None = None,
+) -> None:
+    def run() -> None:
+        with _APPLICATION_MAINTENANCE_LOCK:
+            from jat.executor import operation, record_exception, record_step
+            from jat.executor.diagnostics.store import default_directory
+
+            with operation(feature="capture", name="post_capture_maintenance",
+                           directory=default_directory(database_path.parent.parent)):
+                try:
+                    result = maintain_application_data(
+                        database_path,
+                        opportunity_catalog_path=opportunity_catalog_path or Path("config") / "job_catalog_snapshot.json",
+                        llm_config_path=llm_config_path,
+                    )
+                    record_step("后台公司名称归一与岗位目录匹配完成", evidence=result)
+                except Exception as exc:
+                    record_exception(exc)
+
+    threading.Thread(target=run, name="jat-application-maintenance", daemon=True).start()
+
+
+def _auto_link_catalog_jobs(
+    database_path: Path, *, opportunity_catalog_path: Path | None, llm_config_path: Path | None,
+) -> int:
+    if opportunity_catalog_path is None or not opportunity_catalog_path.is_file():
+        return 0
+    try:
+        snapshot = json.loads(opportunity_catalog_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    raw_rows = snapshot.get("rows") if isinstance(snapshot, dict) else None
+    if not isinstance(raw_rows, list):
+        return 0
+    jobs = [row for row in raw_rows if isinstance(row, dict) and row.get("active") is not False
+            and str(row.get("id") or "").strip() and str(row.get("company") or "").strip()
+            and str(row.get("job") or "").strip()]
+    if not jobs:
+        return 0
+
+    linked = 0
+    with database_session(database_path) as connection:
+        existing = connection.execute(
+            "SELECT job_id,record_uuid FROM job_catalog_application_links"
+        ).fetchall()
+        linked_job_ids = {str(row[0]) for row in existing}
+        linked_record_ids = {str(row[1]) for row in existing}
+        attempted_rows = connection.execute(
+            "SELECT key,value FROM app_metadata WHERE key LIKE 'job_catalog_match:%'"
+        ).fetchall()
+        attempted = {str(row["key"]): str(row["value"]) for row in attempted_rows}
+        applications = connection.execute(
+            "SELECT record_uuid,company,company_key,job_title,updated_at FROM applications "
+            "WHERE is_archived=0 ORDER BY updated_at DESC,rowid DESC LIMIT 500"
+        ).fetchall()
+        pending = [row for row in applications if str(row["record_uuid"]) not in linked_record_ids
+                   and str(row["job_title"] or "").strip()]
+        jobs_by_company: dict[str, list[dict[str, str]]] = {}
+        for job in jobs:
+            company_key = normalize_company_key(str(job["company"]))
+            jobs_by_company.setdefault(company_key, []).append({
+                "id": str(job["id"]), "company": str(job["company"]), "title": str(job["job"]),
+            })
+
+        exact_matches: list[tuple[str, str, str, str]] = []
+        unmatched_by_company: dict[str, list[tuple[str, str, str]]] = {}
+        try:
+            model_config = load_llm_config(llm_config_path)
+            model_key = f"{model_config.base_url}/{model_config.model}"
+        except Exception:
+            model_key = "unconfigured"
+        context_day = datetime.now().date().isoformat()
+        for app in pending:
+            company_name = str(app["company"] or app["company_key"] or "").strip()
+            company_key = normalize_company_key(company_name)
+            title_key = _normalized_job_title(app["job_title"])
+            candidates = jobs_by_company.get(company_key, [])
+            exact = [job for job in candidates if _normalized_job_title(job["title"]) == title_key]
+            if len(exact) == 1:
+                exact_matches.append((str(app["record_uuid"]), exact[0]["id"], company_name, exact[0]["title"]))
+            elif candidates:
+                context = hashlib.sha256(json.dumps({
+                    "company": company_key, "application_title": title_key,
+                    "candidates": candidates[:120], "model": model_key, "day": context_day,
+                }, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+                memo_key = f"job_catalog_match:{app['record_uuid']}"
+                if attempted.get(memo_key) != context:
+                    unmatched_by_company.setdefault(company_key, []).append(
+                        (str(app["record_uuid"]), str(app["job_title"]), context)
+                    )
+
+        for record_uuid, job_id, _, _ in exact_matches:
+            if job_id in linked_job_ids or record_uuid in linked_record_ids:
+                continue
+            connection.execute(
+                "INSERT OR IGNORE INTO job_catalog_application_links(job_id,record_uuid,linked_at) VALUES(?,?,?)",
+                (job_id, record_uuid, datetime.now().isoformat(timespec="seconds")),
+            )
+            linked_job_ids.add(job_id)
+            linked_record_ids.add(record_uuid)
+            linked += 1
+
+        for company_key, app_items in unmatched_by_company.items():
+            candidates = jobs_by_company.get(company_key, [])[:120]
+            app_items = [(record_uuid, title, context) for record_uuid, title, context in app_items
+                         if record_uuid not in linked_record_ids]
+            if not candidates or not app_items:
+                continue
+            try:
+                result = complete_json(
+                    system_prompt=(
+                        "将已投递岗位标题匹配到同公司岗位目录。只在岗位职责方向和级别明显相同、"
+                        "仅存在语言或命名差异时匹配；不能根据公司名或相似词猜测。无法确定就不返回。"
+                        "只输出 JSON：{\"matches\":[{\"application_ref\":\"a0\",\"job_id\":\"目录中的 ID\",\"confidence\":0.0}]}"
+                    ),
+                    user_prompt=json.dumps({
+                        "applications": [{"application_ref": f"a{index}", "title": title}
+                                         for index, (_, title, _) in enumerate(app_items[:40])],
+                        "job_candidates": candidates,
+                    }, ensure_ascii=False),
+                    config_path=llm_config_path,
+                    diagnostic_operation="application_job_catalog_match",
+                    privacy_purpose="job_content",
+                )
+            except Exception:
+                for record_uuid, _, context in app_items[:40]:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO app_metadata(key,value) VALUES(?,?)",
+                        (f"job_catalog_match:{record_uuid}", context),
+                    )
+                continue
+            proposed = result.get("matches")
+            if not isinstance(proposed, list):
+                for record_uuid, _, context in app_items[:40]:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO app_metadata(key,value) VALUES(?,?)",
+                        (f"job_catalog_match:{record_uuid}", context),
+                    )
+                continue
+            allowed_ids = {job["id"] for job in candidates}
+            accepted: list[tuple[str, str]] = []
+            used_refs: set[str] = set()
+            used_jobs: set[str] = set()
+            for item in proposed:
+                if not isinstance(item, dict):
+                    continue
+                ref = str(item.get("application_ref") or "").strip()
+                job_id = str(item.get("job_id") or "").strip()
+                try:
+                    confidence = float(item.get("confidence", 0))
+                except (TypeError, ValueError):
+                    continue
+                if (not ref.startswith("a") or not ref[1:].isdigit()
+                        or int(ref[1:]) >= min(40, len(app_items))
+                        or job_id not in allowed_ids or confidence < 0.93
+                        or ref in used_refs or job_id in used_jobs or job_id in linked_job_ids):
+                    continue
+                used_refs.add(ref)
+                used_jobs.add(job_id)
+                accepted.append((app_items[int(ref[1:])][0], job_id))
+            for record_uuid, _, context in app_items[:40]:
+                connection.execute(
+                    "INSERT OR REPLACE INTO app_metadata(key,value) VALUES(?,?)",
+                    (f"job_catalog_match:{record_uuid}", context),
+                )
+            now = datetime.now().isoformat(timespec="seconds")
+            for record_uuid, job_id in accepted:
+                if record_uuid in linked_record_ids:
+                    continue
+                connection.execute(
+                    "INSERT OR IGNORE INTO job_catalog_application_links(job_id,record_uuid,linked_at) VALUES(?,?,?)",
+                    (job_id, record_uuid, now),
+                )
+                if connection.execute("SELECT changes()").fetchone()[0]:
+                    linked_job_ids.add(job_id)
+                    linked_record_ids.add(record_uuid)
+                    linked += 1
+    return linked
+
+
+def _normalized_job_title(value: object) -> str:
+    text = str(value or "").strip().casefold()
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", text)
 
 
 def _display_official_progress(value: object) -> str:

@@ -327,6 +327,7 @@ def sync_record_items(
         match = _match_applications(
             applications_cache[resolved_company],
             source_id=_text(record.source_application_id),
+            source_fingerprint=_text(record.source_fingerprint),
             job_title=_text(record.job_title),
         )
         if match is None:
@@ -912,7 +913,7 @@ def _load_from_adapter(
 
 def _match_applications(
     applications: list[RawApplication], *, source_id: str | None = None,
-    job_title: str | None = None,
+    source_fingerprint: str | None = None, job_title: str | None = None,
 ) -> ApplicationMatch | None:
     from jat.capture.title_validation import is_valid_job_title
 
@@ -930,6 +931,12 @@ def _match_applications(
             return None
         identities = {(item.job_title.strip().casefold(), item.raw_status) for item in matching}
         return ApplicationMatch(matching) if len(identities) == 1 else None
+    if source_fingerprint:
+        from jat.persistence.applications import _capture_source_fingerprint
+
+        matching = [item for item in applications if _capture_source_fingerprint(item) == source_fingerprint]
+        if matching:
+            return ApplicationMatch(matching) if len(matching) == 1 else None
     if len(applications) == 1:
         return ApplicationMatch(applications)
     title = (job_title or "").strip().casefold()

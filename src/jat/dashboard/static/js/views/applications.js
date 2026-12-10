@@ -1216,10 +1216,9 @@
         const empty = document.createElement("p");
         empty.className = "jd-text";
         empty.textContent = jdMatches.length
-          ? "暂无该岗位的 JD 匹配结果。"
-          : "暂无 JD 匹配数据。可以上传官网岗位列表 JSON，按岗位名称匹配并解析 JD。";
+          ? "岗位已识别，职位详情暂不可用。"
+          : "职位详情暂不可用。";
         panel.appendChild(empty);
-        panel.appendChild(renderJdUpload(recordUuid));
         return panel;
       }
 
@@ -1227,25 +1226,21 @@
         const status = document.createElement("p");
         status.className = "jd-text";
         status.textContent = match.status === "matched_application_only"
-          ? "已找到投递岗位，但还没有 JD 正文。"
-          : match.status === "error"
-            ? "JD 获取失败，请重新运行 collect-jds。"
-            : "没有找到匹配的 JD。";
+          ? "岗位已识别，职位详情暂不可用。"
+          : "职位详情暂不可用。";
         panel.appendChild(status);
         if (match.candidates?.length) {
           const candidate = match.candidates[0];
           if (candidate.title) appendSection(panel, "相近岗位", candidate.title);
         }
-        panel.appendChild(renderJdUpload(recordUuid));
         return panel;
       }
 
       if (match.status === "ambiguous") {
         const status = document.createElement("p");
         status.className = "jd-text";
-        status.textContent = "找到多个相近岗位，暂时无法确认匹配结果。";
+        status.textContent = "岗位已识别，职位详情暂不可用。";
         panel.appendChild(status);
-        panel.appendChild(renderJdUpload(recordUuid));
         return panel;
       }
 

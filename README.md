@@ -37,6 +37,18 @@ python -m venv .venv
 - 模型服务及腾讯文档 Token：在工作台右下角「设置」中配置。
 - Chrome/Edge 扩展：按[捕获扩展指南](docs/capture-extension.md)安装和使用。
 
+### MCP
+
+支持 Agent 查询本地岗位和投递（搜索、推荐、查看详情）
+
+复制这段提示词：
+
+```text
+为当前项目配置 LeoJob MCP：使用 `.venv\Scripts\job-application-tracker.exe mcp --transport stdio`。若已配置则勿重复添加，完成后验证连接。
+```
+
+
+
 ### 主要功能
 
 - **岗位机会**：浏览和筛选岗位、查看 JD、收藏岗位，或关联已有投递。

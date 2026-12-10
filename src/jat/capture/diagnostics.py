@@ -30,7 +30,7 @@ ISSUES = {
         ("RESPONSE_UNDETERMINED", "无法确认官网响应是否成功", "保留已有记录并检查响应结构", "warning"),
         ("BUILTIN_RULES_INVALID", "本地已验证规则无法读取", "检查本地规则文件并重新识别", "error"),
         ("JOB_FIELD_MISSING", "投递记录缺少可识别的岗位名称", "检查岗位字段路径", "warning"),
-        ("APPLICATION_ID_MISSING", "记录缺少可验证的个人申请 ID", "确认接口返回个人投递记录并检查 ID 字段路径", "warning"),
+        ("APPLICATION_ID_MISSING", "官网记录没有可验证的申请 ID", "检查投递时间和稳定职位字段能否构成本地匹配指纹", "warning"),
         ("STATUS_FIELD_MISSING", "投递记录缺少可识别的状态字段", "检查状态字段路径", "warning"),
         ("STATUS_UNMAPPED", "官网状态尚无明确文字解释", "补充状态文字映射", "warning"),
         ("COMPANY_UNCERTAIN", "公司名称尚未确认", "按记录 UUID 修正显示名称", "warning"),

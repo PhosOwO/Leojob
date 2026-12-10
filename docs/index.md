@@ -15,6 +15,7 @@
 - [本地演示模式](interactive-demo.md)：在电脑上运行临时样例工作台。
 - [捕获扩展](capture-extension.md)：安装扩展并同步招聘网站进度。
 - [网申表单填写](form-filling-guide.md)：用已保存的简历资料填写表单并检查结果。
+- [Agent 连接 LeoJob MCP](dot-mcp.md)：通过 stdio 或 Streamable HTTP 接入 ChatGPT、Grok 等 Agent。
 
 ## 开发与维护
 
